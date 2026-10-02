@@ -1630,6 +1630,19 @@ the relation: `q0 = multiplier * q1 + offset`. The units of `multiplier` and
 `offset` depend on the type of joints specified. This tag only supports single
 degree of freedom joints that exist in the same model instance.
 
+Drake also parses the official SDFormat 1.11+ `//joint/axis/mimic` and
+`//joint/axis2/mimic` elements (see
+http://sdformat.org/spec?ver=1.11&elem=joint#axis_mimic). Those use child
+elements for `multiplier`, `offset`, and `reference`, with
+`follower = multiplier * (leader - reference) + offset`. When `reference` is
+zero, the mapping matches this custom tag and URDF. The leader joint's name is
+relative to the follower's model, so it can name a joint in a nested model
+(e.g., `inner::leader`). Drake only installs a coupler when both the follower
+and the leader joints have one degree of freedom; if either has more (e.g., a
+universal joint), the mimic element is ignored with a warning. It is an error
+for the element to name an axis that its joint does not have (e.g., an `axis2`
+on a revolute joint, or any axis of a weld joint).
+
 @subsection tag_drake_mu_dynamic drake:mu_dynamic
 
 - SDFormat path: `//model/link/collision/drake:proximity_properties/drake:mu_dynamic`
