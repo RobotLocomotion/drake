@@ -6,6 +6,7 @@
 
 #include "drake/common/drake_export.h"
 #include "drake/geometry/geometry_ids.h"
+#include "drake/geometry/proximity/shape_kind.h"
 #include "drake/geometry/proximity/volume_mesh.h"
 #include "drake/geometry/shape_specification.h"
 
@@ -131,7 +132,7 @@ class EncodedData {
 template <typename Backend>
 std::string GetGeometryName(const typename Backend::Object& object) {
   return std::string(
-      Backend::NodeTypeName(object.collisionGeometry()->getNodeType()));
+      to_string(Backend::Classify(object.collisionGeometry()->getNodeType())));
 }
 
 // TODO(joemasterjohn): Move the below mesh testing utilities to a separate
