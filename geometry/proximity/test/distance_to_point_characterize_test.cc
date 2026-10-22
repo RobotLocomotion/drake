@@ -70,8 +70,8 @@ class PointDistanceCallback : public DistanceCallback<T> {
     if (obj_B->collisionGeometry().get()->getNodeType() == fcl::GEOM_CONVEX) {
       // We're making a single assumption: both Mesh and Convex are being tested
       // with a mesh that *is* its own convex hull. If
-      // MakeFclShape::ImplementGeometry(Mesh) (characterization_utilities.cc)
-      // ever changes, we'll have to adapt this.
+      // MakeCharacterizationShape::ImplementGeometry(Mesh)
+      // (characterization_utilities.cc) ever changes, we'll have to adapt this.
       const fcl::Convexd& convex =
           *static_cast<const fcl::Convexd*>(obj_B->collisionGeometry().get());
       const std::string obj_contents = MakeConvexObj(convex);
