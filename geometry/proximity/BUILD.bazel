@@ -179,6 +179,18 @@ drake_cc_library(
 )
 
 drake_cc_library(
+    name = "collision_backend",
+    hdrs = ["collision_backend.h"],
+    internal = True,
+    visibility = [
+        "//geometry:__pkg__",
+    ],
+    deps = [
+        ":fcl_backend",
+    ],
+)
+
+drake_cc_library(
     name = "collision_filter",
     srcs = ["collision_filter.cc"],
     hdrs = ["collision_filter.h"],
@@ -200,11 +212,12 @@ drake_cc_library(
     ],
     deps = [
         ":collision_filter",
-        ":fcl_backend",
         ":proximity_utilities",
         "//common:drake_export",
         "//geometry:geometry_ids",
-        "@fcl_internal//:fcl",
+    ],
+    implementation_deps = [
+        ":collision_backend",
     ],
 )
 
@@ -417,11 +430,12 @@ drake_cc_library(
     ],
     deps = [
         ":collision_filter",
-        ":fcl_backend",
         ":proximity_utilities",
         "//common:drake_export",
         "//common:sorted_pair",
-        "@fcl_internal//:fcl",
+    ],
+    implementation_deps = [
+        ":collision_backend",
     ],
 )
 
