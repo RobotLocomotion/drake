@@ -48,10 +48,11 @@ namespace internal {
  checks in characterization_utilities_test.cc will stop compiling until they
  are updated -- which is the intended prompt to revisit them.
 
- MeshIsConvexInFcl() inspects a ProximityEngine. Once the engine's backend can
- be selected at runtime, that check must construct its engine explicitly on
- this backend rather than on the default (which may follow the environment);
- otherwise it could vet a different library than the one being measured.  */
+ MeshIsConvexInEngine() inspects a ProximityEngine. Once the engine's backend
+ can be selected at runtime, that check must construct its engine explicitly
+ on this backend rather than on the default (which may follow the
+ environment); otherwise it could vet a different library than the one being
+ measured.  */
 using CharacterizationBackend = FclBackend;
 
 /* The base class defining a self-contained wrapper for distance-related
@@ -272,7 +273,7 @@ class DRAKE_NO_EXPORT MakeCharacterizationShape : public ShapeReifier {
 
 /* Reports if the Mesh shape is represented as a convex hull under the hood.
  */
-::testing::AssertionResult MeshIsConvexInFcl();
+::testing::AssertionResult MeshIsConvexInEngine();
 
 /* Creates a transform to align two planes. The planes are defined by a
  (point, normal) pair -- the point lies on the plane and the normal is
