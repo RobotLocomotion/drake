@@ -400,6 +400,7 @@ drake_cc_library(
         ":shape_kind",
         "//common:drake_export",
         "//common:essential",
+        "//geometry:collision_backend",
         "//math:geometric_transform",
         "@fcl_internal//:fcl",
     ],
