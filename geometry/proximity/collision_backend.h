@@ -2,6 +2,7 @@
 
 #include <tuple>
 
+#include "drake/common/default_scalars.h"
 #include "drake/geometry/proximity/fcl_backend.h"
 
 /* @file
@@ -24,6 +25,14 @@
     SomeType) \
 template SomeType<::drake::geometry::internal::FclBackend>;
 
+/* Defines instantiations for a class template parameterized on a scalar and
+ then the backend policy, in that order. The scalars are Drake's default
+ scalars (honoring DRAKE_ONCE_PER_SCALAR_PHASE). For use in .cc files only. */
+#define DRAKE_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_SCALARS_AND_BACKENDS( \
+    SomeType) \
+DRAKE_INTERNAL_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_SCALARS( \
+    SomeType, ::drake::geometry::internal::FclBackend)
+
 /* Defines instantiations for free function templates whose sole parameter is
  the backend policy. The argument is a parenthesized, comma-separated list of
  function pointers written in terms of a template parameter named `Backend`,
@@ -45,5 +54,28 @@ static constexpr auto Backend_Function_Templates __attribute__((used)) = \
     std::tuple_cat( \
         Make_Backend_Function_Pointers< \
             ::drake::geometry::internal::FclBackend>());
+
+/* Defines instantiations for free function templates parameterized on a
+ scalar and then the backend policy, in that order. The argument is a
+ parenthesized, comma-separated list of function pointers written in terms of
+ template parameters named `T` and `Backend`, e.g.
+
+   DRAKE_DEFINE_FUNCTION_TEMPLATE_INSTANTIATIONS_ON_SCALARS_AND_BACKENDS(
+       (&Callback<T, Backend>));
+
+ Explicitly instantiating a class whose static member holds the function
+ pointers instantiates the functions; this lets the class macro above supply
+ the scalars and backends. For use in .cc files only, inside the namespace that
+ declares the functions. */
+#define \
+  DRAKE_DEFINE_FUNCTION_TEMPLATE_INSTANTIATIONS_ON_SCALARS_AND_BACKENDS( \
+      FunctionPointersTuple) \
+template <typename T, typename Backend> \
+struct Scalar_Backend_Function_Instantiator { \
+  static constexpr auto function_pointers __attribute__((used)) = \
+      std::make_tuple FunctionPointersTuple ; \
+}; \
+DRAKE_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_SCALARS_AND_BACKENDS( \
+    struct Scalar_Backend_Function_Instantiator)
 
 // clang-format on

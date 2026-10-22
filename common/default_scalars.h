@@ -109,20 +109,33 @@ struct scalar_phase_t<2> {
 
 // This preprocessor code doesn't auto-format very well.
 // clang-format off
+// (Internal use only.) Like
+// DRAKE_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_SCALARS, but appends
+// any additional template arguments after the scalar, e.g.,
+// `DRAKE_INTERNAL_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_SCALARS(
+//      class Foo, Bar)` instantiates `class Foo<double, Bar>`, etc.
 #ifndef DRAKE_ONCE_PER_SCALAR_PHASE
+#define \
+  DRAKE_INTERNAL_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_SCALARS( \
+      SomeType, ...) \
+template SomeType<double __VA_OPT__(,) __VA_ARGS__>; \
+template SomeType<::drake::AutoDiffXd __VA_OPT__(,) __VA_ARGS__>; \
+template SomeType<::drake::symbolic::Expression __VA_OPT__(,) __VA_ARGS__>;
+#else
+#define \
+  DRAKE_INTERNAL_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_SCALARS( \
+      SomeType, ...) \
+template SomeType< \
+    ::drake::internal::scalar_phase_t<DRAKE_ONCE_PER_SCALAR_PHASE>::type \
+    __VA_OPT__(,) __VA_ARGS__>;
+#endif
+
 /// Defines template instantiations for Drake's default scalars.
 /// This should only be used in .cc files, never in .h files.
 #define DRAKE_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_SCALARS( \
     SomeType) \
-template SomeType<double>; \
-template SomeType<::drake::AutoDiffXd>; \
-template SomeType<::drake::symbolic::Expression>;
-#else
-#define DRAKE_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_SCALARS( \
-    SomeType) \
-template SomeType< \
-    ::drake::internal::scalar_phase_t<DRAKE_ONCE_PER_SCALAR_PHASE>::type>;
-#endif
+DRAKE_INTERNAL_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_SCALARS( \
+    SomeType)
 
 #ifndef DRAKE_ONCE_PER_SCALAR_PHASE
 /// Defines template instantiations for Drake's default nonsymbolic scalars.
