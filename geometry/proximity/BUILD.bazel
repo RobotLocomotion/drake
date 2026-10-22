@@ -360,12 +360,14 @@ drake_cc_library(
         ":collision_filter",
         ":distance_to_point_callback",
         ":distance_to_shape_touching",
-        ":fcl_backend",
         ":proximity_utilities",
         "//common:default_scalars",
         "//common:drake_export",
         "//common:nice_type_name",
         "//geometry/query_results:signed_distance_pair",
+    ],
+    implementation_deps = [
+        ":collision_backend",
     ],
 )
 
@@ -380,7 +382,9 @@ drake_cc_library(
     deps = [
         "//common:essential",
         "//math:geometric_transform",
-        "@fcl_internal//:fcl",
+    ],
+    implementation_deps = [
+        ":collision_backend",
     ],
 )
 
@@ -1405,9 +1409,11 @@ drake_cc_googletest(
     name = "distance_to_shape_touching_test",
     deps = [
         ":distance_to_shape_touching",
+        ":fcl_backend",
         "//common:essential",
         "//common/test_utilities",
         "//math:geometric_transform",
+        "@fcl_internal//:fcl",
     ],
 )
 
