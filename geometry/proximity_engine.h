@@ -10,6 +10,7 @@
 
 #include "drake/common/autodiff.h"
 #include "drake/common/sorted_pair.h"
+#include "drake/geometry/collision_backend.h"
 #include "drake/geometry/geometry_ids.h"
 #include "drake/geometry/geometry_roles.h"
 #include "drake/geometry/internal_geometry.h"
@@ -61,6 +62,11 @@ template <typename T>
 class ProximityEngine {
  public:
   ProximityEngine();
+
+  /* (Internal use only) Constructs an engine on an explicitly chosen backend,
+   bypassing the choice made by the default constructor. */
+  explicit ProximityEngine(CollisionBackend backend);
+
   ~ProximityEngine();
 
   /* Construct a deep copy of the provided `other` engine.  */
@@ -422,6 +428,12 @@ class ProximityEngine {
   // Creates an implementation on the backend this engine should use. The
   // single place that decides; run-time selection will land here.
   static ImplBase* MakeImpl();
+
+  // Creates an implementation on the named backend.
+  static ImplBase* MakeImpl(CollisionBackend backend);
+
+  // (Introspection) Reports which backend this engine is running on.
+  CollisionBackend collision_backend() const;
 
   // Private constructor to use for scalar conversion.
   explicit ProximityEngine(ImplBase* impl);

@@ -46,13 +46,7 @@ namespace internal {
  must be re-measured at the same time. The Invoke() overrides in the
  *_characterize_test.cc files and the MakeCharacterizationShapeTest shape-member
  checks in characterization_utilities_test.cc will stop compiling until they
- are updated -- which is the intended prompt to revisit them.
-
- MeshIsConvexInEngine() inspects a ProximityEngine. Once the engine's backend
- can be selected at runtime, that check must construct its engine explicitly
- on this backend rather than on the default (which may follow the
- environment); otherwise it could vet a different library than the one being
- measured.  */
+ are updated -- which is the intended prompt to revisit them.  */
 using CharacterizationBackend = FclBackend;
 
 /* The base class defining a self-contained wrapper for distance-related
