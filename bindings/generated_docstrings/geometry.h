@@ -12,6 +12,7 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #endif
 
+// #include "drake/geometry/collision_backend.h"
 // #include "drake/geometry/collision_filter_declaration.h"
 // #include "drake/geometry/collision_filter_manager.h"
 // #include "drake/geometry/deformable_mesh_with_bvh.h"
@@ -285,6 +286,22 @@ Raises:
           const char* doc = R"""()""";
         } radius;
       } Capsule;
+      // Symbol: drake::geometry::CollisionBackend
+      struct /* CollisionBackend */ {
+        // Source: drake/geometry/collision_backend.h
+        const char* doc =
+R"""(The collision library used to answer SceneGraph proximity queries.)""";
+        // Symbol: drake::geometry::CollisionBackend::kCoal
+        struct /* kCoal */ {
+          // Source: drake/geometry/collision_backend.h
+          const char* doc = R"""(The Coal collision library.)""";
+        } kCoal;
+        // Symbol: drake::geometry::CollisionBackend::kFcl
+        struct /* kFcl */ {
+          // Source: drake/geometry/collision_backend.h
+          const char* doc = R"""(The Flexible Collision Library.)""";
+        } kFcl;
+      } CollisionBackend;
       // Symbol: drake::geometry::CollisionFilterDeclaration
       struct /* CollisionFilterDeclaration */ {
         // Source: drake/geometry/collision_filter_declaration.h

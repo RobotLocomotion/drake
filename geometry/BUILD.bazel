@@ -29,6 +29,7 @@ drake_cc_package_library(
     name = "geometry",
     visibility = ["//visibility:public"],
     deps = [
+        ":collision_backend",
         ":collision_filter_declaration",
         ":collision_filter_manager",
         ":deformable_mesh_with_bvh",
@@ -71,6 +72,11 @@ drake_cc_package_library(
 )
 
 drake_cc_library(
+    name = "collision_backend",
+    hdrs = ["collision_backend.h"],
+)
+
+drake_cc_library(
     name = "proximity_engine",
     srcs = [
         "proximity_engine.cc",
@@ -79,6 +85,7 @@ drake_cc_library(
         "proximity_engine.h",
     ],
     deps = [
+        ":collision_backend",
         ":geometry_ids",
         ":geometry_roles",
         ":internal_geometry",
@@ -1017,6 +1024,17 @@ drake_cc_googletest(
         "//common/test_utilities:expect_no_throw",
         "//common/test_utilities:expect_throws_message",
         "//geometry/proximity:hydroelastic_calculator",
+        "//math",
+    ],
+)
+
+drake_cc_googletest(
+    name = "proximity_engine_coal_test",
+    deps = [
+        ":proximity_engine",
+        ":shape_specification",
+        "//common/test_utilities:eigen_matrix_compare",
+        "//geometry/proximity:proximity_utilities",
         "//math",
     ],
 )
