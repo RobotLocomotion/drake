@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/geometry/geometry_ids.h"
+#include "drake/geometry/proximity/coal_backend.h"
 #include "drake/geometry/proximity/fcl_backend.h"
 #include "drake/geometry/proximity/proximity_utilities.h"
 #include "drake/geometry/proximity/test/backend_utilities.h"
@@ -145,27 +147,30 @@ GTEST_TEST(SignedDistanceCallbackTests, EllipsoidsFarFromOrigin) {
       -0.3926302805424446, 0.8893608341862076, -0.2342621809357503,
       0.842627789820334, 0.2457940514572582, -0.47912805395919555;
   const Ellipsoid ellipsoid(0.05, 0.08, 0.03);
-  auto compute = [&](const Vector3d& p_WAo, const Vector3d& p_AoBo_W) {
+  auto compute = [&](auto backend, const Vector3d& p_WAo,
+                     const Vector3d& p_AoBo_W) {
+    using Backend = typename decltype(backend)::type;
     const RigidTransformd X_WA(RotationMatrixd(R_WA), p_WAo);
     const RigidTransformd X_WB(RotationMatrixd(R_WB), p_WAo + p_AoBo_W);
     // The callback orders the pair by id, so A gets the smaller id.
     const GeometryId id_A = GeometryId::get_new_id();
     const GeometryId id_B = GeometryId::get_new_id();
-    std::unique_ptr<fcl::CollisionObjectd> obj_A =
-        MakeBackendObject<FclBackend>(ellipsoid, id_A, /* is_dynamic= */ true,
-                                      X_WA);
-    std::unique_ptr<fcl::CollisionObjectd> obj_B =
-        MakeBackendObject<FclBackend>(ellipsoid, id_B, /* is_dynamic= */ true,
-                                      X_WB);
+    std::unique_ptr<typename Backend::Object> obj_A =
+        MakeBackendObject<Backend>(ellipsoid, id_A, /* is_dynamic= */ true,
+                                   X_WA);
+    std::unique_ptr<typename Backend::Object> obj_B =
+        MakeBackendObject<Backend>(ellipsoid, id_B, /* is_dynamic= */ true,
+                                   X_WB);
     const unordered_map<GeometryId, RigidTransformd> X_WGs{{id_A, X_WA},
                                                            {id_B, X_WB}};
     std::vector<SignedDistancePair<double>> pairs;
-    shape_distance::CallbackData<double, FclBackend> data{nullptr, &X_WGs, kInf,
-                                                          &pairs};
-    data.request = MakeProximityEngineRequest();
+    shape_distance::CallbackData<double, Backend> data{nullptr, &X_WGs, kInf,
+                                                       &pairs};
+    // Match the request ProximityEngine configures.
+    Backend::ConfigureSignedDistanceRequest(&data.request, 1e-6);
     double max_dist = kInf;
-    shape_distance::Callback<double, FclBackend>(obj_A.get(), obj_B.get(),
-                                                 &data, max_dist);
+    shape_distance::Callback<double, Backend>(obj_A.get(), obj_B.get(), &data,
+                                              max_dist);
     DRAKE_DEMAND(pairs.size() == 1);
     return pairs[0];
   };
@@ -173,19 +178,30 @@ GTEST_TEST(SignedDistanceCallbackTests, EllipsoidsFarFromOrigin) {
                            -33953729409742.08);
   // The issue's concentric pair, and B offset by an amount that is exactly
   // representable at p_WAo_far.
-  for (const Vector3d& p_AoBo_W :
-       {Vector3d(0, 0, 0), Vector3d(0.03125, 0, 0)}) {
-    const SignedDistancePair<double> at_origin =
-        compute(Vector3d::Zero(), p_AoBo_W);
-    const SignedDistancePair<double> far_away = compute(p_WAo_far, p_AoBo_W);
-    EXPECT_LT(at_origin.distance, 0);
-    EXPECT_NEAR(far_away.distance, at_origin.distance, 1e-12);
-    EXPECT_TRUE(CompareMatrices(far_away.p_ACa, at_origin.p_ACa, 1e-12));
-    EXPECT_TRUE(CompareMatrices(far_away.p_BCb, at_origin.p_BCb, 1e-12));
-    // The touching tolerance scales with the distance from the origin. It's
-    // about 1 m here, so the pair counts as touching, which gives NaN for
-    // ellipsoids.
-    EXPECT_TRUE(far_away.nhat_BA_W.array().isNaN().all());
+  auto check = [&](auto backend) {
+    for (const Vector3d& p_AoBo_W :
+         {Vector3d(0, 0, 0), Vector3d(0.03125, 0, 0)}) {
+      const SignedDistancePair<double> at_origin =
+          compute(backend, Vector3d::Zero(), p_AoBo_W);
+      const SignedDistancePair<double> far_away =
+          compute(backend, p_WAo_far, p_AoBo_W);
+      EXPECT_LT(at_origin.distance, 0);
+      EXPECT_NEAR(far_away.distance, at_origin.distance, 1e-12);
+      EXPECT_TRUE(CompareMatrices(far_away.p_ACa, at_origin.p_ACa, 1e-12));
+      EXPECT_TRUE(CompareMatrices(far_away.p_BCb, at_origin.p_BCb, 1e-12));
+      // The touching tolerance scales with the distance from the origin. It's
+      // about 1 m here, so the pair counts as touching, which gives NaN for
+      // ellipsoids.
+      EXPECT_TRUE(far_away.nhat_BA_W.array().isNaN().all());
+    }
+  };
+  {
+    SCOPED_TRACE("FCL");
+    check(std::type_identity<FclBackend>{});
+  }
+  {
+    SCOPED_TRACE("Coal");
+    check(std::type_identity<CoalBackend>{});
   }
 }
 

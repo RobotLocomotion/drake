@@ -3,6 +3,7 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -15,6 +16,7 @@
 #include "drake/common/find_resource.h"
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/geometry/proximity/coal_backend.h"
 #include "drake/geometry/proximity/fcl_backend.h"
 #include "drake/geometry/proximity/proximity_utilities.h"
 #include "drake/geometry/proximity/test/backend_utilities.h"
@@ -605,43 +607,56 @@ TEST_F(PenetrationAsPointPairCallbackTest, FarFromOrigin) {
   const Ellipsoid ellipsoid(0.05, 0.08, 0.03);
   const Sphere sphere(0.05);
 
-  auto compute = [&](const Shape& shape_A, const Vector3d& p_WAo) {
+  auto compute = [&](auto backend, const Shape& shape_A,
+                     const Vector3d& p_WAo) {
+    using Backend = typename decltype(backend)::type;
     const GeometryId id_A = GeometryId::get_new_id();
     const GeometryId id_B = GeometryId::get_new_id();
     const RigidTransformd X_WA(R_WA, p_WAo);
     const RigidTransformd X_WB(R_WB, p_WAo + p_AoBo_W);
-    std::unique_ptr<CollisionObjectd> obj_A = MakeBackendObject<FclBackend>(
-        shape_A, id_A, /* is_dynamic= */ true, X_WA);
-    std::unique_ptr<CollisionObjectd> obj_B = MakeBackendObject<FclBackend>(
-        ellipsoid, id_B, /* is_dynamic= */ true, X_WB);
+    std::unique_ptr<typename Backend::Object> obj_A =
+        MakeBackendObject<Backend>(shape_A, id_A, /* is_dynamic= */ true, X_WA);
+    std::unique_ptr<typename Backend::Object> obj_B =
+        MakeBackendObject<Backend>(ellipsoid, id_B, /* is_dynamic= */ true,
+                                   X_WB);
     collision_filter_.AddGeometry(id_A, /* is_anchored = */ false);
     collision_filter_.AddGeometry(id_B, /* is_anchored = */ false);
     const unordered_map<GeometryId, RigidTransformd> X_WGs{{id_A, X_WA},
                                                            {id_B, X_WB}};
     vector<PenetrationAsPointPair<double>> pairs;
-    CallbackData<double, FclBackend> callback_data(&collision_filter_, &X_WGs,
-                                                   &pairs);
-    Callback<double, FclBackend>(obj_A.get(), obj_B.get(), &callback_data);
+    CallbackData<double, Backend> callback_data(&collision_filter_, &X_WGs,
+                                                &pairs);
+    Callback<double, Backend>(obj_A.get(), obj_B.get(), &callback_data);
     DRAKE_DEMAND(pairs.size() == 1);
     return pairs[0];
   };
 
-  for (const Shape* shape_A :
-       std::initializer_list<const Shape*>{&ellipsoid, &sphere}) {
-    SCOPED_TRACE(shape_A->to_string());
-    const PenetrationAsPointPair<double> at_origin =
-        compute(*shape_A, Vector3d::Zero());
-    const PenetrationAsPointPair<double> far_away =
-        compute(*shape_A, p_WAo_far);
-    EXPECT_NEAR(far_away.depth, at_origin.depth, 1e-12);
-    EXPECT_TRUE(
-        CompareMatrices(far_away.nhat_BA_W, at_origin.nhat_BA_W, 1e-12));
-    // The witness points are reported in World, where positions are rounded to
-    // about 0.016 m this far from the origin.
-    EXPECT_TRUE(
-        CompareMatrices(far_away.p_WCa - p_WAo_far, at_origin.p_WCa, 0.02));
-    EXPECT_TRUE(
-        CompareMatrices(far_away.p_WCb - p_WAo_far, at_origin.p_WCb, 0.02));
+  auto check = [&](auto backend) {
+    for (const Shape* shape_A :
+         std::initializer_list<const Shape*>{&ellipsoid, &sphere}) {
+      SCOPED_TRACE(shape_A->to_string());
+      const PenetrationAsPointPair<double> at_origin =
+          compute(backend, *shape_A, Vector3d::Zero());
+      const PenetrationAsPointPair<double> far_away =
+          compute(backend, *shape_A, p_WAo_far);
+      EXPECT_NEAR(far_away.depth, at_origin.depth, 1e-12);
+      EXPECT_TRUE(
+          CompareMatrices(far_away.nhat_BA_W, at_origin.nhat_BA_W, 1e-12));
+      // The witness points are reported in World, where positions are rounded
+      // to about 0.016 m this far from the origin.
+      EXPECT_TRUE(
+          CompareMatrices(far_away.p_WCa - p_WAo_far, at_origin.p_WCa, 0.02));
+      EXPECT_TRUE(
+          CompareMatrices(far_away.p_WCb - p_WAo_far, at_origin.p_WCb, 0.02));
+    }
+  };
+  {
+    SCOPED_TRACE("FCL");
+    check(std::type_identity<FclBackend>{});
+  }
+  {
+    SCOPED_TRACE("Coal");
+    check(std::type_identity<CoalBackend>{});
   }
 }
 

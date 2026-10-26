@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "drake/common/fmt_eigen.h"
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/geometry/proximity/coal_backend.h"
 #include "drake/geometry/proximity/fcl_backend.h"
 #include "drake/geometry/proximity/proximity_utilities.h"
 #include "drake/geometry/proximity/test/backend_utilities.h"
@@ -446,24 +448,37 @@ GTEST_TEST(DistanceToPoint, EllipsoidFarFromOrigin) {
       AngleAxis<double>(M_PI / 5, Vector3d{1, 2, 3}.normalized()));
   const Vector3d p_WGo_far(43153267287168.49, 88179500725778.06,
                            -33953729409742.08);
-  const fcl::Ellipsoidd ellipsoid(1.5, 0.75, 1.25);
   const GeometryId id = GeometryId::get_new_id();
-  auto compute = [&](const Vector3d& p_WGo, const Vector3d& p_GoQ_W) {
+  auto compute = [&](auto backend, const Vector3d& p_WGo,
+                     const Vector3d& p_GoQ_W) {
+    using Backend = typename decltype(backend)::type;
+    const typename Backend::Ellipsoid ellipsoid(1.5, 0.75, 1.25);
     const RigidTransform<double> X_WG(R_WG, p_WGo);
-    DistanceToPoint<double, FclBackend> distance_to_point(id, X_WG,
-                                                          p_WGo + p_GoQ_W);
+    DistanceToPoint<double, Backend> distance_to_point(id, X_WG,
+                                                       p_WGo + p_GoQ_W);
     return distance_to_point(ellipsoid);
   };
-  // Query points inside and outside of G, offset from Go by amounts that are
-  // exactly representable at p_WGo_far.
-  for (const Vector3d& p_GoQ_W :
-       {Vector3d(0.25, 0.5, -0.125), Vector3d(1.5, -1.25, 0.75)}) {
-    const SignedDistanceToPoint<double> at_origin =
-        compute(Vector3d::Zero(), p_GoQ_W);
-    const SignedDistanceToPoint<double> far_away = compute(p_WGo_far, p_GoQ_W);
-    EXPECT_NEAR(far_away.distance, at_origin.distance, 1e-12);
-    EXPECT_TRUE(CompareMatrices(far_away.p_GN, at_origin.p_GN, 1e-12));
-    EXPECT_TRUE(CompareMatrices(far_away.grad_W, at_origin.grad_W, 1e-12));
+  auto check = [&](auto backend) {
+    // Query points inside and outside of G, offset from Go by amounts that are
+    // exactly representable at p_WGo_far.
+    for (const Vector3d& p_GoQ_W :
+         {Vector3d(0.25, 0.5, -0.125), Vector3d(1.5, -1.25, 0.75)}) {
+      const SignedDistanceToPoint<double> at_origin =
+          compute(backend, Vector3d::Zero(), p_GoQ_W);
+      const SignedDistanceToPoint<double> far_away =
+          compute(backend, p_WGo_far, p_GoQ_W);
+      EXPECT_NEAR(far_away.distance, at_origin.distance, 1e-12);
+      EXPECT_TRUE(CompareMatrices(far_away.p_GN, at_origin.p_GN, 1e-12));
+      EXPECT_TRUE(CompareMatrices(far_away.grad_W, at_origin.grad_W, 1e-12));
+    }
+  };
+  {
+    SCOPED_TRACE("FCL");
+    check(std::type_identity<FclBackend>{});
+  }
+  {
+    SCOPED_TRACE("Coal");
+    check(std::type_identity<CoalBackend>{});
   }
 }
 

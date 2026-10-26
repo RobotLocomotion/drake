@@ -1292,6 +1292,7 @@ drake_cc_googletest(
     name = "collisions_exist_callback_test",
     deps = [
         ":backend_utilities",
+        ":coal_backend",
         ":collisions_exist_callback",
         ":fcl_backend",
         "//geometry:shape_specification",
@@ -1385,6 +1386,7 @@ drake_cc_googletest(
     name = "distance_to_point_callback_test",
     deps = [
         ":backend_utilities",
+        ":coal_backend",
         ":distance_to_point_callback",
         ":fcl_backend",
         "//common/test_utilities",
@@ -1416,6 +1418,7 @@ drake_cc_googletest(
     name = "distance_to_shape_callback_test",
     deps = [
         ":backend_utilities",
+        ":coal_backend",
         ":distance_to_shape_callback",
         ":fcl_backend",
         ":proximity_utilities",
@@ -1438,12 +1441,12 @@ drake_cc_googletest(
 drake_cc_googletest(
     name = "distance_to_shape_touching_test",
     deps = [
+        ":coal_backend",
         ":distance_to_shape_touching",
         ":fcl_backend",
         "//common:essential",
         "//common/test_utilities",
         "//math:geometric_transform",
-        "@fcl_internal//:fcl",
     ],
 )
 
@@ -1475,6 +1478,7 @@ drake_cc_googletest(
 drake_cc_googletest(
     name = "find_collision_candidates_callback_test",
     deps = [
+        ":coal_backend",
         ":fcl_backend",
         ":find_collision_candidates_callback",
     ],
@@ -1831,6 +1835,7 @@ drake_cc_googletest(
     ],
     deps = [
         ":backend_utilities",
+        ":coal_backend",
         ":fcl_backend",
         ":penetration_as_point_pair_callback",
         "//common:find_resource",

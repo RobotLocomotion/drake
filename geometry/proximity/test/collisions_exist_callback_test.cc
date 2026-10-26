@@ -7,6 +7,7 @@
 #include <fmt/format.h>
 #include <gtest/gtest.h>
 
+#include "drake/geometry/proximity/coal_backend.h"
 #include "drake/geometry/proximity/fcl_backend.h"
 #include "drake/geometry/proximity/proximity_utilities.h"
 #include "drake/geometry/proximity/test/backend_utilities.h"
@@ -19,9 +20,15 @@ namespace internal {
 namespace has_collisions {
 namespace {
 
-using fcl::Boxd;
-using fcl::CollisionObjectd;
 using std::make_shared;
+
+/* These tests exercise bookkeeping -- the collision filter and the
+ "did anything touch" flag -- not numerics, so both backends must agree
+ exactly. */
+template <typename Backend>
+class CollisionsExistCallbackTest : public ::testing::Test {};
+using Backends = ::testing::Types<FclBackend, CoalBackend>;
+TYPED_TEST_SUITE(CollisionsExistCallbackTest, Backends);
 
 // TODO(tehbelinda - #10227): Add a test to ensure broad-phase culling exits
 // early after finding the first contact. Ideally there's a nice way to
@@ -38,6 +45,19 @@ GTEST_TEST(CollisionsExistCallback, RequestConfiguration) {
   EXPECT_FALSE(data.request.enable_contact);
   EXPECT_EQ(data.request.gjk_tolerance, 2e-12);
   EXPECT_EQ(data.request.gjk_solver_type, fcl::GJKSolverType::GST_LIBCCD);
+  EXPECT_FALSE(data.collisions_exist);
+}
+
+// Coal's request asks for the same yes/no answer at the same GJK tolerance. It
+// must also zero Coal's collision distance threshold; Coal's default would
+// report pairs separated by a small positive distance as colliding.
+GTEST_TEST(CollisionsExistCallback, CoalRequestConfiguration) {
+  const CollisionFilter collision_filter;
+  const CallbackData<CoalBackend> data(&collision_filter);
+  EXPECT_EQ(data.request.num_max_contacts, 1u);
+  EXPECT_FALSE(data.request.enable_contact);
+  EXPECT_EQ(data.request.gjk_tolerance, 2e-12);
+  EXPECT_EQ(data.request.collision_distance_threshold, 0.0);
   EXPECT_FALSE(data.collisions_exist);
 }
 
@@ -62,7 +82,8 @@ GTEST_TEST(CollisionsExistCallback, RequestConfiguration) {
 //                  ┆        ┆
 //                  └┄┄┄┄┄┄┄┄┘
 //
-GTEST_TEST(CollisionsExistCallback, Exist) {
+TYPED_TEST(CollisionsExistCallbackTest, Exist) {
+  using Backend = TypeParam;
   CollisionFilter collision_filter;
 
   const EncodedData data_A(GeometryId::get_new_id(), true);
@@ -72,19 +93,22 @@ GTEST_TEST(CollisionsExistCallback, Exist) {
   collision_filter.AddGeometry(data_B.id(), /* is_anchored = */ false);
   collision_filter.AddGeometry(data_C.id(), /* is_anchored = */ false);
 
-  CollisionObjectd box_A(make_shared<Boxd>(0.25, 0.3, 0.4));
-  data_A.write_to<FclBackend>(&box_A);
-  CollisionObjectd box_B(make_shared<Boxd>(0.4, 0.3, 0.2));
-  data_B.write_to<FclBackend>(&box_B);
-  CollisionObjectd box_C(make_shared<Boxd>(0.4, 0.3, 0.2));
+  typename Backend::Object box_A(
+      make_shared<typename Backend::Box>(0.25, 0.3, 0.4));
+  data_A.write_to<Backend>(&box_A);
+  typename Backend::Object box_B(
+      make_shared<typename Backend::Box>(0.4, 0.3, 0.2));
+  data_B.write_to<Backend>(&box_B);
+  typename Backend::Object box_C(
+      make_shared<typename Backend::Box>(0.4, 0.3, 0.2));
   box_C.setTranslation(Vector3<double>(1., 1., 1.));
-  data_C.write_to<FclBackend>(&box_C);
+  data_C.write_to<Backend>(&box_C);
 
-  CallbackData<FclBackend> data(&collision_filter);
-  Callback<FclBackend>(&box_A, &box_B, &data);
+  CallbackData<Backend> data(&collision_filter);
+  Callback<Backend>(&box_A, &box_B, &data);
   EXPECT_TRUE(data.collisions_exist);
 
-  Callback<FclBackend>(&box_A, &box_C, &data);
+  Callback<Backend>(&box_A, &box_C, &data);
   EXPECT_FALSE(data.collisions_exist);
 }
 
@@ -104,7 +128,8 @@ GTEST_TEST(CollisionsExistCallback, Exist) {
 //    ┃   ┃
 //    ┗━━━┛
 //
-GTEST_TEST(CollisionsExistCallback, RespectsCollisionFilter) {
+TYPED_TEST(CollisionsExistCallbackTest, RespectsCollisionFilter) {
+  using Backend = TypeParam;
   CollisionFilter collision_filter;
 
   EncodedData data_A(GeometryId::get_new_id(), true);
@@ -112,14 +137,16 @@ GTEST_TEST(CollisionsExistCallback, RespectsCollisionFilter) {
   collision_filter.AddGeometry(data_A.id(), /* is_anchored = */ false);
   collision_filter.AddGeometry(data_B.id(), /* is_anchored = */ false);
 
-  CollisionObjectd box_A(make_shared<Boxd>(0.25, 0.3, 0.4));
-  data_A.write_to<FclBackend>(&box_A);
-  CollisionObjectd box_B(make_shared<Boxd>(0.4, 0.3, 0.2));
-  data_B.write_to<FclBackend>(&box_B);
+  typename Backend::Object box_A(
+      make_shared<typename Backend::Box>(0.25, 0.3, 0.4));
+  data_A.write_to<Backend>(&box_A);
+  typename Backend::Object box_B(
+      make_shared<typename Backend::Box>(0.4, 0.3, 0.2));
+  data_B.write_to<Backend>(&box_B);
 
   // Make sure the pair collide.
-  CallbackData<FclBackend> data_before(&collision_filter);
-  Callback<FclBackend>(&box_A, &box_B, &data_before);
+  CallbackData<Backend> data_before(&collision_filter);
+  Callback<Backend>(&box_A, &box_B, &data_before);
   EXPECT_TRUE(data_before.collisions_exist);
 
   // Filter the pair (A, B); we'll put the ids in a set and simply return that
@@ -134,14 +161,15 @@ GTEST_TEST(CollisionsExistCallback, RespectsCollisionFilter) {
                          extract, false /* is_invariant */);
 
   // Make sure the pair no longer collides.
-  CallbackData<FclBackend> data_after(&collision_filter);
-  Callback<FclBackend>(&box_A, &box_B, &data_after);
+  CallbackData<Backend> data_after(&collision_filter);
+  Callback<Backend>(&box_A, &box_B, &data_after);
   EXPECT_FALSE(data_after.collisions_exist);
 }
 
 // Regression test for #25411: far from the origin, the result must match the
 // result near the origin.
-GTEST_TEST(CollisionsExistCallback, FarFromOrigin) {
+TYPED_TEST(CollisionsExistCallbackTest, FarFromOrigin) {
+  using Backend = TypeParam;
   const math::RotationMatrixd R_WA(
       Eigen::AngleAxisd(M_PI / 5, Eigen::Vector3d(1, 2, 3).normalized()));
   const math::RotationMatrixd R_WB(
@@ -154,15 +182,15 @@ GTEST_TEST(CollisionsExistCallback, FarFromOrigin) {
     CollisionFilter collision_filter;
     collision_filter.AddGeometry(id_A, /* is_anchored = */ false);
     collision_filter.AddGeometry(id_B, /* is_anchored = */ false);
-    const std::unique_ptr<CollisionObjectd> obj_A =
-        MakeBackendObject<FclBackend>(ellipsoid, id_A, /* is_dynamic= */ true,
-                                      math::RigidTransformd(R_WA, p_WAo));
-    const std::unique_ptr<CollisionObjectd> obj_B =
-        MakeBackendObject<FclBackend>(
+    const std::unique_ptr<typename Backend::Object> obj_A =
+        MakeBackendObject<Backend>(ellipsoid, id_A, /* is_dynamic= */ true,
+                                   math::RigidTransformd(R_WA, p_WAo));
+    const std::unique_ptr<typename Backend::Object> obj_B =
+        MakeBackendObject<Backend>(
             ellipsoid, id_B, /* is_dynamic= */ true,
             math::RigidTransformd(R_WB, p_WAo + p_AoBo_W));
-    CallbackData<FclBackend> data(&collision_filter);
-    Callback<FclBackend>(obj_A.get(), obj_B.get(), &data);
+    CallbackData<Backend> data(&collision_filter);
+    Callback<Backend>(obj_A.get(), obj_B.get(), &data);
     return data.collisions_exist;
   };
   const Eigen::Vector3d p_WAo_far(43153267287168.49, 88179500725778.06,
