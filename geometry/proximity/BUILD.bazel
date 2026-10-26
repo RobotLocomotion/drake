@@ -1271,6 +1271,7 @@ drake_cc_googletest(
 drake_cc_googletest(
     name = "collisions_exist_callback_test",
     deps = [
+        ":coal_backend",
         ":collisions_exist_callback",
         ":fcl_backend",
     ],
@@ -1449,6 +1450,7 @@ drake_cc_googletest(
 drake_cc_googletest(
     name = "find_collision_candidates_callback_test",
     deps = [
+        ":coal_backend",
         ":fcl_backend",
         ":find_collision_candidates_callback",
     ],
