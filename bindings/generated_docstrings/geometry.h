@@ -291,6 +291,11 @@ Raises:
         // Source: drake/geometry/collision_backend.h
         const char* doc =
 R"""(The collision library used to answer SceneGraph proximity queries.)""";
+        // Symbol: drake::geometry::CollisionBackend::kCoal
+        struct /* kCoal */ {
+          // Source: drake/geometry/collision_backend.h
+          const char* doc = R"""(The Coal collision library.)""";
+        } kCoal;
         // Symbol: drake::geometry::CollisionBackend::kFcl
         struct /* kFcl */ {
           // Source: drake/geometry/collision_backend.h

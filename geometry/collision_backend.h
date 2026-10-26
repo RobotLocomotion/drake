@@ -7,6 +7,8 @@ namespace geometry {
 enum class CollisionBackend {
   /** The Flexible Collision Library. */
   kFcl,
+  /** The Coal collision library. */
+  kCoal,
 };
 
 }  // namespace geometry

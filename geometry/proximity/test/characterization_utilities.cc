@@ -391,8 +391,9 @@ class ProximityEngineTester {
   }
 
   // Add the mesh into a proximity engine and confirm it is represented by a
-  // convex hull.
-  ProximityEngine<double> engine;
+  // convex hull. The engine must use the backend being characterized, not the
+  // (possibly environment-selected) default.
+  ProximityEngine<double> engine(CharacterizationBackend::kId);
   const GeometryId id = GeometryId::get_new_id();
   engine.AddDynamicGeometry(Mesh(obj_path, 1.0), {}, id);
   if (ProximityEngineTester::IsConvexType(engine, id)) {
