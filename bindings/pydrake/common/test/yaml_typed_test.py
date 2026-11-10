@@ -157,6 +157,35 @@ class RejectGetattrNumpyStruct:
 
 
 @dc.dataclass
+class SetFieldsStruct:
+    """A struct whose fields must be set together, to keep lo <= hi."""
+
+    lo: float = 0.0
+    hi: float = 1.0
+
+    def _yaml_load_set_fields(self, fields):
+        # Record which fields were passed, for the test to check.
+        self.set_fields = sorted(fields)
+        new = dc.replace(self, **fields)
+        if new.lo > new.hi:
+            raise ValueError(f"lo={new.lo} > hi={new.hi}")
+        self.lo = new.lo
+        self.hi = new.hi
+
+
+@dc.dataclass
+class OuterSetFieldsStruct:
+    inner: SetFieldsStruct = dc.field(default_factory=SetFieldsStruct)
+    scale: float = 1.0
+
+    def _yaml_load_set_fields(self, fields):
+        # Record which fields were passed, for the test to check.
+        self.set_fields = sorted(fields)
+        for name, value in fields.items():
+            setattr(self, name, value)
+
+
+@dc.dataclass
 class VariantStruct:
     value: str | float | FloatStruct | NumpyStruct = nan
     __eq__ = _dataclass_eq
@@ -1032,6 +1061,53 @@ class TestYamlTypedRead(unittest.TestCase, metaclass=ValueParameterizedTest):
     # - VisitStructFoundNothing
     # - VisitStructFoundScalar
     # - VisitStructFoundArray
+
+    def test_read_set_fields(self):
+        # Both bounds are set together, so moving both is valid.
+        x = yaml_load_typed(schema=SetFieldsStruct, data="{lo: 2.0, hi: 3.0}")
+        self.assertEqual(x, SetFieldsStruct(lo=2.0, hi=3.0))
+        # Only the fields that the yaml mentions are passed; the others keep
+        # their default values.
+        x = yaml_load_typed(schema=SetFieldsStruct, data="hi: 0.5")
+        self.assertEqual(x, SetFieldsStruct(lo=0.0, hi=0.5))
+        self.assertEqual(x.set_fields, ["hi"])
+        with self.assertRaisesRegex(ValueError, "lo=2.0 > hi=1.0"):
+            yaml_load_typed(schema=SetFieldsStruct, data="lo: 2.0")
+        x = yaml_load_typed(
+            schema=SetFieldsStruct,
+            data="lo: 5.0",
+            defaults=SetFieldsStruct(lo=0.0, hi=9.0),
+        )
+        self.assertEqual(x, SetFieldsStruct(lo=5.0, hi=9.0))
+        # A nested struct merges into its old value, read from the target.
+        x = yaml_load_typed(
+            schema=OuterSetFieldsStruct,
+            data="inner: {hi: 2.0}",
+            defaults=OuterSetFieldsStruct(
+                inner=SetFieldsStruct(lo=-5.0, hi=5.0), scale=3.0
+            ),
+        )
+        self.assertEqual(x.set_fields, ["inner"])
+        self.assertEqual(x.inner, SetFieldsStruct(lo=-5.0, hi=2.0))
+        self.assertEqual(x.scale, 3.0)
+        with self.assertRaisesRegex(ValueError, "lo=2.0 > hi=1.0"):
+            yaml_load_typed(
+                schema=OuterSetFieldsStruct, data="inner: {lo: 2.0}"
+            )
+        # The hook also applies to the values of a dict.
+        x = yaml_load_typed(
+            schema=dict[str, SetFieldsStruct], data="a: {lo: 2.0, hi: 3.0}"
+        )
+        self.assertEqual(x["a"], SetFieldsStruct(lo=2.0, hi=3.0))
+        # The checks for missing and extra fields still apply.
+        with self.assertRaisesRegex(RuntimeError, "missing"):
+            yaml_load_typed(
+                schema=SetFieldsStruct,
+                data="lo: 0.5",
+                allow_schema_with_no_yaml=False,
+            )
+        with self.assertRaisesRegex(RuntimeError, "unknown"):
+            yaml_load_typed(schema=SetFieldsStruct, data="{lo: 0.5, mid: 0.7}")
 
 
 class TestYamlTypedReadAcceptance(unittest.TestCase):

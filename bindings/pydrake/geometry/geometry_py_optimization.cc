@@ -3,11 +3,15 @@
  pydrake.geometry.optimization module. */
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include <fmt/format.h>
 
 #include "drake/bindings/generated_docstrings/geometry_optimization.h"
 #include "drake/bindings/pydrake/common/cpp_template_pybind.h"
@@ -392,6 +396,94 @@ void DefineConvexSetBaseClassAndSubclasses(py::module_ m) {
         [](Class* self, std::pair<Eigen::MatrixXd, Eigen::VectorXd> args) {
           new (self) Class(std::get<0>(args), std::get<1>(args));
         });
+    // Add the same __fields__ that DefAttributesUsingSerialize would have
+    // (which we can't use, because it would skip CheckInvariants). Keep in sync
+    // with HPolyhedron::Serialize.
+    {
+      py::list fields;
+      auto add_field = [&fields](const char* name, py::object type) {
+        auto field = py::module_::import_("types").attr("SimpleNamespace")();
+        py::setattr(field, "name", py::str(name));
+        py::setattr(field, "type", type);
+        fields.append(field);
+      };
+      const py::object ndarray = py::module_::import_("numpy").attr("ndarray");
+      add_field(
+          "ambient_dimension", py::module_::import_("builtins").attr("int"));
+      add_field("A", ndarray);
+      add_field("b", ndarray);
+      cls.def_prop_ro_static("__fields__",
+          [fields_tuple = py::tuple(fields)](py::object /* cls */) {  // BR
+            return fields_tuple;
+          });
+    }
+    // Use _rewrite_yaml_dump_attr_name to instruct yaml_dump_typed to access
+    // the "_foo" property instead of "foo" (which is a method).
+    cls.def_static("_rewrite_yaml_dump_attr_name",
+        [](std::string_view name) { return fmt::format("_{}", name); });
+    cls.def_prop_ro("_ambient_dimension", &Class::ambient_dimension);
+    cls.def_prop_ro(
+        "_A", [](const Class& self) { return Eigen::MatrixXd(self.A()); });
+    cls.def_prop_ro(
+        "_b", [](const Class& self) { return Eigen::VectorXd(self.b()); });
+    // An archive that sets only the fields that the YAML mentions.
+    struct Archive {
+      void Visit(const NameValue<int>& nv) {
+        if (ambient_dimension.has_value()) {
+          *nv.value() = *ambient_dimension;
+        }
+      }
+      void Visit(const NameValue<Eigen::MatrixXd>& nv) {
+        if (A.has_value()) {
+          *nv.value() = std::move(*A);
+        }
+      }
+      void Visit(const NameValue<Eigen::VectorXd>& nv) {
+        if (b.has_value()) {
+          *nv.value() = std::move(*b);
+        }
+      }
+      std::optional<int> ambient_dimension;
+      std::optional<Eigen::MatrixXd> A;
+      std::optional<Eigen::VectorXd> b;
+    };
+    // yaml_load_typed calls this with the fields that the YAML mentions. Like
+    // the C++ YAML reader, it leaves the other fields unchanged and runs
+    // CheckInvariants (via Serialize) once, after setting them all.
+    cls.def("_yaml_load_set_fields", [](Class& self, py::dict fields) {
+      Archive archive;
+      if (fields.contains("ambient_dimension")) {
+        archive.ambient_dimension = py::cast<int>(fields["ambient_dimension"]);
+      }
+      if (fields.contains("A")) {
+        // Like the C++ YAML reader, read an empty A (e.g., [] or [[], []]) as
+        // 0x0, and otherwise require a sequence of sequences.
+        const py::object A_in = fields["A"];
+        archive.A = Eigen::MatrixXd(0, 0);
+        if (py::cast<int>(A_in.attr("size")) > 0) {
+          const int ndim = py::cast<int>(A_in.attr("ndim"));
+          if (ndim != 2) {
+            throw std::logic_error(fmt::format(
+                "HPolyhedron: A must be 2-D, but got ndim={}", ndim));
+          }
+          archive.A = py::cast<Eigen::MatrixXd>(A_in);
+        }
+      }
+      if (fields.contains("b")) {
+        // Like the C++ YAML reader, require a sequence of scalars.
+        const py::object b_in = fields["b"];
+        const int ndim = py::cast<int>(b_in.attr("ndim"));
+        if (ndim != 1) {
+          throw std::logic_error(
+              fmt::format("HPolyhedron: b must be 1-D, but got ndim={}", ndim));
+        }
+        archive.b = py::cast<Eigen::VectorXd>(b_in);
+      }
+      // Leave self unchanged if CheckInvariants throws.
+      Class result = self;
+      result.Serialize(&archive);
+      self = std::move(result);
+    });
   }
 
   // Hyperellipsoid
