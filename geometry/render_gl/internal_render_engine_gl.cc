@@ -973,18 +973,30 @@ Bounds3f CalcTransformedBounds(const Vector3f& p_A_min, const Vector3f& p_A_max,
                   p_BoAo_B + lower.cwiseMax(upper).rowwise().sum());
 }
 
+// A plane, n⋅p + d = 0, whose unit normal n points to the plane's outer side.
+// (We don't use geometry::internal::Plane<T> from geometry/proximity; it isn't
+// instantiated on float, the scalar of all of the shadow-fitting math.)
+struct Plane {
+  Vector3f n;
+  float d{};
+};
+
+// The six planes bounding a camera's view frustum, with outward normals.
+using FrustumPlanes = std::array<Plane, 6>;
+
 // The view frustum of a camera, measured and expressed in some frame F.
 class CameraFrustum {
  public:
   DRAKE_DEFAULT_COPY_AND_MOVE_AND_ASSIGN(CameraFrustum);
 
   // Creates the view frustum of the given `camera`, measured and expressed in
-  // frame F, given the camera's pose X_FC.
+  // frame F, given the camera's pose X_FC. X_FC must be rigid (i.e., not T_FC).
   CameraFrustum(const ColorRenderCamera& camera, const Matrix4f& X_FC) {
     const auto& intrinsics = camera.core().intrinsics();
+    const float clip_near = camera.core().clipping().near();
+    const float clip_far = camera.core().clipping().far();
     int index = 0;
-    for (float z : {static_cast<float>(camera.core().clipping().near()),
-                    static_cast<float>(camera.core().clipping().far())}) {
+    for (float z : {clip_near, clip_far}) {
       for (float v : {0.0f, static_cast<float>(intrinsics.height())}) {
         for (float u : {0.0f, static_cast<float>(intrinsics.width())}) {
           const Vector3f p_CV(
@@ -995,6 +1007,39 @@ class CameraFrustum {
           ++index;
         }
       }
+    }
+
+    // The bounding planes are defined in the camera frame C and then
+    // transformed to F. We *don't* compute them from the world-frame corners:
+    // the side faces' near-plane edges are tiny relative to the corners'
+    // coordinates, so normals computed from them in float lose nearly all
+    // precision when the camera is far from F's origin (e.g., with the camera
+    // 1 km from the origin, the frustum's own far corners would lie decimeters
+    // outside its planes).
+    //
+    // In C, the near and far planes are z = near and z = far. Each side plane
+    // contains C's origin (the apex) and an image edge; e.g., the left edge
+    // (u = 0) is the plane x = a⋅z where a = (0 - cx) / fx.
+    const float a_left = -intrinsics.center_x() / intrinsics.focal_x();
+    const float a_right =
+        (intrinsics.width() - intrinsics.center_x()) / intrinsics.focal_x();
+    const float a_top = -intrinsics.center_y() / intrinsics.focal_y();
+    const float a_bottom =
+        (intrinsics.height() - intrinsics.center_y()) / intrinsics.focal_y();
+    const std::array<Plane, 6> planes_C{
+        {{.n = Vector3f(0, 0, -1), .d = clip_near},
+         {.n = Vector3f(0, 0, 1), .d = -clip_far},
+         {.n = Vector3f(-1, 0, a_left).normalized(), .d = 0},
+         {.n = Vector3f(1, 0, -a_right).normalized(), .d = 0},
+         {.n = Vector3f(0, -1, a_top).normalized(), .d = 0},
+         {.n = Vector3f(0, 1, -a_bottom).normalized(), .d = 0}}};
+    // Substituting p_C = R_CF⋅(p_F - p_FCo) into n_C⋅p_C + d_C gives
+    // n_F = R_FC⋅n_C and d_F = d_C - n_F⋅p_FCo.
+    const Matrix3f R_FC = X_FC.block<3, 3>(0, 0);
+    const Vector3f p_FCo = X_FC.block<3, 1>(0, 3);
+    for (int f = 0; f < 6; ++f) {
+      const Vector3f n_F = R_FC * planes_C[f].n;
+      planes_[f] = Plane{.n = n_F, .d = planes_C[f].d - n_F.dot(p_FCo)};
     }
   }
 
@@ -1012,12 +1057,17 @@ class CameraFrustum {
     return result;
   }
 
+  // Reports the six planes bounding the frustum (near, far, left, right, top,
+  // bottom), with outward unit normals, measured and expressed in frame F.
+  const FrustumPlanes& planes() const { return planes_; }
+
  private:
   // The frustum is a truncated pyramid; it is represented by its eight corners.
   // They are its extreme points, so bounding the corners in any frame bounds
   // the whole frustum in that frame.
   std::array<Vector3f, 8> p_FVs_;
   Bounds3f bounds_;
+  FrustumPlanes planes_;
 };
 
 // Creates the intersection of two axis-aligned bounding boxes.
@@ -1043,7 +1093,24 @@ Bounds3f IntersectBounds(const Bounds3f& a, const Bounds3f& b) {
 //
 // Note: for rigid geometry, aabb_N is constant. For deformable geometry, aabb_N
 // gets updated as the vertices move.
-struct ShadowInstanceBounds {
+class ShadowInstanceBounds {
+ public:
+  DRAKE_DEFAULT_COPY_AND_MOVE_AND_ASSIGN(ShadowInstanceBounds);
+
+  // Creates the bounds for an instance of a mesh whose bounding box (aabb_N)
+  // spans [p_N_min, p_N_max], posed in the world by T_WN. Whether the instance
+  // is a visible receiver is determined against the camera's frustum_W,
+  // measured and expressed in the world frame.
+  ShadowInstanceBounds(const Vector3f& p_N_min, const Vector3f& p_N_max,
+                       const Matrix4f& T_WN, bool receives_shadows,
+                       bool casts_shadows, const CameraFrustum& frustum_W)
+      : p_N_min_(p_N_min),
+        p_N_max_(p_N_max),
+        T_WN_(T_WN),
+        casts_shadows_(casts_shadows) {
+    is_visible_receiver_ = receives_shadows && MayIntersect(frustum_W);
+  }
+
   // Reports the axis-aligned bound on pp_W, measured and expressed in an
   // arbitrary frame F (in practice, a light frame), given X_FW. As a relatively
   // tight fit to the mesh, it is used in two ways:
@@ -1053,24 +1120,84 @@ struct ShadowInstanceBounds {
   //  - to determine if a geometry can actually cast shadows (i.e., if it lies
   //    within a light's frustum).
   Bounds3f CalcBoundsIn(const Matrix4f& X_FW) const {
-    return CalcTransformedBounds(p_N_min, p_N_max, X_FW * T_WN);
+    return CalcTransformedBounds(p_N_min_, p_N_max_, X_FW * T_WN_);
   }
 
   // A special case of `CalcBoundsIn()`, optimized for the world frame.
   Bounds3f CalcBoundsInWorld() const {
-    return CalcTransformedBounds(p_N_min, p_N_max, T_WN);
+    return CalcTransformedBounds(p_N_min_, p_N_max_, T_WN_);
+  }
+
+  // Reports true if the geometry can *receive* shadows (i.e., alpha > 0) *and*
+  // the camera can potentially see it (see MayIntersect()). Only such
+  // receivers influence the fit of a light's shadow camera. This is
+  // independent of the light, so it is determined once per rendered image.
+  bool is_visible_receiver() const { return is_visible_receiver_; }
+
+  // Reports true if the geometry can cast shadows (i.e., is fully opaque).
+  bool casts_shadows() const { return casts_shadows_; }
+
+ private:
+  // Reports false if pp_W provably doesn't intersect the camera frustum (which
+  // must be measured and expressed in the world frame). This is conservative:
+  // a true result doesn't guarantee intersection. An instance with an empty
+  // bound intersects nothing.
+  //
+  // This is a two-stage test:
+  //  1. A cheap comparison of pp_W's world-frame bound with the frustum's
+  //     bound. When the view is small, it quickly rejects most of the scene.
+  //  2. The frustum's AABB is much larger than the frustum itself
+  //     (particularly near the camera). Without a finer test, an object
+  //     entirely outside the view, but inside the AABB, would inflate the
+  //     fit; worse, the fit would jump discontinuously as camera motion
+  //     carried the object across the AABB's boundary. So we also test pp_W
+  //     against each of the frustum's planes, rejecting it if it lies wholly
+  //     on a plane's outer side. This is exact for pp_W itself (not a bound
+  //     on it): each plane is expressed in N and tested against aabb_N's
+  //     corner that is deepest into the plane's inner side.
+  //
+  // To remain conservative in the face of float rounding, a corner must be
+  // outside a plane by more than a tolerance. The tolerance is proportional to
+  // the magnitudes of the terms summed to compute the signed distance, so it
+  // scales with the distance of the camera and the instance from the world
+  // origin. Erring on the side of "intersecting" merely forgoes some culling.
+  bool MayIntersect(const CameraFrustum& frustum_W) const {
+    // The world-frame bound of an empty aabb_N is itself empty and intersects
+    // nothing, so the plane test below only ever sees valid bounds.
+    if (!CalcBoundsInWorld().Intersects(frustum_W.bounds())) return false;
+    // The plane coefficients and the signed distance each accumulate a handful
+    // of rounding errors, each bounded by a small multiple of ε times the
+    // magnitude of the terms involved. Note: we use norms (rather than, e.g.,
+    // |n|⋅|p| component-wise) because the error in a unit normal is absolute
+    // in every direction, even those along which the normal is small.
+    // Empirically, a factor of 8 suffices to never cull an instance touching
+    // a frustum corner; we double it for margin.
+    constexpr float kTolerance = 16 * std::numeric_limits<float>::epsilon();
+    const Matrix3f M_WN = T_WN_.block<3, 3>(0, 0);
+    const Vector3f p_WNo = T_WN_.block<3, 1>(0, 3);
+    for (const Plane& plane_W : frustum_W.planes()) {
+      // Substituting p_W = M_WN⋅p_N + p_WNo into n_W⋅p_W + d_W gives the plane
+      // in N (with a normal that needn't be unit length).
+      const Vector3f n_N = M_WN.transpose() * plane_W.n;
+      const float d_N = plane_W.n.dot(p_WNo) + plane_W.d;
+      const Vector3f p_N_deepest =
+          (n_N.array() > 0).select(p_N_min_.array(), p_N_max_.array()).matrix();
+      // n_W is unit length, so |n_W|⋅|p_WNo| = |p_WNo|.
+      const float scale =
+          n_N.norm() * p_N_deepest.norm() + p_WNo.norm() + std::abs(plane_W.d);
+      if (n_N.dot(p_N_deepest) + d_N > kTolerance * scale) return false;
+    }
+    return true;
   }
 
   // The mesh's bounding box (aabb_N), measured and expressed in the mesh
   // frame N.
-  Vector3f p_N_min;
-  Vector3f p_N_max;
+  Vector3f p_N_min_;
+  Vector3f p_N_max_;
   // The instance's affine transform posing (and scaling) the mesh in the world.
-  Matrix4f T_WN;
-  // The geometry can *receive* shadows (i.e., alpha > 0).
-  bool receives_shadows{false};
-  // Determines if the geometry can cast shadows (i.e., is fully opaque).
-  bool casts_shadows{false};
+  Matrix4f T_WN_;
+  bool casts_shadows_{false};
+  bool is_visible_receiver_{false};
 };
 
 // Computes the physical view transform for a light. The frame is arbitrarily
@@ -1185,16 +1312,14 @@ std::optional<ShadowCameraTransforms> CalcSpotShadowCameraTransforms(
 
   ShadowCameraTransforms result;
   result.X_LphysicalW = CalcX_LphysicalW(p_WL, direction_W);
-  const Bounds3f& frustum_bounds_W = frustum_W.bounds();
   const Bounds3f frustum_bounds_L = frustum_W.CalcBoundsIn(result.X_LphysicalW);
   bool has_receiver = false;
   float z_far = 0.0f;
   const float tan_half_angle =
       static_cast<float>(std::tan(light.cone_angle * M_PI / 180.0));
   for (const ShadowInstanceBounds& instance : instances) {
-    if (!instance.receives_shadows) continue;
+    if (!instance.is_visible_receiver()) continue;
     // Only the portion of a receiver the camera can potentially see matters.
-    if (!instance.CalcBoundsInWorld().Intersects(frustum_bounds_W)) continue;
     const Bounds3f bounds_L = IntersectBounds(
         instance.CalcBoundsIn(result.X_LphysicalW), frustum_bounds_L);
     if (!bounds_L.is_valid()) continue;
@@ -1244,18 +1369,11 @@ std::optional<ShadowCameraTransforms> CalcDirectionalShadowCameraTransforms(
   // x and y coordinates are invariant under the later translation of the
   // origin along the light direction.
   const Matrix4f X_L0W = CalcX_LphysicalW(Vector3f::Zero(), direction_W);
-  const Bounds3f& frustum_bounds_W = frustum_W.bounds();
   const Bounds3f frustum_bounds_L = frustum_W.CalcBoundsIn(X_L0W);
 
   Bounds3f receiver_bounds_L;
   for (const ShadowInstanceBounds& instance : instances) {
-    if (!instance.receives_shadows) continue;
-    // A coarse world-frame reject before paying for the light-frame bound.
-    // This matters for cameras mounted on robot wrists: as the hand approaches
-    // a manipuland, the frustum sees a small subset of the scene, and fitting
-    // the shadow map to that subset (rather than to everything) is exactly
-    // where the resolution is won.
-    if (!instance.CalcBoundsInWorld().Intersects(frustum_bounds_W)) continue;
+    if (!instance.is_visible_receiver()) continue;
     const Bounds3f instance_bounds_L = instance.CalcBoundsIn(X_L0W);
     receiver_bounds_L.Extend(
         IntersectBounds(instance_bounds_L, frustum_bounds_L));
@@ -1269,7 +1387,7 @@ std::optional<ShadowCameraTransforms> CalcDirectionalShadowCameraTransforms(
   float minimum_z = receiver_bounds_L.minimum().z();
   const float maximum_z = receiver_bounds_L.maximum().z();
   for (const ShadowInstanceBounds& instance : instances) {
-    if (!instance.casts_shadows) continue;
+    if (!instance.casts_shadows()) continue;
     const Bounds3f caster_bounds_L = instance.CalcBoundsIn(X_L0W);
     const bool overlaps_receiver =
         caster_bounds_L.minimum().x() <= receiver_bounds_L.maximum().x() &&
@@ -1790,18 +1908,16 @@ std::vector<Matrix4f> RenderEngineGl::RenderShadowMaps(
   const std::vector<int>& shadow_light_indices = this->shadow_light_indices();
   if (shadow_light_indices.empty()) return T_DlightWs;
 
+  const Matrix4f X_WC = X_CW_.inverse().GetAsMatrix4().cast<float>();
+  const CameraFrustum frustum_W(camera, X_WC);
   std::vector<ShadowInstanceBounds> instance_bounds;
   instance_bounds.reserve(visuals_.size());
   for (const auto& [_, prop] : visuals_) {
     for (const OpenGlInstance& instance : prop.instances) {
       const OpenGlGeometry& geometry = geometries_[instance.geometry];
-      ShadowInstanceBounds bounds;
-      bounds.p_N_min = geometry.p_N_min;
-      bounds.p_N_max = geometry.p_N_max;
-      bounds.T_WN = instance.T_WN;
-      bounds.receives_shadows = instance.receives_shadows;
-      bounds.casts_shadows = instance.casts_shadows;
-      instance_bounds.push_back(std::move(bounds));
+      instance_bounds.emplace_back(geometry.p_N_min, geometry.p_N_max,
+                                   instance.T_WN, instance.receives_shadows,
+                                   instance.casts_shadows, frustum_W);
     }
   }
 
@@ -1816,8 +1932,6 @@ std::vector<Matrix4f> RenderEngineGl::RenderShadowMaps(
   glPolygonOffset(2.0f, 4.0f);
   shadow_shader_->Use();
 
-  const Matrix4f X_WC = X_CW_.inverse().GetAsMatrix4().cast<float>();
-  const CameraFrustum frustum_W(camera, X_WC);
   for (int layer = 0; layer < ssize(shadow_light_indices); ++layer) {
     const LightParameter& light = active_lights()[shadow_light_indices[layer]];
     const render::LightType type = render::light_type_from_string(light.type);
