@@ -1213,6 +1213,40 @@ Note:
 See also:
     DiscardGradient(), drake∷ExtractDoubleOrThrow())""";
       } ExtractValue;
+      // Symbol: drake::math::FindCubicRealRootsInInterval
+      struct /* FindCubicRealRootsInInterval */ {
+        // Source: drake/math/real_roots.h
+        const char* doc =
+R"""(Computes the real roots of the cubic polynomial a⋅x³ + b⋅x² + c⋅x + d
+that lie between ``t_min`` and ``t_max``, inclusive.
+
+The roots of the derivative split the interval into sub-intervals on
+which the polynomial is monotonic, and each sub-interval that brackets
+a sign change is solved with Newton's method safeguarded by bisection.
+The roots are returned in ascending order, with NaN padding for
+missing roots. The identically-zero polynomial returns all NaN.
+
+This function is deliberately conservative. A sub-interval boundary
+(an interval endpoint or an interior root of the derivative) where |f|
+is within a small tolerance of zero, relative to the size of f's terms
+near that boundary, is reported as a root. "Near" is at the scale of
+the boundary's magnitude or its distance to the nearest other
+boundary, whichever is larger; for an interval such as [0, 1], that
+size is that of the largest coefficient. This finds tangential
+(double) roots, which have no sign change to bracket. As a
+consequence, it may occasionally report a near-root that is not a true
+root, or report both a boundary near-root and the adjacent true root.
+If this yields more than three candidates, the three smallest are
+returned.
+
+This function doesn't report roots with multiplicity: a double root is
+reported once (or, as described above, as both a boundary near-root
+and the adjacent true root).
+
+Raises:
+    RuntimeError if any coefficient or bound is not finite, or if
+    ``t_min >= t_max``.)""";
+      } FindCubicRealRootsInInterval;
       // Symbol: drake::math::FindQuadraticRealRoots
       struct /* FindQuadraticRealRoots */ {
         // Source: drake/math/real_roots.h
