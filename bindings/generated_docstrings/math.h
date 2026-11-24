@@ -1212,6 +1212,37 @@ Note:
 See also:
     DiscardGradient(), drake∷ExtractDoubleOrThrow())""";
       } ExtractValue;
+      // Symbol: drake::math::FindCubicRealRoots
+      struct /* FindCubicRealRoots */ {
+        // Source: drake/math/real_roots.h
+        const char* doc =
+R"""(Computes the real roots of the cubic polynomial a⋅x³ + b⋅x² + c⋅x + d.
+
+The roots are returned in ascending order, with NaN padding for
+missing roots, and finite roots always come before the padding. When
+``a`` is zero, the roots are those of the quadratic b⋅x² + c⋅x + d
+(see FindQuadraticRealRoots()). The identically-zero polynomial
+returns all NaN.
+
+All real roots are reported, even when they differ greatly in
+magnitude (e.g., when the leading coefficient is tiny relative to the
+others). The only exception is a root whose magnitude exceeds the
+largest finite double, which is not reported.
+
+Repeated and tightly clustered roots are inherently ill-conditioned:
+perturbing the coefficients by as little as their rounding error can
+split a repeated root into two nearby real roots, or turn it into a
+complex pair. So the roots of such a pair are accurate only to roughly
+the square root of the coefficients' relative precision, and a
+repeated root may be reported as a repeated value or as nearby
+distinct values. Whether a close pair is real is decided from the
+given coefficients; when those coefficients are themselves rounded
+(e.g., computed from other quantities), rounding may have made the
+pair complex, and then it is not reported.
+
+Raises:
+    RuntimeError if any coefficient is not finite.)""";
+      } FindCubicRealRoots;
       // Symbol: drake::math::FindQuadraticRealRoots
       struct /* FindQuadraticRealRoots */ {
         // Source: drake/math/real_roots.h
