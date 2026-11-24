@@ -1212,6 +1212,31 @@ Note:
 See also:
     DiscardGradient(), drake∷ExtractDoubleOrThrow())""";
       } ExtractValue;
+      // Symbol: drake::math::FindCubicRealRoots
+      struct /* FindCubicRealRoots */ {
+        // Source: drake/math/real_roots.h
+        const char* doc =
+R"""(Computes the real roots of the cubic polynomial a⋅x³ + b⋅x² + c⋅x + d.
+
+The roots are returned in ascending order, with NaN padding for
+missing roots, and finite roots always come before the padding. When
+``a`` is zero, the roots are those of the quadratic b⋅x² + c⋅x + d
+(see FindQuadraticRealRoots()). The identically-zero polynomial
+returns all NaN.
+
+All real roots are reported, even when they differ greatly in
+magnitude (e.g., when the leading coefficient is tiny relative to the
+others). The only exception is a root whose magnitude exceeds the
+largest finite double, which is not reported.
+
+Repeated and tightly clustered roots are inherently ill-conditioned:
+rounding in the coefficients may cause a repeated root to be reported
+as a repeated value, as nearby distinct values, or (when rounding
+makes it a complex pair) not at all.
+
+Raises:
+    RuntimeError if any coefficient is not finite.)""";
+      } FindCubicRealRoots;
       // Symbol: drake::math::FindQuadraticRealRoots
       struct /* FindQuadraticRealRoots */ {
         // Source: drake/math/real_roots.h
