@@ -87,6 +87,13 @@ drake_py_unittest(
 )
 
 drake_py_unittest(
+    name = "real_roots_exact_test",
+    deps = [
+        "//bindings/pydrake:module_py",
+    ],
+)
+
+drake_py_unittest(
     name = "math_overloads_test",
     deps = [
         "//bindings/pydrake:module_py",
