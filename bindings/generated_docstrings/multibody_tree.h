@@ -2899,6 +2899,18 @@ See also:
 R"""(Returns true if ``this`` is the RigidBodyFrame (LinkFrame) of the
 associated RigidBody (Link). This is a synonym for is_link_frame().)""";
         } is_body_frame;
+        // Symbol: drake::multibody::Frame::is_implementation_detail
+        struct /* is_implementation_detail */ {
+          // Source: drake/multibody/tree/frame.h
+          const char* doc =
+R"""(Returns true if the code that created this frame marked it as an
+implementation detail of the model (for example, a parser's offset
+frame for a joint) rather than something the user authored. Consumers
+can use the flag to keep such frames out of user-facing views of the
+model. Once the frame has been added to a MultibodyTree, the value
+never changes. It is unrelated to is_ephemeral(), which marks elements
+added during Finalize().)""";
+        } is_implementation_detail;
         // Symbol: drake::multibody::Frame::is_link_frame
         struct /* is_link_frame */ {
           // Source: drake/multibody/tree/frame.h
@@ -2936,6 +2948,11 @@ Raises:
     RuntimeError if this element is not associated with a
     MultibodyPlant.)""";
         } scoped_name;
+        // Symbol: drake::multibody::Frame::set_is_implementation_detail
+        struct /* set_is_implementation_detail */ {
+          // Source: drake/multibody/tree/frame.h
+          const char* doc = R"""()""";
+        } set_is_implementation_detail;
       } Frame;
       // Symbol: drake::multibody::FrameIndex
       struct /* FrameIndex */ {
