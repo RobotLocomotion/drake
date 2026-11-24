@@ -1,10 +1,16 @@
 #include "drake/math/real_roots.h"
 
+#include <bit>
 #include <cmath>
+#include <cstdint>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gtest/gtest.h>
 
 namespace drake {
@@ -252,6 +258,218 @@ GTEST_TEST(FindQuadraticRealRootsTest, DegenerateFiniteRootNearDoubleMax) {
   const std::array<double, 2> quadratic = FindQuadraticRealRoots(t, 4.0, 0.0);
   EXPECT_EQ(quadratic[0], expected);
   EXPECT_EQ(quadratic[1], 0.0);
+}
+
+/* Returns the number of doubles from x to y (0 iff x == y, counting -0.0 and
+ 0.0 as equal). Unlike a relative tolerance, this is meaningful for subnormal
+ values. */
+int64_t UlpDistance(double x, double y) {
+  const auto ordered = [](double v) {
+    const int64_t i = std::bit_cast<int64_t>(v);
+    return i >= 0 ? i : std::numeric_limits<int64_t>::min() - i;
+  };
+  const int64_t ix = ordered(x);
+  const int64_t iy = ordered(y);
+  return ix > iy ? ix - iy : iy - ix;
+}
+
+/* Reports whether `roots` matches the ascending `expected` roots, each to
+ within `max_ulps` ulps, with NaN padding after them. */
+::testing::AssertionResult RootsMatch(const std::array<double, 3>& roots,
+                                      const std::vector<double>& expected,
+                                      int64_t max_ulps = 8) {
+  for (int i = 0; i < 3; ++i) {
+    const bool ok = i < std::ssize(expected)
+                        ? isfinite(roots[i]) &&
+                              UlpDistance(roots[i], expected[i]) <= max_ulps
+                        : isnan(roots[i]);
+    if (!ok) {
+      return ::testing::AssertionFailure() << fmt::format(
+                 "roots = [{:a}, {:a}, {:a}], expected = [{:a}]", roots[0],
+                 roots[1], roots[2], fmt::join(expected, ", "));
+    }
+  }
+  return ::testing::AssertionSuccess();
+}
+
+/* Builds the coefficients of (x - r0)(x - r1)(x - r2). For suitably chosen
+ roots (small integers, scaled by powers of two), the coefficients are exact,
+ and so are the expected roots. */
+std::array<double, 4> CubicFromRoots(double r0, double r1, double r2) {
+  return {1.0, -(r0 + r1 + r2), r0 * r1 + r1 * r2 + r2 * r0, -r0 * r1 * r2};
+}
+
+/* Converts a relative tolerance to ulps: a relative error of `rel_tol` spans
+ at most this many ulps (the relative spacing of doubles is at least ε/2). */
+constexpr int64_t UlpsForRelTol(double rel_tol) {
+  return static_cast<int64_t>(rel_tol / (kTol / 2));
+}
+
+/* A cubic, an interval, and the roots expected in it (ascending). Unless
+ noted, the expected roots are exact, and are required to within a relative
+ 1e-12. */
+struct IntervalCase {
+  const char* description;
+  double a, b, c, d, t_min, t_max;
+  std::vector<double> expected;
+  int64_t max_ulps{UlpsForRelTol(1e-12)};
+};
+
+/* Returns the IntervalCase for (t - r0)(t - r1)(t - r2) on [t_min, t_max]. */
+IntervalCase FromRoots(const char* description, double r0, double r1, double r2,
+                       double t_min, double t_max, std::vector<double> expected,
+                       int64_t max_ulps = UlpsForRelTol(1e-12)) {
+  const auto [a, b, c, d] = CubicFromRoots(r0, r1, r2);
+  return {description, a, b, c, d, t_min, t_max, std::move(expected), max_ulps};
+}
+
+void CheckIntervalCases(const std::vector<IntervalCase>& cases) {
+  for (const auto& [description, a, b, c, d, t_min, t_max, expected, max_ulps] :
+       cases) {
+    SCOPED_TRACE(description);
+    EXPECT_TRUE(
+        RootsMatch(FindCubicRealRootsInInterval(a, b, c, d, t_min, t_max),
+                   expected, max_ulps));
+  }
+}
+
+GTEST_TEST(FindCubicRealRootsInIntervalTest, BasicCases) {
+  CheckIntervalCases({
+      // The interior derivative root splits [0, 1].
+      FromRoots("no roots inside; derivative root inside", 2, 3, -1, 0, 1, {}),
+      FromRoots("no roots inside; derivative roots above", 2, 3, 4, 0, 1, {}),
+      FromRoots("exact root at t_min", 0, 0.5, 2, 0, 1, {0, 0.5}),
+      FromRoots("exact root at t_max", 1, 0.25, -3, 0, 1, {0.25, 1}),
+      FromRoots("interval of negative values", -1, -2, -3, -4, -0.5,
+                {-3, -2, -1}),
+      /* Relative to the size of f's terms (~10⁹), these roots are poorly
+       conditioned: |f'| is only ~1 at the outer roots. Converging f's relative
+       residual to ~1e-14 then leaves those roots with a relative error of
+       ~1e-8 (see the header's discussion of accuracy). */
+      FromRoots("interval offset far from zero", 1000, 1001, 1002, 999.5,
+                1002.5, {1000, 1001, 1002}, UlpsForRelTol(1e-8)),
+      /* f is tiny between these nearly coincident roots (~1e-11). Converging
+       on f's residual relative to the size of its terms there, rather than in
+       absolute terms, still pins down both roots. (The coefficients round, so
+       the constructed roots are accurate only to ~1e-12.) */
+      FromRoots("near-double root", 1e-3, 1e-3 + 1e-5, 0.5, 0, 1,
+                {1e-3, 1e-3 + 1e-5, 0.5}),
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsInIntervalTest, DegenerateCases) {
+  CheckIntervalCases({
+      // Every t is a root; none can be enumerated.
+      {"identically zero", 0, 0, 0, 0, 0, 1, {}},
+      {"non-zero constant", 0, 0, 0, 1, 0, 1, {}},
+      {"linear: 2t - 1", 0, 0, 2, -1, 0, 1, {0.5}},
+      {"quadratic: (t - 0.25)(t - 0.5)", 0, 1, -0.75, 0.125, 0, 1, {0.25, 0.5}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsInIntervalTest, TangentialRoots) {
+  /* A double root has no sign change to bracket, but it coincides with a
+   derivative root (a sub-interval boundary) where |f| is (near) zero, so the
+   conservative boundary acceptance reports it. The coefficients round, so the
+   expected root is only accurate to ~1e-6. */
+  CheckIntervalCases({
+      {"(t - 0.4)²⋅(t - 2)",
+       1,
+       -2.8,
+       1.76,
+       -0.32,
+       0,
+       1,
+       {0.4},
+       UlpsForRelTol(1e-6)},
+      /* Lifted off the axis, this never crosses zero near 0.4, so there is
+       genuinely no real root there. But rounding can easily produce exactly
+       this shape from a true tangency, so the solver errs toward reporting
+       it. */
+      {"(t - 0.4)²⋅(t - 2) - 1e-14",
+       1,
+       -2.8,
+       1.76,
+       -0.32 - 1e-14,
+       0,
+       1,
+       {0.4},
+       UlpsForRelTol(1e-6)},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsInIntervalTest, RootsAtAnyScale) {
+  /* Substituting t = s⋅u scales every root, and the interval, by s; the
+   solver's tolerances are relative, so the results scale with them. Use
+   (t - s)(t - 2s)(t - 3s) on [0, 4s] for power-of-two s, whose coefficients
+   are exact. */
+  for (int e = -300; e <= 300; e += 50) {
+    SCOPED_TRACE(fmt::format("s = 2^{}", e));
+    const double s = std::ldexp(1.0, e);
+    CheckIntervalCases(
+        {FromRoots("", s, 2 * s, 3 * s, 0, 4 * s, {s, 2 * s, 3 * s})});
+  }
+}
+
+GTEST_TEST(FindCubicRealRootsInIntervalTest, ExtremeMagnitudes) {
+  const double r = std::ldexp(1.0, -1040);
+  const double s = std::ldexp(1.0, -1070);
+  CheckIntervalCases({
+      // t = ∛(1e320) ≈ 4.64e106. Normalizing the coefficients would underflow
+      // the leading one to zero.
+      {"1e-160⋅t³ - 1e160",
+       1e-160,
+       0,
+       0,
+       -1e160,
+       1e106,
+       1e107,
+       {std::cbrt(1e160) / std::cbrt(1e-160)}},
+      /* Roots that are tiny relative to the interval. Bisecting the bracket
+       [0, 1e300] by value would take ~1000 halvings to isolate them; the
+       solver narrows such brackets by exponent first. */
+      FromRoots("wide interval", 2, 3, 4, 0, 1e300, {2, 3, 4}),
+      /* At the scale of this interval (equivalently, t³ - 8⋅10⁻⁶⁰⁰ on [0, 1]),
+       |f(0)| = 8 is negligible relative to f's terms, so t = 0 is also
+       reported as a (conservative) near-root. */
+      {"t³ - 8 on a wide interval", 1, 0, 0, -8, 0, 1e200, {0, 2}},
+      // Subnormal roots are found to within the spacing of the subnormal
+      // doubles.
+      {"t⋅(t - 2⁻¹⁰⁴⁰)", 0, 1, -r, 0, 0, 1, {0, r}, 1},
+      {"t + 2⁻¹⁰⁷⁰", 0, 0, 1, s, -1, 1, {-s}, 1},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsInIntervalTest, Regressions) {
+  CheckIntervalCases({
+      /* The root at -1e-600 underflows, and is reported as zero (-0 or 0,
+       which are equal). The bracket narrowing once looped forever on these
+       inputs. */
+      {"1e300⋅t + 1e-300", 0, 0, 1e300, 1e-300, -1, 1, {0}, 0},
+      {"1e300⋅t - 1e-300", 0, 0, 1e300, -1e-300, 0, 1, {0}, 0},
+      /* A root 2⁻⁴⁸ inside t_max = 1 leaves |f(1)| so small that 1 is both a
+       boundary near-root and, within the bracket solver's residual tolerance,
+       the bracketed root. It must be reported once, not twice. */
+      FromRoots("boundary root reported once", 0.5, 3.0,
+                1 - std::ldexp(1.0, -48), 0, 1, {0.5, 1}),
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsInIntervalTest, InvalidInputsThrow) {
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const double bad : {inf, -inf, nan}) {
+    for (int i = 0; i < 6; ++i) {
+      std::array<double, 6> args{1, 1, 1, 1, 0, 1};
+      args[i] = bad;
+      const auto [a, b, c, d, t_min, t_max] = args;
+      EXPECT_THROW(FindCubicRealRootsInInterval(a, b, c, d, t_min, t_max),
+                   std::exception);
+    }
+  }
+  // t_min >= t_max.
+  EXPECT_THROW(FindCubicRealRootsInInterval(1, 1, 1, 1, 1, 1), std::exception);
+  EXPECT_THROW(FindCubicRealRootsInInterval(1, 1, 1, 1, 2, 1), std::exception);
 }
 
 }  // namespace
