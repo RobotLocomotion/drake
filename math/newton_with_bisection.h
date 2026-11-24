@@ -1,11 +1,12 @@
 #pragma once
 
 #include <cmath>
-#include <functional>
+#include <tuple>
 #include <utility>
 
 #include "drake/common/drake_assert.h"
 #include "drake/common/drake_copyable.h"
+#include "drake/common/drake_throw.h"
 
 namespace drake {
 namespace math {
@@ -61,6 +62,17 @@ class Bracket {
   double f_upper_{};
 };
 
+// Out-of-line helpers for DoNewtonWithBisectionFallback(), so that this header
+// needn't format messages: debug-build logging of each iterate and step, and
+// the exception that reports a failure to converge.
+void LogNewtonWithBisectionIterate(double x, double x_lower, double x_upper,
+                                   double dx, double f, double df);
+void LogNewtonWithBisectionStep(const char* step, int num_evaluations);
+[[noreturn]] void ThrowNewtonWithBisectionNotConverged(double abs_dx,
+                                                       double x_lower,
+                                                       double x_upper, double x,
+                                                       double f);
+
 /*
   Uses a Newton-Raphson method to compute a root of `function` within the
   bracket [x_lower, x_upper].
@@ -82,6 +94,8 @@ class Bracket {
   TODO(amcastro-tri): Consider exploring the secant method instead of bisection.
 
   @param function Function f(x). It returns the pair (value, derivative) at x.
+  It is a template parameter (any callable, including a std::function) so
+  that calls to it can be inlined.
   @param bracket Search bracket.
   @param x_guess Initial guess for the root.
   @param x_tolerance Absolute tolerance for the root, with the same units as the
@@ -103,10 +117,110 @@ class Bracket {
   @pre f_tolerance > 0
   @pre max_iterations > 0
 */
+template <typename Function>
 std::pair<double, int> DoNewtonWithBisectionFallback(
-    const std::function<std::pair<double, double>(double)>& function,
-    Bracket bracket, double x_guess, double x_tolerance, double f_tolerance,
-    int max_iterations);
+    const Function& function, Bracket bracket, double x_guess,
+    double x_tolerance, double f_tolerance, int max_iterations) {
+  using std::abs;
+  using std::swap;
+  // Pre-conditions on the bracket.
+  DRAKE_THROW_UNLESS(bracket.inside(x_guess));
+
+  // Pre-conditions on the algorithm's parameters.
+  DRAKE_THROW_UNLESS(x_tolerance > 0);
+  DRAKE_THROW_UNLESS(f_tolerance > 0);
+  DRAKE_THROW_UNLESS(max_iterations > 0);
+
+  if (abs(bracket.f_lower()) < f_tolerance)
+    return std::make_pair(bracket.x_lower(), 0);
+
+  if (abs(bracket.f_upper()) < f_tolerance)
+    return std::make_pair(bracket.x_upper(), 0);
+
+  double root = x_guess;  // Initialize to user supplied guess.
+  double minus_dx = bracket.x_lower() - bracket.x_upper();
+  double minus_dx_previous = minus_dx;
+  double f{NAN}, df{NAN};  // Initialize with garbage.
+
+  // Helper to perform a bisection update. It returns the pair (root, -dx).
+  auto do_bisection = [&bracket]() {
+    const double dx_negative = 0.5 * (bracket.x_lower() - bracket.x_upper());
+    // N.B. This way of updating the root will lead to root == x_lower if
+    // the value of minus_dx is insignificant compared to x_lower when using
+    // floating point precision.
+    const double x = bracket.x_lower() - dx_negative;
+    return std::make_pair(x, dx_negative);
+  };
+
+  // Helper to perform a Newton update. It returns the pair (root, -dx).
+  auto do_newton = [&f, &df, &root]() {
+    const double dx_negative = f / df;
+    double x = root;
+    // N.B. x will not change if dx_negative is negligible within machine
+    // precision.
+    x -= dx_negative;
+    return std::make_pair(x, dx_negative);
+  };
+
+  for (int num_evaluations = 1; num_evaluations <= max_iterations;
+       ++num_evaluations) {
+    // The one evaluation per iteration.
+    std::tie(f, df) = function(root);
+
+    // Update the bracket around root to guarantee that there exist a root
+    // within the interval [x_lower, x_upper].
+    bracket.Update(root, f);
+
+#ifndef NDEBUG
+    LogNewtonWithBisectionIterate(root, bracket.x_lower(), bracket.x_upper(),
+                                  -minus_dx, f, df);
+#endif
+
+    // Exit if f(root) is close to zero.
+    if (abs(f) < f_tolerance) return std::make_pair(root, num_evaluations);
+
+    // N.B. This check is based on the check used within method rtsafe from
+    // Numerical Recipes.
+    // N.B. One way to think about this: if we assume 0 ≈ |fᵏ| << |fᵏ⁻¹| and
+    // f'ᵏ⁻¹ ≈ f'ᵏ (this would be the case when Newton is converging
+    // quadratically), then we can estimate fᵏ⁻¹ from values at the last
+    // iteration as fᵏ⁻¹ ≈ fᵏ + dxᵏ⁻¹⋅f'ᵏ⁻¹ ≈ dxᵏ⁻¹⋅f'ᵏ. Therefore the
+    // inequality below is an approximation for |2⋅fᵏ| > |fᵏ⁻¹|. That is, we use
+    // Newton's method when |fᵏ| < |fᵏ⁻¹|/2. Otherwise we use bisection which
+    // guarantees convergence, though linearly.
+    const bool newton_is_slow = 2.0 * abs(f) > abs(minus_dx_previous * df);
+
+    minus_dx_previous = minus_dx;
+    if (newton_is_slow) {
+      std::tie(root, minus_dx) = do_bisection();
+#ifndef NDEBUG
+      LogNewtonWithBisectionStep("Bisect", num_evaluations);
+#endif
+    } else {
+      std::tie(root, minus_dx) = do_newton();
+      if (bracket.inside(root)) {
+#ifndef NDEBUG
+        LogNewtonWithBisectionStep("Newton", num_evaluations);
+#endif
+      } else {
+        std::tie(root, minus_dx) = do_bisection();
+#ifndef NDEBUG
+        LogNewtonWithBisectionStep("Bisect", num_evaluations);
+#endif
+      }
+    }
+
+    // No need for additional evaluations if the root is within tolerance.
+    if (abs(minus_dx) < x_tolerance)
+      return std::make_pair(root, num_evaluations);
+  }
+
+  // If here, then DoNewtonWithBisectionFallback did not converge.
+  // This will happen for instance when the maximum number of iterations is too
+  // small.
+  ThrowNewtonWithBisectionNotConverged(abs(minus_dx), bracket.x_lower(),
+                                       bracket.x_upper(), root, f);
+}
 
 }  // namespace internal
 }  // namespace math

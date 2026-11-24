@@ -313,6 +313,7 @@ drake_cc_library(
     srcs = ["real_roots.cc"],
     hdrs = ["real_roots.h"],
     deps = [
+        ":newton_with_bisection",
         "//common:essential",
     ],
 )

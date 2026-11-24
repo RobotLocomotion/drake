@@ -704,6 +704,14 @@ class TestMath(unittest.TestCase):
         roots = mut.FindQuadraticRealRoots(a=1.0, b=0.0, c=1.0)
         self.assertTrue(np.all(np.isnan(roots)))
 
+    def test_cubic_real_roots_in_interval(self):
+        # Only the roots within [t_min, t_max] are reported.
+        roots = mut.FindCubicRealRootsInInterval(
+            a=1.0, b=-6.0, c=11.0, d=-6.0, t_min=1.5, t_max=2.5
+        )
+        np.testing.assert_allclose(roots[0], 2.0)
+        self.assertTrue(np.all(np.isnan(roots[1:])))
+
     def test_compute_numerical_gradient(self):
         option = mut.NumericalGradientOption(
             method=mut.NumericalGradientMethod.kCentral, function_accuracy=1e-15
