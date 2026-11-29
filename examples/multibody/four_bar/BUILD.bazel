@@ -2,6 +2,7 @@ load("//tools/lint:lint.bzl", "add_lint_tests")
 load(
     "//tools/skylark:drake_cc.bzl",
     "drake_cc_binary",
+    "drake_cc_googletest",
     "drake_cc_library",
 )
 
@@ -40,12 +41,14 @@ drake_cc_binary(
 )
 
 drake_cc_library(
-    name = "assemble_nearest_configuration",
-    srcs = ["assemble_nearest_configuration.cc"],
-    hdrs = ["assemble_nearest_configuration.h"],
+    name = "assemble_welds",
+    srcs = ["assemble_welds.cc"],
+    hdrs = ["assemble_welds.h"],
     deps = [
+        "//common:essential",
         "//multibody/inverse_kinematics",
         "//multibody/plant",
+        "//multibody/topology",
         "//solvers:mathematical_program",
         "//solvers:mathematical_program_result",
         "//solvers:solve",
@@ -58,7 +61,7 @@ drake_cc_binary(
     srcs = ["four_bar_unassembled.cc"],
     data = [":models"],
     deps = [
-        ":assemble_nearest_configuration",
+        ":assemble_welds",
         "//geometry:geometry_instance",
         "//geometry:geometry_roles",
         "//geometry:scene_graph",
@@ -83,6 +86,19 @@ drake_cc_binary(
         # Long enough to exercise the playback, short enough not to slow the
         # test.
         "--assembly_playback_time=0.2",
+    ],
+)
+
+drake_cc_googletest(
+    name = "assemble_welds_test",
+    data = [":models"],
+    deps = [
+        ":assemble_welds",
+        "//common/test_utilities:eigen_matrix_compare",
+        "//common/test_utilities:expect_throws_message",
+        "//multibody/parsing",
+        "//multibody/plant",
+        "//multibody/tree",
     ],
 )
 

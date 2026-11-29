@@ -1,10 +1,12 @@
-#include "drake/examples/multibody/four_bar/assemble_nearest_configuration.h"
+#include "drake/examples/multibody/four_bar/assemble_welds.h"
 
 #include <memory>
-#include <stdexcept>
+#include <vector>
 
+#include "drake/common/drake_throw.h"
 #include "drake/multibody/inverse_kinematics/position_constraint.h"
 #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
+#include "drake/multibody/topology/spanning_forest.h"
 #include "drake/solvers/mathematical_program.h"
 #include "drake/solvers/solve.h"
 
@@ -18,6 +20,7 @@ using drake::multibody::Joint;
 using drake::multibody::JointIndex;
 using drake::multibody::MultibodyPlant;
 using drake::multibody::PositionConstraint;
+using drake::multibody::UnitQuaternionConstraint;
 using Eigen::MatrixXd;
 using Eigen::Vector3d;
 using Eigen::VectorXd;
@@ -26,37 +29,54 @@ using solvers::MathematicalProgramResult;
 using solvers::VectorXDecisionVariable;
 using systems::Context;
 
-MathematicalProgramResult AssembleNearestConfiguration(
-    const MultibodyPlant<double>& plant, Context<double>* plant_context,
-    double tolerance) {
-  if (plant.num_constraints() != plant.num_weld_constraints()) {
-    throw std::logic_error(
-        "AssembleNearestConfiguration() can satisfy only weld constraints.");
-  }
+MathematicalProgramResult AssembleWelds(const MultibodyPlant<double>& plant,
+                                        Context<double>* plant_context,
+                                        double tolerance) {
+  DRAKE_THROW_UNLESS(tolerance > 0);
   const VectorXd q_start = plant.GetPositions(*plant_context);
   const int nq = plant.num_positions();
 
   MathematicalProgram prog;
   const VectorXDecisionVariable q = prog.NewContinuousVariables(nq, "q");
 
-  // Look for the assembled configuration nearest the starting one.
-  prog.AddQuadraticErrorCost(MatrixXd::Identity(nq, nq), q_start, q);
-
-  // Keep the joints within their limits and the locked joints where they are,
-  // and keep any quaternions unit length.
-  prog.AddBoundingBoxConstraint(plant.GetPositionLowerLimits(),
-                                plant.GetPositionUpperLimits(), q);
+  // Move any joint that is outside its limits to the limit it violates, and
+  // normalize any quaternions. Then keep the joints within their limits and
+  // the locked joints where they are, and keep the quaternions unit length.
+  VectorXd q_lower = plant.GetPositionLowerLimits();
+  VectorXd q_upper = plant.GetPositionUpperLimits();
+  VectorXd q_in_range = q_start.cwiseMax(q_lower).cwiseMin(q_upper);
+  // N.B. graph() is also marked "(Internal use only)".
+  const std::vector<int>& quaternion_starts =
+      plant.graph().forest().quaternion_starts();
+  for (int start : quaternion_starts) {
+    q_in_range.segment<4>(start).normalize();
+    q_lower.segment<4>(start).setConstant(-1);
+    q_upper.segment<4>(start).setConstant(1);
+  }
+  // Hold each locked joint where it is by narrowing both of its bounds to its
+  // (in-range) position.
+  VectorX<bool> is_locked = VectorX<bool>::Constant(nq, false);
   for (JointIndex index : plant.GetJointIndices()) {
     const Joint<double>& joint = plant.get_joint(index);
     if (joint.is_locked(*plant_context)) {
       const int start = joint.position_start();
       const int count = joint.num_positions();
-      prog.AddBoundingBoxConstraint(q_start.segment(start, count),
-                                    q_start.segment(start, count),
-                                    q.segment(start, count));
+      q_lower.segment(start, count) = q_in_range.segment(start, count);
+      q_upper.segment(start, count) = q_in_range.segment(start, count);
+      is_locked.segment(start, count).setConstant(true);
     }
   }
-  drake::multibody::AddUnitQuaternionConstraintOnPlant(plant, q, &prog);
+  prog.AddBoundingBoxConstraint(q_lower, q_upper, q);
+  // A locked quaternion is already held at unit length.
+  for (int start : quaternion_starts) {
+    if (!is_locked[start]) {
+      prog.AddConstraint(std::make_shared<UnitQuaternionConstraint>(),
+                         q.segment<4>(start));
+    }
+  }
+
+  // Look for the assembled configuration nearest the in-range one.
+  prog.AddQuadraticErrorCost(MatrixXd::Identity(nq, nq), q_in_range, q);
 
   // A weld constraint holds frame P, fixed on body A, coincident with frame Q,
   // fixed on body B. We impose that by requiring three points R to coincide,
@@ -73,6 +93,9 @@ MathematicalProgramResult AssembleNearestConfiguration(
   // N.B. MultibodyPlant does not yet offer a public way to ask for the frames
   // of its weld constraints, so this uses get_weld_constraint_specs(), which is
   // marked "(Internal use only)".
+  //
+  // TODO(sherm1) A complete assembler would also satisfy the other kinds of
+  // constraint (coupler, distance, ball, and tendon); this one ignores them.
   const Vector3d slack = Vector3d::Constant(tolerance);
   for (const auto& [id, weld] : plant.get_weld_constraint_specs()) {
     if (!plant.GetConstraintActiveStatus(*plant_context, id)) continue;
@@ -89,7 +112,7 @@ MathematicalProgramResult AssembleNearestConfiguration(
     }
   }
 
-  const MathematicalProgramResult result = solvers::Solve(prog, q_start);
+  const MathematicalProgramResult result = solvers::Solve(prog, q_in_range);
   // The constraints were evaluated using `plant_context`, so it holds whatever
   // positions were tried last. Set them explicitly either way.
   plant.SetPositions(plant_context,
