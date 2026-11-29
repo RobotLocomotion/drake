@@ -1,0 +1,138 @@
+#include "drake/examples/multibody/four_bar/assemble_welds.h"
+
+#include <limits>
+#include <memory>
+
+#include <fmt/format.h>
+#include <gtest/gtest.h>
+
+#include "drake/common/test_utilities/eigen_matrix_compare.h"
+#include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/math/rigid_transform.h"
+#include "drake/multibody/parsing/parser.h"
+#include "drake/multibody/plant/multibody_plant.h"
+#include "drake/multibody/tree/revolute_joint.h"
+
+namespace drake {
+namespace examples {
+namespace multibody {
+namespace four_bar {
+namespace {
+
+using drake::multibody::BodyIndex;
+using drake::multibody::Link;
+using drake::multibody::MultibodyConstraintId;
+using drake::multibody::MultibodyPlant;
+using drake::multibody::Parser;
+using drake::multibody::RevoluteJoint;
+using Eigen::Vector3d;
+using Eigen::VectorXd;
+using math::RigidTransformd;
+using solvers::MathematicalProgramResult;
+using systems::Context;
+
+constexpr double kDriverLimit = 0.3;  // radians
+
+/* Assembles the unassembled four-bar linkage of four_bar_unassembled.sdf, with
+two additions: the driver is limited to ±kDriverLimit, and a ball constraint
+that can never be satisfied pins the driver's origin, which is on its axle, to
+a point 10 m away. AssembleWelds() must ignore the ball. */
+class AssembleWeldsTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    Parser(&plant_).AddModelsFromUrl(
+        "package://drake/examples/multibody/four_bar/four_bar_unassembled.sdf");
+    plant_.GetMutableJointByName<RevoluteJoint>("world_driver")
+        .set_position_limits(Vector1d(-kDriverLimit), Vector1d(kDriverLimit));
+    plant_.AddBallConstraint(plant_.world_body(), Vector3d(10, 0, 0),
+                             plant_.GetBodyByName("driver"), Vector3d::Zero());
+    plant_.Finalize();
+    ASSERT_EQ(plant_.num_loop_constraints(), 1);
+    ASSERT_EQ(plant_.num_ball_constraints(), 1);
+    context_ = plant_.CreateDefaultContext();
+  }
+
+  const RevoluteJoint<double>& joint(const char* name) const {
+    return plant_.GetJointByName<RevoluteJoint>(name);
+  }
+
+  /* Returns true if the shadow link that closes the loop coincides with the
+  coupler it was split from. */
+  bool LoopIsClosed() const {
+    const Link<double>& shadow =
+        plant_.get_body(BodyIndex(plant_.num_user_bodies()));
+    EXPECT_TRUE(shadow.is_ephemeral());
+    const RigidTransformd X_CS = plant_.CalcRelativeTransform(
+        *context_, shadow.primary_link().body_frame(), shadow.body_frame());
+    return X_CS.IsNearlyEqualTo(RigidTransformd::Identity(), 1e-5);
+  }
+
+  MultibodyPlant<double> plant_{1.0e-3};
+  std::unique_ptr<Context<double>> context_;
+};
+
+/* A locked joint stays where it is when that is within its limits, and is
+moved to the limit it violates when it isn't. */
+TEST_F(AssembleWeldsTest, HoldsLockedJointWithinItsLimits) {
+  ASSERT_FALSE(LoopIsClosed());
+  const VectorXd q_unassembled = plant_.GetPositions(*context_);
+  struct Case {
+    double locked_at;
+    double held_at;
+  };
+  for (const Case& c :
+       {Case{0.2, 0.2}, Case{0.5, kDriverLimit}, Case{-0.5, -kDriverLimit}}) {
+    SCOPED_TRACE(fmt::format("Driver locked at {}", c.locked_at));
+    plant_.SetPositions(context_.get(), q_unassembled);
+    joint("world_driver").set_angle(context_.get(), c.locked_at);
+    joint("world_driver").Lock(context_.get());
+
+    const MathematicalProgramResult result =
+        AssembleWelds(plant_, context_.get());
+    ASSERT_TRUE(result.is_success());
+    EXPECT_TRUE(LoopIsClosed());
+    EXPECT_NEAR(joint("world_driver").get_angle(*context_), c.held_at, 1e-12);
+  }
+}
+
+/* With the loop's weld inactive there is nothing to satisfy, so the nearest
+configuration is the starting one. */
+TEST_F(AssembleWeldsTest, IgnoresInactiveWelds) {
+  for (MultibodyConstraintId id : plant_.GetConstraintIds()) {
+    plant_.SetConstraintActiveStatus(context_.get(), id, false);
+  }
+  const VectorXd q_unassembled = plant_.GetPositions(*context_);
+  const MathematicalProgramResult result =
+      AssembleWelds(plant_, context_.get());
+  ASSERT_TRUE(result.is_success());
+  EXPECT_TRUE(
+      CompareMatrices(plant_.GetPositions(*context_), q_unassembled, 1e-12));
+}
+
+/* With the driver, the rocker, and the coupler all locked, only the shadow can
+move, and it cannot reach the coupler. The solve fails and the positions are
+left as they were. */
+TEST_F(AssembleWeldsTest, LeavesPositionsAloneOnFailure) {
+  joint("world_driver").Lock(context_.get());
+  joint("world_rocker").Lock(context_.get());
+  joint("driver_coupler").Lock(context_.get());
+  const VectorXd q_unassembled = plant_.GetPositions(*context_);
+  const MathematicalProgramResult result =
+      AssembleWelds(plant_, context_.get());
+  EXPECT_FALSE(result.is_success());
+  EXPECT_EQ(plant_.GetPositions(*context_), q_unassembled);
+}
+
+TEST_F(AssembleWeldsTest, RejectsNonpositiveTolerance) {
+  for (double tolerance :
+       {0.0, -1.0e-6, std::numeric_limits<double>::quiet_NaN()}) {
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        AssembleWelds(plant_, context_.get(), tolerance), ".*tolerance > 0.*");
+  }
+}
+
+}  // namespace
+}  // namespace four_bar
+}  // namespace multibody
+}  // namespace examples
+}  // namespace drake

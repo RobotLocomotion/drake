@@ -100,19 +100,21 @@ satisfied). An unassembled system can be created with the Drake API or using the
 `<drake:independent_frames>` extension to SDFormat's `<joint>` specification.
 
 An unassembled system must be assembled prior to simulating it. That is, a
-configuration must be found in which all constraints are satisfied. Because
-both SAP and CENIC solvers satisfy constraints as part of their normal
-operation, they are usually capable of assembling an unassembled system in a few
-initial steps. Systems that are very far from being assembled may fail to
-assemble. In that case you must modify the starting configuration to be closer
-to an assembled configuration prior to running SAP or CENIC.
+configuration must be found in which all constraints are satisfied. We
+recommend doing that by optimization: find the configuration nearest the
+unassembled one at which the constraints are satisfied, and start the
+simulation from there. The Drake example
+`examples/multibody/four_bar/four_bar_unassembled` shows how, using a function
+`AssembleWelds()` that you can copy for your own models. It satisfies weld
+constraints, which are what close kinematic loops. A system with loops can
+usually be assembled in more than one way, and this finds the one nearest the
+starting configuration, so start your system near the configuration you intend.
 
-If you use SAP or CENIC to assemble your system, we recommend that you run long
-enough to assemble, and then restart your simulation at that configuration and
-with the velocities reset to their initial values. That's because simulating
-while the constraints are not satisfied is nonphysical and likely to involve
-large forces and high velocities. To see one way to organize this, please look
-at the Drake example `examples/multibody/four_bar/four_bar_unassembled`.
+If you simulate an unassembled system, SAP and CENIC will tend to satisfy the
+broken constraints after some initial steps. But those steps are nonphysical
+and are likely to involve large forces and high velocities, so you would need
+to restart the simulation once the constraints are satisfied, at that
+configuration and with the velocities reset to their initial values.
 
 ### Disabling automatic loop modeling
 
