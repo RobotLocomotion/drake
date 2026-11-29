@@ -92,11 +92,12 @@ assembled before it can be simulated. The example shows:
   retargeting one joint onto the shadow, and adding a weld constraint that
   holds the shadow to the link it was split from.
 * That the system can be defined in an unassembled configuration, and then
-  assembled by optimization. `AssembleNearestConfiguration()`, in
-  `assemble_nearest_configuration.h`, finds the configuration nearest the
-  unassembled one that satisfies the weld, with the input joint locked to hold
-  it at the angle it was defined with. Nothing in it is specific to this
-  example, so you can copy it for your own models.
+  assembled by optimization. `AssembleWelds()`, in `assemble_welds.h`, finds
+  the configuration nearest the unassembled one that satisfies the weld, with
+  the input joint locked at `--driver_angle` (zero, as defined, by default).
+  Nothing in it is specific to this example, so you can copy it for your own
+  models. It satisfies only weld constraints, which is what closes loops, and
+  ignores other kinds.
 
 The optimizer reports only where the linkage ends up, not how it gets there,
 so the example shows the linkage moving from its defined configuration to its

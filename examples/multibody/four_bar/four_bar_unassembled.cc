@@ -5,10 +5,10 @@ file. The linkage and its geometry are described in four_bar_unassembled.sdf,
 which uses Drake's <drake:independent_frames/> joint extension to give each
 joint two independent frames; without it, a model parsed from a file is always
 assembled. The linkage is assembled by optimization and then simulated. The
-assembly uses AssembleNearestConfiguration(), in
-assemble_nearest_configuration.h, which finds the configuration nearest the
-unassembled one that satisfies the weld constraint that closes the loop. That
-function is not specific to this example; you can copy it for your own models.
+assembly uses AssembleWelds(), in assemble_welds.h, which finds the
+configuration nearest the unassembled one that satisfies the weld constraint
+that closes the loop. That function is not specific to this example; you can
+copy it for your own models.
 For pedagogical purposes, the example also visualizes the shadow link and weld
 constraint that Drake creates to model the loop; a shadow does not exist until
 the model is finalized, so it cannot be drawn by the model file. Refer to
@@ -27,7 +27,7 @@ README.md for more details and comparisons with the other four-bar examples. */
 #include <fmt/format.h>
 #include <gflags/gflags.h>
 
-#include "drake/examples/multibody/four_bar/assemble_nearest_configuration.h"
+#include "drake/examples/multibody/four_bar/assemble_welds.h"
 #include "drake/geometry/geometry_instance.h"
 #include "drake/geometry/geometry_roles.h"
 #include "drake/geometry/scene_graph.h"
@@ -49,7 +49,7 @@ namespace drake {
 using Eigen::Vector3d;
 using Eigen::Vector4d;
 using Eigen::VectorXd;
-using examples::multibody::four_bar::AssembleNearestConfiguration;
+using examples::multibody::four_bar::AssembleWelds;
 using geometry::Box;
 using geometry::Cylinder;
 using geometry::FrameId;
@@ -242,10 +242,10 @@ double FourBarUnassembledDemo::CalcLoopClosureError(
 }
 
 /* Assembles the linkage with the driver held at `driver_angle`, and shows it
-moving there from its defined configuration. The driver is locked while the
-optimizer assembles the linkage around it, so that it stays where it was put,
-and then released. Nothing is simulated, so the linkage is still at rest at
-time zero. */
+moving there from its defined configuration, the driver turning along with the
+rest. The driver is locked at `driver_angle` while the optimizer assembles the
+linkage around it, and then released. Nothing is simulated, so the linkage is
+still at rest at time zero. */
 void FourBarUnassembledDemo::Assemble(double driver_angle) {
   Context<double>& context = mutable_plant_context();
   const VectorXd q_unassembled = four_bar_->GetPositions(context);
@@ -253,8 +253,7 @@ void FourBarUnassembledDemo::Assemble(double driver_angle) {
       four_bar_->GetJointByName<RevoluteJoint>("world_driver");
   driver_joint.set_angle(&context, driver_angle);
   driver_joint.Lock(&context);
-  const MathematicalProgramResult result =
-      AssembleNearestConfiguration(*four_bar_, &context);
+  const MathematicalProgramResult result = AssembleWelds(*four_bar_, &context);
   if (!result.is_success()) {
     throw std::runtime_error(fmt::format(
         "Failed to assemble the linkage: {} reported {}.",
