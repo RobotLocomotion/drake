@@ -1,8 +1,8 @@
-#include "drake/examples/multibody/four_bar/assemble_nearest_configuration.h"
+#include "drake/examples/multibody/four_bar/assemble_welds.h"
 
 #include <memory>
-#include <stdexcept>
 
+#include "drake/common/drake_throw.h"
 #include "drake/multibody/inverse_kinematics/position_constraint.h"
 #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
 #include "drake/solvers/mathematical_program.h"
@@ -26,37 +26,36 @@ using solvers::MathematicalProgramResult;
 using solvers::VectorXDecisionVariable;
 using systems::Context;
 
-MathematicalProgramResult AssembleNearestConfiguration(
-    const MultibodyPlant<double>& plant, Context<double>* plant_context,
-    double tolerance) {
-  if (plant.num_constraints() != plant.num_weld_constraints()) {
-    throw std::logic_error(
-        "AssembleNearestConfiguration() can satisfy only weld constraints.");
-  }
+MathematicalProgramResult AssembleWelds(const MultibodyPlant<double>& plant,
+                                        Context<double>* plant_context,
+                                        double tolerance) {
+  DRAKE_THROW_UNLESS(tolerance > 0);
   const VectorXd q_start = plant.GetPositions(*plant_context);
   const int nq = plant.num_positions();
 
   MathematicalProgram prog;
   const VectorXDecisionVariable q = prog.NewContinuousVariables(nq, "q");
 
-  // Look for the assembled configuration nearest the starting one.
-  prog.AddQuadraticErrorCost(MatrixXd::Identity(nq, nq), q_start, q);
-
-  // Keep the joints within their limits and the locked joints where they are,
+  // Move any joint that is outside its limits to the limit it violates. Then
+  // keep the joints within their limits and the locked joints where they are,
   // and keep any quaternions unit length.
-  prog.AddBoundingBoxConstraint(plant.GetPositionLowerLimits(),
-                                plant.GetPositionUpperLimits(), q);
+  VectorXd q_lower = plant.GetPositionLowerLimits();
+  VectorXd q_upper = plant.GetPositionUpperLimits();
+  const VectorXd q_in_range = q_start.cwiseMax(q_lower).cwiseMin(q_upper);
   for (JointIndex index : plant.GetJointIndices()) {
     const Joint<double>& joint = plant.get_joint(index);
     if (joint.is_locked(*plant_context)) {
       const int start = joint.position_start();
       const int count = joint.num_positions();
-      prog.AddBoundingBoxConstraint(q_start.segment(start, count),
-                                    q_start.segment(start, count),
-                                    q.segment(start, count));
+      q_lower.segment(start, count) = q_in_range.segment(start, count);
+      q_upper.segment(start, count) = q_in_range.segment(start, count);
     }
   }
+  prog.AddBoundingBoxConstraint(q_lower, q_upper, q);
   drake::multibody::AddUnitQuaternionConstraintOnPlant(plant, q, &prog);
+
+  // Look for the assembled configuration nearest the in-range one.
+  prog.AddQuadraticErrorCost(MatrixXd::Identity(nq, nq), q_in_range, q);
 
   // A weld constraint holds frame P, fixed on body A, coincident with frame Q,
   // fixed on body B. We impose that by requiring three points R to coincide,
@@ -73,6 +72,9 @@ MathematicalProgramResult AssembleNearestConfiguration(
   // N.B. MultibodyPlant does not yet offer a public way to ask for the frames
   // of its weld constraints, so this uses get_weld_constraint_specs(), which is
   // marked "(Internal use only)".
+  //
+  // TODO(sherm1) A complete assembler would also satisfy the other kinds of
+  // constraint (coupler, distance, ball, and tendon); this one ignores them.
   const Vector3d slack = Vector3d::Constant(tolerance);
   for (const auto& [id, weld] : plant.get_weld_constraint_specs()) {
     if (!plant.GetConstraintActiveStatus(*plant_context, id)) continue;
@@ -89,7 +91,7 @@ MathematicalProgramResult AssembleNearestConfiguration(
     }
   }
 
-  const MathematicalProgramResult result = solvers::Solve(prog, q_start);
+  const MathematicalProgramResult result = solvers::Solve(prog, q_in_range);
   // The constraints were evaluated using `plant_context`, so it holds whatever
   // positions were tried last. Set them explicitly either way.
   plant.SetPositions(plant_context,
