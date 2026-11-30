@@ -94,9 +94,11 @@ QuaternionFloatingJoint in ``plant``, whether the user added it or
 Finalize() did, will be enforced to have unit length, and all
 quaternion variables will be bounded to be within [-1, 1].
 
-This function does not know whether joints are locked, so it will add
-unnecessary constraints to locked quaternion-using joints. These
-constraints should be harmless in most cases.
+This function takes no Context, so it cannot know whether a joint is
+locked; it adds constraints to locked quaternion-using joints as well.
+If your plant has locked joints, consider
+AddMultibodyPlantConstraints(), which accounts for them when given a
+plant Context.
 
 Additionally, if the initial guess for the quaternion variables has
 not been set (it is nan), then this method calls

@@ -7,6 +7,7 @@
 #include "drake/math/autodiff_gradient.h"
 #include "drake/multibody/inverse_kinematics/test/inverse_kinematics_test_utilities.h"
 #include "drake/multibody/tree/quaternion_floating_joint.h"
+#include "drake/multibody/tree/revolute_joint.h"
 #include "drake/solvers/solve.h"
 
 namespace drake {
@@ -80,10 +81,14 @@ GTEST_TEST(UnitQuaternionConstraintTest, UserAddedFloatingJoints) {
   const auto M = SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1);
   const auto& body1 = plant.AddRigidBody("body1", M);
   const auto& body2 = plant.AddRigidBody("body2", M);
+  const auto& body3 = plant.AddRigidBody("body3", M);
   const auto& world_body1 = plant.AddJoint<QuaternionFloatingJoint>(
       "world_body1", plant.world_body(), std::nullopt, body1, std::nullopt);
-  const auto& body1_body2 = plant.AddJoint<QuaternionFloatingJoint>(
-      "body1_body2", body1, std::nullopt, body2, std::nullopt);
+  const auto& body1_body3 =
+      plant.AddJoint<RevoluteJoint>("body1_body3", body1, std::nullopt, body3,
+                                    std::nullopt, Eigen::Vector3d::UnitZ());
+  const auto& body3_body2 = plant.AddJoint<QuaternionFloatingJoint>(
+      "body3_body2", body3, std::nullopt, body2, std::nullopt);
   plant.Finalize();
   EXPECT_FALSE(body1.is_floating_base_body());
   EXPECT_FALSE(body2.is_floating_base_body());
@@ -94,8 +99,11 @@ GTEST_TEST(UnitQuaternionConstraintTest, UserAddedFloatingJoints) {
   ASSERT_EQ(bindings.size(), 4);
   ASSERT_EQ(prog.generic_constraints().size(), 2);
   ASSERT_EQ(prog.bounding_box_constraints().size(), 2);
+  for (const auto& binding : bindings) {
+    EXPECT_FALSE(binding.ContainsVariable(q(body1_body3.position_start())));
+  }
   const int starts[] = {world_body1.position_start(),
-                        body1_body2.position_start()};
+                        body3_body2.position_start()};
   for (int i = 0; i < 2; ++i) {
     const Vector4<symbolic::Variable> quat_vars = q.segment<4>(starts[i]);
     const auto& unit_constraint = prog.generic_constraints()[i];
