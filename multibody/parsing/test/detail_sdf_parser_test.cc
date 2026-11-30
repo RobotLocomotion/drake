@@ -2186,6 +2186,114 @@ TEST_F(SdfParserTest, IndependentFramesModelWithoutLinksError) {
   plant_.Finalize();
 }
 
+// An ordinary <joint> must not name a frame of a model with no links, whether
+// the model's implicit frame, one of its explicit frames, or a frame attached
+// to one (G), in either <parent> or <child>. It's an error that names the
+// joint, not an unrelated exception.
+TEST_F(SdfParserTest, JointModelWithoutLinksError) {
+  for (const bool at_world : {false, true}) {
+    for (const std::string name : {"s::F", "s", "G"}) {
+      for (const bool in_parent : {true, false}) {
+        SCOPED_TRACE(fmt::format("{} {} {}", at_world ? "world" : "model", name,
+                                 in_parent ? "parent" : "child"));
+        const std::string model_name =
+            fmt::format("m{}", plant_.num_model_instances());
+        const std::string prefix = at_world ? model_name + "::" : "";
+        // At world scope, G is a world frame, which needs a unique name.
+        const std::string g_name =
+            at_world ? model_name + "_G" : std::string("G");
+        const std::string frame_name = name == "G" ? g_name : prefix + name;
+        const std::string frames =
+            fmt::format("<frame name='{}' attached_to='{}s'/>", g_name, prefix);
+        const std::string joint =
+            fmt::format(R"""(
+<joint name='j' type='revolute'>
+  <parent>{}</parent>
+  <child>{}</child>
+  <axis><xyz>0 0 1</xyz></axis>
+</joint>)""",
+                        in_parent ? frame_name : prefix + "D",
+                        in_parent ? prefix + "D" : frame_name);
+        const std::string model = fmt::format(
+            R"""(
+<model name='{}'>
+  <model name='s'>
+    <static>true</static>
+    <frame name='F'/>
+  </model>
+  <link name='D'/>{}{}
+</model>)""",
+            model_name, at_world ? "" : frames, at_world ? "" : joint);
+        const int num_joints = plant_.num_joints();
+        ParseTestString(at_world ? fmt::format("<world name='w'>{}{}{}</world>",
+                                               model, frames, joint)
+                                 : model,
+                        "1.12");
+        EXPECT_THAT(
+            TakeError(),
+            MatchesRegex(fmt::format(
+                ".*<joint name='j'>: <{0}>{1}</{0}> resolves to model '{2}::s' "
+                "rather than to a link\\. "
+                "Name a link, or a frame attached to a link\\.",
+                in_parent ? "parent" : "child", frame_name, model_name)));
+        EXPECT_EQ(plant_.num_joints(), num_joints);
+      }
+    }
+  }
+
+  // What the failed models left in the plant must still be sound.
+  plant_.Finalize();
+}
+
+// A static model that has links can still resolve a joint's endpoint to its
+// implicit model frame, so the error can't say that the model has no links.
+TEST_F(SdfParserTest, JointStaticModelWithLinksError) {
+  ASSERT_NO_THROW(ParseTestString(R"""(
+<model name='m'>
+  <model name='s'>
+    <static>true</static>
+    <link name='L'/>
+  </model>
+  <link name='D'/>
+  <joint name='j' type='fixed'>
+    <parent>s</parent>
+    <child>D</child>
+  </joint>
+</model>)""",
+                                  "1.12"));
+  ASSERT_EQ(NumErrors(), 1);
+  const std::string error = TakeError();
+  EXPECT_THAT(error, HasSubstr("<joint name='j'>: <parent>s</parent>"));
+  EXPECT_THAT(error, Not(HasSubstr("has no links")));
+  EXPECT_FALSE(plant_.HasJointNamed("j"));
+}
+
+// A world joint is diagnosed from the SDFormat names, even when the plant
+// registered its models under a prefix.
+TEST_F(SdfParserTest, WorldJointPrefixedModelWithoutLinksError) {
+  ASSERT_NO_THROW(ParseTestString(R"""(
+<world name='w'>
+  <model name='m'>
+    <model name='s'>
+      <static>true</static>
+      <frame name='F'/>
+    </model>
+    <link name='D'/>
+  </model>
+  <joint name='j' type='fixed'>
+    <parent>m::s::F</parent>
+    <child>m::D</child>
+  </joint>
+</world>)""",
+                                  "1.12", "prefix"));
+  EXPECT_TRUE(plant_.HasModelInstanceNamed("prefix::m::s"));
+  ASSERT_EQ(NumErrors(), 1);
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(R"(<literal-string>\.sdf:[1-9][0-9]*: error: )"
+                           ".*<joint name='j'>.*<parent>m::s::F</parent>.*"));
+  EXPECT_FALSE(plant_.HasJointNamed("j"));
+}
+
 // This is what <drake:independent_frames/> is for: a closed kinematic loop that
 // is not assembled as written. This four-bar is drawn with its rocker 0.5 m
 // too far from the end of the coupler for the loop to close. Without
