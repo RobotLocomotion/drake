@@ -633,6 +633,7 @@ drake_cc_googletest(
         ":lcm_image_array_to_images",
         "//common:find_resource",
         "//lcmtypes:lcmtypes_drake_cc",
+        "@zlib",
     ],
 )
 
