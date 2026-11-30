@@ -9,15 +9,19 @@ trigonometry. Drake does the rest:
 
 * At `Finalize()`, MultibodyPlant finds the kinematic loops that the pins form,
   three per leg, and breaks each one by splitting one of its parts into two
-  links, the part and a "shadow" of it, joined by a weld constraint.
+  links, the part and a "shadow" of it, joined by a weld constraint. See
+  [Loops in the body-joint graph][loops] for more about how Drake models loops.
 * `AssembleNearestConfiguration()`, in `assemble_nearest_configuration.h`,
   assembles the legs by optimization: it finds the configuration nearest the
   unassembled one that satisfies every weld. Nothing in it is specific to this
   example, so you can copy it for your own models.
 * Motors that the program adds turn each leg's crank to its phase on the
   crankshaft, in simulation, and the cranks are locked there.
-* Finally the crankshaft turns, and the legs walk the machine along the ground
-  if there are enough of them to hold it up.
+* Finally the crankshaft turns, and the legs walk the machine along the ground.
+  Models with fewer than eight legs can't stand, so the program keeps their
+  chassis locked in the air, and their legs walk in place.
+
+[loops]: https://drake.mit.edu/troubleshooting.html#mbp-loops-in-graph
 
 The bar lengths are Jansen's "holy numbers." See
 [Jansen's linkage](https://en.wikipedia.org/wiki/Jansen%27s_linkage) for the
@@ -51,11 +55,15 @@ waiting for you to press Enter each time:
    drawn the same way (or as its mirror image), with its crank lined up with the
    others, and some parts' holes are away from the pins they belong on. The
    shadow links are not drawn.
-2. Once the legs are assembled, with all of their cranks lined up. The legs
-   take three seconds to move from where they were drawn to where they are
-   assembled, so that you can watch it happen.
+2. Once the legs are assembled, with all of their cranks lined up. This step
+   is not simulated: `AssembleNearestConfiguration()` solves a
+   `MathematicalProgram` for the assembled configuration directly. The
+   optimizer doesn't say how the legs got there, so the program just
+   interpolates their joint angles from where they were drawn to where they are
+   assembled, over three seconds, so that you can watch.
 3. Once each crank has been turned to its phase on the crankshaft and locked
-   there.
+   there. This step is simulated: motors turn the cranks while the weld
+   constraints keep the legs assembled.
 
 Then the crankshaft turns for ten seconds of simulated time, and the program
 reports how far the machine walked:
