@@ -5,6 +5,7 @@
 #include <string>
 
 #include "drake/common/autodiff.h"
+#include "drake/common/drake_throw.h"
 #include "drake/common/nice_type_name.h"
 #include "drake/multibody/tree/frame_body_pose_cache.h"
 #include "drake/multibody/tree/multibody_element.h"
@@ -87,6 +88,15 @@ class Frame : public MultibodyElement<T> {
   bool is_link_frame() const {
     return this->index() == link().link_frame().index();
   }
+
+  /// Returns true if the code that created this frame marked it as an
+  /// implementation detail of the model (for example, a parser's offset frame
+  /// for a joint) rather than something the user authored. Consumers can use
+  /// the flag to keep such frames out of user-facing views of the model. Once
+  /// the frame has been added to a MultibodyTree, the value never changes. It
+  /// is unrelated to is_ephemeral(), which marks elements added during
+  /// Finalize().
+  bool is_implementation_detail() const { return is_implementation_detail_; }
 
   /// (Internal use only) Returns the frame to which this %Frame is fixed (a
   /// FixedOffsetFrame's parent frame, otherwise its link frame), or nullptr for
@@ -598,6 +608,15 @@ class Frame : public MultibodyElement<T> {
         name_(internal::DeprecateWhenEmptyName(name, "Frame")),
         link_(link) {}
 
+#ifndef DRAKE_DOXYGEN_CXX
+  // (Internal use only) Sets the value reported by is_implementation_detail().
+  // Throws if this frame has already been added to a MultibodyTree.
+  void set_is_implementation_detail(bool value) {
+    DRAKE_THROW_UNLESS(!this->has_parent_tree());
+    is_implementation_detail_ = value;
+  }
+#endif
+
   /// Called by DoDeclareParameters(). Derived classes may choose to override
   /// to declare their sub-class specific parameters.
   virtual void DoDeclareFrameParameters(internal::MultibodyTreeSystem<T>*) {}
@@ -681,6 +700,10 @@ class Frame : public MultibodyElement<T> {
 
   // The link to which this frame is attached.
   const Link<T>& link_;
+
+  // Set only by the code that creates the frame, before it is added to a tree.
+  // Subclasses that support it copy it when cloned.
+  bool is_implementation_detail_{false};
 };
 
 }  // namespace multibody
