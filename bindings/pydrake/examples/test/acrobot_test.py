@@ -100,6 +100,16 @@ class TestAcrobot(unittest.TestCase):
         self.assertIsInstance(
             acrobot.get_mutable_state(context=context), AcrobotState
         )
+        # The mutable state aliases the context, rather than being a copy. Use
+        # a fresh context: once Python has a wrapper for a state object, the
+        # binding returns that wrapper, whatever its return value policy.
+        fresh_context = acrobot.CreateDefaultContext()
+        mutable_state = acrobot.get_mutable_state(context=fresh_context)
+        mutable_state.set_theta1(0.25)
+        self.assertEqual(
+            acrobot.get_state(context=fresh_context).theta1(), 0.25
+        )
+        self.assertEqual(fresh_context.get_continuous_state_vector()[0], 0.25)
         self.assertIsInstance(
             acrobot.get_parameters(context=context), AcrobotParams
         )
