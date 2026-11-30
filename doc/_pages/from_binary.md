@@ -148,15 +148,18 @@ with date YYYYMMDD preceded by ``0.0.``. For example,
 * [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818-resolute-arm64.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818-resolute-arm64.tar.gz)
 * https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818-mac-arm64.tar.gz
 
-Packages that use `nanobind` instead of `pybind11` are marked as "alpha
-release", e.g., `0.0.20260818a1`. For example,
+<!-- TODO(#21572): Remove this pybind11 "beta release" section once pybind11 support is removed. -->
+Packages that use the older `pybind11` binder instead of its newer `nanobind`
+replacement are marked as "beta release", e.g., `0.0.20260818b1`. The `pybind11`
+packages are provided for backwards compatibility and will stop being published
+on or after 2027-03-01. For example,
 
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-noble.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-noble.tar.gz)
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-noble-arm64.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-noble-arm64.tar.gz)
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-resolute-amd64.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-resolute-amd64.tar.gz)
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-resolute-amd64v3.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-resolute-amd64v3.tar.gz)
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-resolute-arm64.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-resolute-arm64.tar.gz)
-* https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818a1-mac-arm64.tar.gz
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-noble.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-noble.tar.gz)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-noble-arm64.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-noble-arm64.tar.gz)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-resolute-amd64.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-resolute-amd64.tar.gz)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-resolute-amd64v3.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-resolute-amd64v3.tar.gz)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-resolute-arm64.tar.gz](https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-resolute-arm64.tar.gz)
+* https://drake-packages.csail.mit.edu/drake/nightly/drake-0.0.20260818b1-mac-arm64.tar.gz
 
 As with stable releases, users of macOS must download using a command-line tool
 such as ``curl`` instead of using a web browser, to avoid hassles from
