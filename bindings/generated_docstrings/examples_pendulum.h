@@ -362,7 +362,10 @@ R"""(Scalar-converting copy constructor. See system_scalar_conversion.)""";
           // Symbol: drake::examples::pendulum::PendulumPlant::get_mutable_state
           struct /* get_mutable_state */ {
             // Source: drake/examples/pendulum/pendulum_plant.h
-            const char* doc = R"""()""";
+            const char* doc =
+R"""(Returns the plant's mutable state, as stored in the context. This
+invalidates the context's cached values that depend on the state, so
+call it immediately before writing.)""";
           } get_mutable_state;
           // Symbol: drake::examples::pendulum::PendulumPlant::get_parameters
           struct /* get_parameters */ {
@@ -372,7 +375,13 @@ R"""(Scalar-converting copy constructor. See system_scalar_conversion.)""";
           // Symbol: drake::examples::pendulum::PendulumPlant::get_state
           struct /* get_state */ {
             // Source: drake/examples/pendulum/pendulum_plant.h
-            const char* doc = R"""()""";
+            const char* doc =
+R"""(Returns the plant's state, as stored in the context. The result is a
+live reference for reading: it reflects later changes to the context's
+state. To write the state, call get_mutable_state() immediately before
+writing, so that the context invalidates any cached values (e.g.,
+energies) that depend on the state. Writing through this reference
+skips that invalidation, and cached values can go stale.)""";
           } get_state;
           // Symbol: drake::examples::pendulum::PendulumPlant::get_state_output_port
           struct /* get_state_output_port */ {

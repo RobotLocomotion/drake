@@ -51,6 +51,13 @@ class TestAcrobot(unittest.TestCase):
         self.assertEqual(state.theta2(), 3.0)
         self.assertEqual(state.theta2dot(), 4.0)
 
+    def test_get_state_returns_reference(self):
+        acrobot = AcrobotPlant()
+        context = acrobot.CreateDefaultContext()
+        state = acrobot.get_state(context=context)
+        context.SetContinuousState([0.25, 0.0, 0.0, 0.0])
+        self.assertEqual(state.theta1(), 0.25)
+
     def test_geometry(self):
         builder = DiagramBuilder()
         plant = builder.AddSystem(AcrobotPlant())
@@ -100,6 +107,21 @@ class TestAcrobot(unittest.TestCase):
         self.assertIsInstance(
             acrobot.get_mutable_state(context=context), AcrobotState
         )
+        # We want to test the return value policy of the get_*_state() methods
+        # (values changed on the "mutable" state are visible via the context
+        # and "non-mutable" instance).
+        #
+        # We can't use the original context; the bindings library can subvert
+        # the return value policy for an object that has already been accessed
+        # (i.e., via context.get_mutable_continuous_state_vector() above).
+        # So, we start with a fresh context.
+        fresh_context = acrobot.CreateDefaultContext()
+        mutable_state = acrobot.get_mutable_state(context=fresh_context)
+        mutable_state.set_theta1(0.25)
+        self.assertEqual(
+            acrobot.get_state(context=fresh_context).theta1(), 0.25
+        )
+        self.assertEqual(fresh_context.get_continuous_state_vector()[0], 0.25)
         self.assertIsInstance(
             acrobot.get_parameters(context=context), AcrobotParams
         )
