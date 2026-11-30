@@ -34,19 +34,14 @@ AddUnitQuaternionConstraintOnPlant(
     solvers::MathematicalProgram* prog) {
   DRAKE_DEMAND(q_vars.rows() == plant.num_positions());
   std::vector<solvers::Binding<solvers::Constraint>> bindings;
-  // Loop through each body
-  for (BodyIndex body_index{0}; body_index < plant.num_bodies(); ++body_index) {
-    const auto& body = plant.get_body(body_index);
-    if (body.has_quaternion_dofs()) {
-      Vector4<symbolic::Variable> quat_vars =
-          q_vars.segment<4>(body.floating_positions_start());
-      bindings.emplace_back(
-          prog->AddConstraint(solvers::Binding<solvers::Constraint>(
-              std::make_shared<UnitQuaternionConstraint>(), quat_vars)));
-      bindings.emplace_back(prog->AddBoundingBoxConstraint(-1, 1, quat_vars));
-      if (prog->GetInitialGuess(quat_vars).array().isNaN().all()) {
-        prog->SetInitialGuess(quat_vars, Eigen::Vector4d(1, 0, 0, 0));
-      }
+  for (int quaternion_start : plant.graph().forest().quaternion_starts()) {
+    Vector4<symbolic::Variable> quat_vars = q_vars.segment<4>(quaternion_start);
+    bindings.emplace_back(
+        prog->AddConstraint(solvers::Binding<solvers::Constraint>(
+            std::make_shared<UnitQuaternionConstraint>(), quat_vars)));
+    bindings.emplace_back(prog->AddBoundingBoxConstraint(-1, 1, quat_vars));
+    if (prog->GetInitialGuess(quat_vars).array().isNaN().all()) {
+      prog->SetInitialGuess(quat_vars, Eigen::Vector4d(1, 0, 0, 0));
     }
   }
   return bindings;
