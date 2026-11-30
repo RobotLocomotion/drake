@@ -85,13 +85,13 @@ void DefineExamplesPendulum(py::module_ m) {
           doc.PendulumPlant.get_state_output_port.doc)
       .def_static("get_state",
           py::overload_cast<const Context<T>&>(&PendulumPlant<T>::get_state),
-          py::arg("context"),
-          // Keey alive, ownership: `return` keeps `context` alive
+          py::arg("context"), py_rvp::reference,
+          // Keep alive, ownership: `return` keeps `context` alive
           py::keep_alive<0, 1>(), doc.PendulumPlant.get_state.doc)
       .def_static("get_mutable_state",
           py::overload_cast<Context<T>*>(&PendulumPlant<T>::get_mutable_state),
-          py::arg("context"),
-          // Keey alive, ownership: `return` keeps `context` alive
+          py::arg("context"), py_rvp::reference,
+          // Keep alive, ownership: `return` keeps `context` alive
           py::keep_alive<0, 1>(), doc.PendulumPlant.get_mutable_state.doc)
       .def("get_parameters", &PendulumPlant<T>::get_parameters,
           py_rvp::reference_internal, py::arg("context"),

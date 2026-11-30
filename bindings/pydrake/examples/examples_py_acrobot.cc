@@ -111,12 +111,12 @@ void DefineExamplesAcrobot(py::module_ m) {
           doc.AcrobotPlant.MassMatrix.doc)
       .def_static("get_state",
           py::overload_cast<const Context<T>&>(&AcrobotPlant<T>::get_state),
-          py::arg("context"),
-          // Keey alive, ownership: `return` keeps `context` alive
+          py::arg("context"), py_rvp::reference,
+          // Keep alive, ownership: `return` keeps `context` alive
           py::keep_alive<0, 1>(), doc.AcrobotPlant.get_state.doc)
       .def_static("get_mutable_state",
           py::overload_cast<Context<T>*>(&AcrobotPlant<T>::get_mutable_state),
-          py::arg("context"),
+          py::arg("context"), py_rvp::reference,
           // Keep alive, ownership: `return` keeps `context` alive
           py::keep_alive<0, 1>(), doc.AcrobotPlant.get_mutable_state.doc)
       .def("get_parameters", &AcrobotPlant<T>::get_parameters,

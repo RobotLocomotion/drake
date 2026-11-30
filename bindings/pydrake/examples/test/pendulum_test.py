@@ -26,6 +26,20 @@ class TestPendulum(unittest.TestCase):
         self.assertIsInstance(
             pendulum.get_mutable_state(context=context), PendulumState
         )
+        # We want to test the return value policy of the get_*_state() methods
+        # (values changed on the "mutable" state are visible via the context
+        # and "non-mutable" instance).
+        #
+        # We can't use the original context; the bindings library can subvert
+        # the return value policy for an object that has already been accessed.
+        # So, we start with a fresh context.
+        fresh_context = pendulum.CreateDefaultContext()
+        mutable_state = pendulum.get_mutable_state(context=fresh_context)
+        mutable_state.set_theta(0.25)
+        self.assertEqual(
+            pendulum.get_state(context=fresh_context).theta(), 0.25
+        )
+        self.assertEqual(fresh_context.get_continuous_state_vector()[0], 0.25)
         self.assertIsInstance(
             pendulum.get_parameters(context=context), PendulumParams
         )
