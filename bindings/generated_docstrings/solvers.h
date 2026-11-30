@@ -9763,7 +9763,13 @@ output argument where the projected value will be placed.)""";
           const char* doc =
 R"""(Specify a solver interface to be used when solving the L2 projection
 onto the feasible set of the MathematicalProgram it's being used to
-solve.)""";
+solve.
+
+The pointer is aliased, not owned: the interface must remain valid for
+as long as any later call to Solve() might use it. Passing nullptr
+(the default) lets Solve() choose a solver with ChooseBestSolver().
+The interface is not used if a projection function was set with
+SetCustomProjectionFunction().)""";
         } SetProjectionSolverInterface;
         // Symbol: drake::solvers::ProjectedGradientDescentSolver::id
         struct /* id */ {
