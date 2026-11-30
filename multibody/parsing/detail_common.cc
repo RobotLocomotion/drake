@@ -1,5 +1,6 @@
 #include "drake/multibody/parsing/detail_common.h"
 
+#include <cmath>
 #include <filesystem>
 #include <vector>
 
@@ -513,6 +514,51 @@ SpatialInertia<double> ParseSpatialInertia(const DiagnosticPolicy& diagnostic,
     return Mdum_BBo_B;
   }
   DRAKE_UNREACHABLE();
+}
+
+bool ValidateJointDryFriction(const DiagnosticPolicy& diagnostic,
+                              double dry_friction,
+                              const std::string& joint_name) {
+  if (std::isfinite(dry_friction) && dry_friction >= 0.0) {
+    return true;
+  }
+  diagnostic.Error(fmt::format(
+      "Joint '{}' has an invalid dry friction of {}. Joint dry friction must "
+      "be non-negative and finite.",
+      joint_name, dry_friction));
+  return false;
+}
+
+void SetDefaultJointDryFriction(const DiagnosticPolicy& diagnostic,
+                                double dry_friction, JointIndex joint_index,
+                                MultibodyPlant<double>* plant) {
+  DRAKE_DEMAND(plant != nullptr);
+  Joint<double>& joint = plant->get_mutable_joint(joint_index);
+  if (!ValidateJointDryFriction(diagnostic, dry_friction, joint.name())) {
+    return;
+  }
+  // The parsers report zero when a model file doesn't specify a friction, and
+  // zero is already the joint's default. So only a positive value can provoke
+  // a warning.
+  if (dry_friction > 0.0) {
+    if (joint.num_velocities() != 1) {
+      diagnostic.Warning(fmt::format(
+          "Joint '{}' specifies a dry friction of {}, but it has {} degrees of "
+          "freedom, and only joints with one degree of freedom support dry "
+          "friction. The dry friction is ignored.",
+          joint.name(), dry_friction, joint.num_velocities()));
+      return;
+    }
+    if (!plant->is_discrete()) {
+      diagnostic.Warning(fmt::format(
+          "Joint '{}' specifies a dry friction of {}, but only discrete "
+          "MultibodyPlant models support dry friction. The dry friction is "
+          "ignored.",
+          joint.name(), dry_friction));
+      return;
+    }
+    joint.set_default_dry_friction(dry_friction);
+  }
 }
 
 }  // namespace internal
