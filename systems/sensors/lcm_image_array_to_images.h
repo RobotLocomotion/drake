@@ -13,8 +13,11 @@ namespace sensors {
 /// An LcmImageArrayToImages takes as input an AbstractValue containing a
 /// `Value<lcmt_image_array>` LCM message that defines an array
 /// of images (lcmt_image).  The system has output ports for one color image as
-/// an ImageRgba8U and one depth image as ImageDepth32F (intended to be
-/// similar to the API of RgbdCamera, though without the label image port).
+/// an ImageRgba8U, one depth image as ImageDepth32F, and one label image as
+/// ImageLabel16I (intended to be similar to the API of RgbdCamera).
+///
+/// If an image in the message is malformed or uses an unsupported format, an
+/// error is logged and the corresponding output image will be empty.
 ///
 /// @system
 /// name: LcmImageArrayToImages
@@ -48,7 +51,7 @@ class LcmImageArrayToImages : public LeafSystem<double> {
   }
 
   /// Returns the abstract valued output port that contains an ImageDepth32F.
-  /// The image will be empty if no color image was received in the most
+  /// The image will be empty if no depth image was received in the most
   /// recent message (so, for example, sending color and depth in different
   /// messages will not produce useful results).
   const OutputPort<double>& depth_image_output_port() const {

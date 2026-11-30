@@ -2251,9 +2251,12 @@ R"""(Constructs default instance with no image ports.)""";
 R"""(An LcmImageArrayToImages takes as input an AbstractValue containing a
 ``Value<lcmt_image_array>`` LCM message that defines an array of
 images (lcmt_image). The system has output ports for one color image
-as an ImageRgba8U and one depth image as ImageDepth32F (intended to be
-similar to the API of RgbdCamera, though without the label image
-port).
+as an ImageRgba8U, one depth image as ImageDepth32F, and one label
+image as ImageLabel16I (intended to be similar to the API of
+RgbdCamera).
+
+If an image in the message is malformed or uses an unsupported format,
+an error is logged and the corresponding output image will be empty.
 
 .. pydrake_system::
 
@@ -2283,7 +2286,7 @@ and depth in different messages will not produce useful results).)""";
             // Source: drake/systems/sensors/lcm_image_array_to_images.h
             const char* doc =
 R"""(Returns the abstract valued output port that contains an
-ImageDepth32F. The image will be empty if no color image was received
+ImageDepth32F. The image will be empty if no depth image was received
 in the most recent message (so, for example, sending color and depth
 in different messages will not produce useful results).)""";
           } depth_image_output_port;
