@@ -537,26 +537,28 @@ void SetDefaultJointDryFriction(const DiagnosticPolicy& diagnostic,
   if (!ValidateJointDryFriction(diagnostic, dry_friction, joint.name())) {
     return;
   }
-  if (dry_friction == 0.0) {
-    return;
+  // The parsers report zero when a model file doesn't specify a friction, and
+  // zero is already the joint's default. So only a positive value can provoke
+  // a warning.
+  if (dry_friction > 0.0) {
+    if (joint.num_velocities() != 1) {
+      diagnostic.Warning(fmt::format(
+          "Joint '{}' specifies a dry friction of {}, but it has {} degrees of "
+          "freedom, and only joints with one degree of freedom support dry "
+          "friction. The dry friction is ignored.",
+          joint.name(), dry_friction, joint.num_velocities()));
+      return;
+    }
+    if (!plant->is_discrete()) {
+      diagnostic.Warning(fmt::format(
+          "Joint '{}' specifies a dry friction of {}, but only discrete "
+          "MultibodyPlant models support dry friction. The dry friction is "
+          "ignored.",
+          joint.name(), dry_friction));
+      return;
+    }
+    joint.set_default_dry_friction(dry_friction);
   }
-  if (joint.num_velocities() != 1) {
-    diagnostic.Warning(fmt::format(
-        "Joint '{}' specifies a non-zero dry friction, but only joints with "
-        "one degree of freedom support dry friction. The dry friction is "
-        "ignored.",
-        joint.name()));
-    return;
-  }
-  if (!plant->is_discrete()) {
-    diagnostic.Warning(fmt::format(
-        "Joint '{}' specifies a non-zero dry friction, but only discrete "
-        "MultibodyPlant models support dry friction. The dry friction is "
-        "ignored.",
-        joint.name()));
-    return;
-  }
-  joint.set_default_dry_friction(dry_friction);
 }
 
 }  // namespace internal

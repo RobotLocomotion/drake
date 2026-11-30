@@ -398,11 +398,18 @@ double ParseJointDamping(const SDFormatDiagnostic& diagnostic,
 // For a joint with two axes, the first valid non-zero value is returned;
 // MultibodyPlant does not support dry friction for such a joint, so the caller
 // warns and ignores it either way.
+//
+// Of the joint types Drake supports, only a universal joint has a second axis.
+// libsdformat loads an <axis2> for any joint type, so this reads the second
+// axis only for a universal joint, and a stray <axis2> on any other joint type
+// is ignored.
 std::pair<double, const sdf::Element*> GetJointDryFriction(
     const SDFormatDiagnostic& diagnostic, const sdf::Joint& joint_spec) {
   double dry_friction = 0.0;
   const sdf::Element* element = joint_spec.Element().get();
-  for (const unsigned int axis_index : {0u, 1u}) {
+  const unsigned int num_axes =
+      joint_spec.Type() == sdf::JointType::UNIVERSAL ? 2 : 1;
+  for (unsigned int axis_index = 0; axis_index < num_axes; ++axis_index) {
     const sdf::JointAxis* axis = joint_spec.Axis(axis_index);
     if (axis == nullptr || axis->Element() == nullptr) {
       continue;

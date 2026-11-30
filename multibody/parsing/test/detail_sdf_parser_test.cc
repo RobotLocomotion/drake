@@ -2579,13 +2579,76 @@ TEST_F(SdfParserTest, ThrowsWhenJointDampingIsNegative) {
   EXPECT_THAT(TakeError(), MatchesRegex(".*damping is negative.*"));
 }
 
+// Returns a model named `model_name` with a universal joint 'jerry' whose
+// <axis> and <axis2> have the dry frictions `friction` and `friction2`.
+std::string MakeUniversalJointModel(const std::string& model_name,
+                                    double friction, double friction2) {
+  return fmt::format(R"""(
+<model name="{}">
+  <link name="larry" />
+  <joint name="jerry" type="universal">
+    <parent>world</parent>
+    <child>larry</child>
+    <axis>
+      <xyz>1 0 0</xyz>
+      <dynamics>
+        <friction>{}</friction>
+      </dynamics>
+      <limit>
+        <effort>0</effort>
+      </limit>
+    </axis>
+    <axis2>
+      <xyz>0 1 0</xyz>
+      <dynamics>
+        <friction>{}</friction>
+      </dynamics>
+      <limit>
+        <effort>0</effort>
+      </limit>
+    </axis2>
+  </joint>
+</model>)""",
+                     model_name, friction, friction2);
+}
+
 // A universal joint has two degrees of freedom, so friction on either of its
 // axes is ignored with a warning.
 TEST_F(SdfParserTest, DryFrictionIgnoredOnUniversalJoint) {
+  ParseTestString(MakeUniversalJointModel("on_axis", 0.5, 0.0));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*'jerry'.*dry friction of 0.5.*one "
+                                          "degree of freedom.*ignored.*"));
+
+  ParseTestString(MakeUniversalJointModel("on_axis2", 0.0, 0.7));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*'jerry'.*dry friction of 0.7.*one "
+                                          "degree of freedom.*ignored.*"));
+}
+
+// Every axis is validated, so an invalid value on either axis is an error even
+// when the other axis has a valid one.
+TEST_F(SdfParserTest, InvalidDryFrictionOnEitherAxis) {
+  ParseTestString(MakeUniversalJointModel("on_axis", -1.0, 0.3));
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*'jerry'.*invalid dry friction of -1.*"));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*'jerry'.*dry friction of 0.3.*one "
+                                          "degree of freedom.*ignored.*"));
+
+  ParseTestString(MakeUniversalJointModel("on_axis2", 0.3, -2.0));
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*'jerry'.*invalid dry friction of -2.*"));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*'jerry'.*dry friction of 0.3.*one "
+                                          "degree of freedom.*ignored.*"));
+}
+
+// Only a universal joint has a second axis. On a revolute joint the parser
+// warns that a stray <axis2> is ignored, and its friction is indeed neither
+// applied nor validated.
+TEST_F(SdfParserTest, DryFrictionOnStrayAxis2IsIgnored) {
   ParseTestString(R"""(
 <model name="molly">
   <link name="larry" />
-  <joint name="jerry" type="universal">
+  <link name="lenny" />
+  <joint name="jerry" type="revolute">
     <parent>world</parent>
     <child>larry</child>
     <axis>
@@ -2599,30 +2662,13 @@ TEST_F(SdfParserTest, DryFrictionIgnoredOnUniversalJoint) {
       <dynamics>
         <friction>0.5</friction>
       </dynamics>
-      <limit>
-        <effort>0</effort>
-      </limit>
     </axis2>
   </joint>
-</model>)""");
-  EXPECT_THAT(TakeWarning(),
-              MatchesRegex(".*'jerry'.*one degree of freedom.*ignored.*"));
-}
-
-// Every axis is validated, so an invalid value on the second axis is an error
-// even though the first axis has a valid one.
-TEST_F(SdfParserTest, InvalidDryFrictionOnSecondAxis) {
-  ParseTestString(R"""(
-<model name="molly">
-  <link name="larry" />
-  <joint name="jerry" type="universal">
+  <joint name="tom" type="revolute">
     <parent>world</parent>
-    <child>larry</child>
+    <child>lenny</child>
     <axis>
       <xyz>1 0 0</xyz>
-      <dynamics>
-        <friction>0.3</friction>
-      </dynamics>
       <limit>
         <effort>0</effort>
       </limit>
@@ -2632,15 +2678,15 @@ TEST_F(SdfParserTest, InvalidDryFrictionOnSecondAxis) {
       <dynamics>
         <friction>-1</friction>
       </dynamics>
-      <limit>
-        <effort>0</effort>
-      </limit>
     </axis2>
   </joint>
 </model>)""");
-  EXPECT_THAT(TakeError(), MatchesRegex(".*'jerry'.*invalid dry friction.*"));
   EXPECT_THAT(TakeWarning(),
-              MatchesRegex(".*'jerry'.*one degree of freedom.*ignored.*"));
+              MatchesRegex(".*axis2.*1-dof joint 'jerry'.*ignored.*"));
+  EXPECT_THAT(TakeWarning(),
+              MatchesRegex(".*axis2.*1-dof joint 'tom'.*ignored.*"));
+  EXPECT_EQ(plant_.GetJointByName("jerry").default_dry_friction(), 0.0);
+  EXPECT_EQ(plant_.GetJointByName("tom").default_dry_friction(), 0.0);
 }
 
 TEST_F(SdfParserTest, IncludeTags) {

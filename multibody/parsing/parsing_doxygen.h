@@ -35,6 +35,13 @@ for any unsupported MuJoCo XML elements or attributes at runtime.
 
 <!-- TODO(rpoyner-tri): document mujoco format support -->
 
+@subsection mjcf_joint_dry_friction Joint dry friction
+
+The `//joint/@frictionloss` attribute sets the dry friction of a joint, with the
+same rules as for SDFormat; see @ref sdf_joint_dry_friction. A `free` joint adds
+no Joint to the MultibodyPlant, so a non-zero `frictionloss` on it is ignored,
+and a warning reports that fact.
+
 @subsection mjcf_camera MuJoCo camera support
 
 The MuJoCo camera element is supported (with any unsupported attributes
@@ -116,8 +123,8 @@ future, we intend to update this documentation to itemize what isn't supported.
 The `//joint/axis/dynamics/friction` element sets the dry friction of a joint
 with one degree of freedom, see drake::multibody::Joint::default_dry_friction().
 For a joint with more than one degree of freedom, or in a continuous
-MultibodyPlant model, a non-zero value provokes a warning that the value is
-being ignored. Fixed joints don't read joint dynamics, so their friction is not
+MultibodyPlant model, a non-zero value is ignored, and a warning reports that
+fact. Fixed joints don't read joint dynamics, so their friction is not
 parsed. A negative, infinite or NaN value is an error, whether or not the value
 would be used. A MultibodyPlant with any non-zero joint dry friction does not
 support scalar conversion to symbolic::Expression.

@@ -481,6 +481,9 @@ class MujocoParser {
                     "supported for free bodies.",
                     name));
       }
+      // A free joint adds no Joint to the plant, so `index` stays invalid and
+      // SetDefaultJointDryFriction() below never sees this value. Validate it
+      // and warn about it here instead.
       if (ValidateJointDryFriction(diagnostic_.MakePolicyForNode(node),
                                    frictionloss, name) &&
           frictionloss != 0.0) {
