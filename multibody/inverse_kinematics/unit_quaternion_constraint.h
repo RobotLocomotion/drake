@@ -50,9 +50,13 @@ class UnitQuaternionConstraint : public solvers::Constraint {
 
 /**
  Add unit length constraints to all the variables representing quaternion in
- `q_vars`. Namely the quaternions for all QuaternionFloatingJoint joints in
- `plant` will be enforced to have a unit length, and all quaternion variables
- will be bounded to be within [-1, 1].
+ `q_vars`. Namely the quaternion of every QuaternionFloatingJoint in `plant`,
+ whether the user added it or Finalize() did, will be enforced to have unit
+ length, and all quaternion variables will be bounded to be within [-1, 1].
+
+ This function does not know whether joints are locked, so it will add
+ unnecessary constraints to locked quaternion-using joints. These constraints
+ should be harmless in most cases.
 
  Additionally, if the initial guess for the quaternion variables has not been
  set (it is nan), then this method calls MathematicalProgram::SetInitialGuess()

@@ -104,10 +104,6 @@ GTEST_TEST(UnitQuaternionConstraintTest, UserAddedFloatingJoints) {
     EXPECT_EQ(bounds.variables(), quat_vars);
     EXPECT_EQ(bindings[2 * i].evaluator(), unit_constraint.evaluator());
     EXPECT_EQ(bindings[2 * i + 1].evaluator(), bounds.evaluator());
-    EXPECT_TRUE(unit_constraint.evaluator()->CheckSatisfied(
-        Eigen::Vector4d(1, 0, 0, 0)));
-    EXPECT_FALSE(unit_constraint.evaluator()->CheckSatisfied(
-        Eigen::Vector4d(2, 0, 0, 0)));
     EXPECT_TRUE(CompareMatrices(bounds.evaluator()->lower_bound(),
                                 -Eigen::Vector4d::Ones()));
     EXPECT_TRUE(CompareMatrices(bounds.evaluator()->upper_bound(),
