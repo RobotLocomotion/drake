@@ -1,5 +1,7 @@
 #include "drake/systems/sensors/lcm_image_array_to_images.h"
 
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include <zlib.h>
@@ -81,7 +83,7 @@ bool DecompressZlib(const lcmt_image* lcm_image, Image<kPixelType>* image) {
   unsigned long dest_len = image->width() * image->height() * image->kPixelSize;
   const int status =
       uncompress(reinterpret_cast<Bytef*>(image->at(0, 0)), &dest_len,
-                 lcm_image->data.data(), lcm_image->size);
+                 lcm_image->data.data(), lcm_image->data.size());
   if (status != Z_OK) {
     drake::log()->error("zlib decompression failed on incoming LCM image: {}",
                         status);
@@ -98,20 +100,35 @@ bool UnpackLcmImage(const lcmt_image* lcm_image, Image<kPixelType>* image) {
   DRAKE_DEMAND(lcm_image->channel_type ==
                LcmImageTraits<kPixelType>::kChannelType);
 
-  image->resize(lcm_image->width, lcm_image->height);
-
   switch (lcm_image->compression_method) {
     case lcmt_image::COMPRESSION_METHOD_NOT_COMPRESSED: {
-      memcpy(image->at(0, 0), lcm_image->data.data(), image->size());
+      // The pixels must all be present in the message's data.
+      const int64_t expected_bytes = static_cast<int64_t>(lcm_image->width) *
+                                     lcm_image->height *
+                                     Image<kPixelType>::kPixelSize;
+      if (expected_bytes > static_cast<int64_t>(lcm_image->data.size())) {
+        drake::log()->error(
+            "Malformed incoming uncompressed LCM image: a {}x{} image needs {} "
+            "bytes of data but has only {}",
+            lcm_image->width, lcm_image->height, expected_bytes,
+            lcm_image->data.size());
+        *image = Image<kPixelType>();
+        return false;
+      }
+      image->resize(lcm_image->width, lcm_image->height);
+      memcpy(image->at(0, 0), lcm_image->data.data(), expected_bytes);
       return true;
     }
     case lcmt_image::COMPRESSION_METHOD_ZLIB: {
+      image->resize(lcm_image->width, lcm_image->height);
       return DecompressZlib(lcm_image, image);
     }
     case lcmt_image::COMPRESSION_METHOD_JPEG: {
+      image->resize(lcm_image->width, lcm_image->height);
       return DecompressVtk(ImageFileFormat::kJpeg, lcm_image, image);
     }
     case lcmt_image::COMPRESSION_METHOD_PNG: {
+      image->resize(lcm_image->width, lcm_image->height);
       return DecompressVtk(ImageFileFormat::kPng, lcm_image, image);
     }
     default: {
