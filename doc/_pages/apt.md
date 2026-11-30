@@ -85,14 +85,16 @@ with date YYYYMMDD preceded with ``0.0.``. For example,
 * [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818-1_amd64v3-resolute.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818-1_amd64v3-resolute.deb)
 * [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818-1_arm64-resolute.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818-1_arm64-resolute.deb)
 
-Packages that use `nanobind` instead of `pybind11` are marked as "alpha
-release", e.g., `0.0.20260818a1`. For example,
+Packages that use the older `pybind11` binder instead of its newer `nanobind`
+replacement are marked as "beta release", e.g., `0.0.20260818b1`. The `pybind11`
+packages are provided for backwards compatibility and will stop being published
+on or after 2027-03-01. For example,
 
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_amd64-noble.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_amd64-noble.deb)
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_arm64-noble.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_arm64-noble.deb)
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_amd64-resolute.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_amd64-resolute.deb)
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_amd64v3-resolute.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_amd64v3-resolute.deb)
-* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_arm64-resolute.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818a1-1_arm64-resolute.deb)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_amd64-noble.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_amd64-noble.deb)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_arm64-noble.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_arm64-noble.deb)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_amd64-resolute.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_amd64-resolute.deb)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_amd64v3-resolute.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_amd64v3-resolute.deb)
+* [https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_arm64-resolute.deb](https://drake-packages.csail.mit.edu/drake/nightly/drake-dev_0.0.20260818b1-1_arm64-resolute.deb)
 
 Nightly packages are retained for 56 days from their date of creation.
 

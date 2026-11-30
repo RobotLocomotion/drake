@@ -143,9 +143,11 @@ Adjusting installation:
   tools (currently only the Java lcmtypes). Setting to `OFF` might be helpful to
   avoid depending on a JDK during the build.
 * `DRAKE_INSTALL_PYTHON` (default `ON`). When `OFF`, does not install
-  Python-based tools (`pydrake`, `pybind11` headers, tutorials, and Python
-  lcmtypes). Setting to `OFF` might be helpful to avoid spending time compiling
-  code that's not needed.
+  Python-based tools (`pydrake`, tutorials, Python lcmtypes, and the `pybind11`
+  headers when `pybind11` is the binder). Setting to `OFF` might be helpful to
+  avoid spending time compiling code that's not needed.
+  <!-- TODO(#21572): drop the pybind11 headers mention after its removal -->
+
   * Note that regardless of the `DRAKE_INSTALL_PYTHON` option, a working Python
     interpreter is still required to build Drake.
   * This option cannot be `ON` with `BUILD_SHARED_LIBS=OFF`.
@@ -216,8 +218,8 @@ Adjusting open-source dependencies:
   OpenMP-based parallelization. See documentation of
   [Environment Variables](/doxygen_cxx/group__environment__variables.html)
   for how to control the level of parallelism at runtime.
-* `DRAKE_PYTHON_BINDER` (default `pybind11`). Can be set to either `pybind11`
-  or `nanobind` to choose which binding library to use when compiling `pydrake`
+* `DRAKE_PYTHON_BINDER` (default `nanobind`). Can be set to either `nanobind`
+  or `pybind11` to choose which binding library to use when compiling `pydrake`
   bindings.
   * Drake's default will change to `nanobind` around 2026-12-01.
   * Using `pybind11` is deprecated and will be removed from Drake on or after
