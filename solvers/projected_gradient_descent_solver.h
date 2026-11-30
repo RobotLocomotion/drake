@@ -58,7 +58,13 @@ class ProjectedGradientDescentSolver final : public SolverBase {
   }
 
   /** Specify a solver interface to be used when solving the L2 projection onto
-   * the feasible set of the MathematicalProgram it's being used to solve. */
+   * the feasible set of the MathematicalProgram it's being used to solve.
+   *
+   * The pointer is aliased, not owned: the interface must remain valid for as
+   * long as any later call to Solve() might use it. Passing nullptr (the
+   * default) lets Solve() choose a solver with ChooseBestSolver(). The
+   * interface is not used if a projection function was set with
+   * SetCustomProjectionFunction(). */
   void SetProjectionSolverInterface(
       const SolverInterface* projection_solver_interface) {
     projection_solver_interface_ = projection_solver_interface;
