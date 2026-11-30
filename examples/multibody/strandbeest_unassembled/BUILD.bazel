@@ -32,9 +32,9 @@ drake_cc_library(
     deps = [
         "//multibody/inverse_kinematics",
         "//multibody/plant",
+        "//solvers:ipopt_solver",
         "//solvers:mathematical_program",
         "//solvers:mathematical_program_result",
-        "//solvers:solve",
         "//systems/framework:context",
     ],
 )
@@ -79,6 +79,7 @@ drake_cc_googletest(
         "//math:geometric_transform",
         "//multibody/parsing",
         "//multibody/plant",
+        "//multibody/tree",
     ],
 )
 

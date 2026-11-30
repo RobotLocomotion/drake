@@ -126,6 +126,9 @@ constexpr multibody::PdControllerGains kCrankMotorGains{.p = 1000.0, .d = 20.0};
 // walk. Then the motors have a while to settle.
 constexpr double kCrankTurningSpeed = 3.0;  // rad/s
 constexpr double kCrankSettlingTime = 0.1;  // seconds
+// The angle to which each leg's pin at U2 is turned before the legs are
+// assembled, swinging bar f most of the way down; see Assemble().
+constexpr double kBarFStartAngle = 110 * M_PI / 180;  // radians
 
 /* Owns the shared state of this example. Run() comes first and is implemented
 in line so that you can begin with the example's story; implementation details
@@ -449,6 +452,22 @@ crankshaft, and cranks are left locked. */
 void StrandbeestUnassembledDemo::Assemble() {
   Context<double>& context = mutable_plant_context();
   const VectorXd q_unassembled = strandbeest_->GetPositions(context);
+
+  // Each leg's bar f is drawn pointing horizontally away from the crank, to
+  // make the assembly more dramatic, but in the assembled leg it hangs down,
+  // turned 133 degrees counterclockwise on its pin at U2 from where it is
+  // drawn. From that far away, the optimizer can fold the leg's lower
+  // four-bar loop Y-U2-L2-L1 the wrong way, and which way it folds depends on
+  // the solver and on small details of the problem. So before assembling,
+  // turn f most of the way down, to start the optimizer near the intended
+  // assembly. That changes only where the optimizer starts: the replay below
+  // still starts from the drawing, so f still swings all the way down. A
+  // part of your own model that is drawn far from where it belongs may need
+  // the same help.
+  for (const Leg& leg : legs_) {
+    strandbeest_->GetJointByName<RevoluteJoint>(leg.prefix + "bde_f")
+        .set_angle(&context, kBarFStartAngle);
+  }
 
   for (BodyIndex index : strandbeest_->GetFloatingBaseBodies()) {
     strandbeest_->get_body(index).Lock(&context);

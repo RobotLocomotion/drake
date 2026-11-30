@@ -252,7 +252,8 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
               foot:=''">
     <!-- The corners, relative to p0: p1 is l01 along (ux, uz), and p2 is
     `along` that way and `across` counterclockwise of it. -->
-    <xacro:property name="along" value="${(l01**2 + l02**2 - l12**2) / (2*l01)}"/>
+    <xacro:property name="along"
+        value="${(l01**2 + l02**2 - l12**2) / (2*l01)}"/>
     <xacro:property name="across" value="${side * sqrt(l02**2 - along**2)}"/>
     <xacro:property name="x1" value="${l01*ux}"/>
     <xacro:property name="z1" value="${l01*uz}"/>
@@ -359,7 +360,9 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
   straight down from U2 in the assembled leg, and so would start out nearly
   assembled. To make the assembly more dramatic, f is instead laid out
   horizontally, pointing away from the crank, and has to swing down to its
-  place; the assembled leg is the same either way. -->
+  place. That is too far for the optimizer to be sure of folding the leg the
+  intended way, so the program turns f most of the way down before it
+  assembles the legs; see Assemble() in strandbeest_unassembled.cc. -->
   <xacro:macro name="jansen_leg" params="prefix crank_pin pivot">
     <xacro:bar name="${prefix}j" length="${jansen_j}" ux="-1" uz="0"
         pin0="X" pin1="U1" color="${yellow}"/>
@@ -418,7 +421,8 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
   ground: a foot reaches at most 0.918 m below the crank axle and is
   foot_radius in radius, so starting the axle this high has the feet clear the
   ground by at least 5 mm until the machine is let go. -->
-  <xacro:property name="standing_height" value="${0.918 + foot_radius + 0.005}"/>
+  <xacro:property name="standing_height"
+      value="${0.918 + foot_radius + 0.005}"/>
 
   <!-- The machine the legs hang from: the chassis, which starts with its legs
   standing on the ground, and the crankshaft, which turns on the chassis about

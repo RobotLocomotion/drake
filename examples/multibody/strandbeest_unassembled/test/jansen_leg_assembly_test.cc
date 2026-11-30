@@ -1,3 +1,4 @@
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -7,6 +8,7 @@
 #include "drake/math/rigid_transform.h"
 #include "drake/multibody/parsing/parser.h"
 #include "drake/multibody/plant/multibody_plant.h"
+#include "drake/multibody/tree/revolute_joint.h"
 
 namespace drake {
 namespace examples {
@@ -18,6 +20,7 @@ using drake::multibody::Frame;
 using drake::multibody::Link;
 using drake::multibody::MultibodyPlant;
 using drake::multibody::Parser;
+using drake::multibody::RevoluteJoint;
 using Eigen::Vector2d;
 using math::RigidTransformd;
 using systems::Context;
@@ -55,10 +58,11 @@ bool AreOnOppositeSides(const Vector2d& A, const Vector2d& B, const Vector2d& P,
 }
 
 /* The program assembles every leg as the model file draws it, with its crank
-pointing straight away from it, before turning any crank to its phase. Every
-leg is drawn the same way (some mirrored), so assembling the one-leg model the
-same way checks them all. A linkage with loops can be assembled in more than
-one way; this checks that the leg comes out the way Jansen designed it. */
+pointing straight away from it, except that it first turns bar f most of the
+way down, before turning any crank to its phase. Every leg is drawn the same
+way (some mirrored), so assembling the one-leg model the same way checks them
+all. A linkage with loops can be assembled in more than one way; this checks
+that the leg comes out the way Jansen designed it. */
 GTEST_TEST(JansenLegAssemblyTest, AssemblesOnTheIntendedBranch) {
   // A discrete plant, as the program uses by default. The time step plays no
   // part in assembly.
@@ -80,6 +84,9 @@ GTEST_TEST(JansenLegAssemblyTest, AssemblesOnTheIntendedBranch) {
   }
   plant.GetJointByName("chassis_crankshaft").Lock(context.get());
   plant.GetJointByName("leg1_crankshaft_crank").Lock(context.get());
+  // Turn bar f most of the way down, by the program's kBarFStartAngle.
+  plant.GetJointByName<RevoluteJoint>("leg1_bde_f")
+      .set_angle(context.get(), 110 * M_PI / 180);
 
   const solvers::MathematicalProgramResult result =
       AssembleNearestConfiguration(plant, context.get());
@@ -113,26 +120,31 @@ GTEST_TEST(JansenLegAssemblyTest, AssemblesOnTheIntendedBranch) {
   const Vector2d L2 = pin("ghi_L2");
   const Vector2d F = pin("ghi_F");  // The foot.
 
-  // Each of these chooses between the two ways that a pair of parts can meet
-  // at a pin, and together they leave only Jansen's design. Of the other 31
-  // ways to assemble the leg, 16 can't turn the crank all the way around, and
-  // the other 15 lose the long, flat bottom of the foot's path that makes the
+  // The triangles bde and ghi are rigid parts, which can't be turned over. So
+  // with the crank fixed, each of the pins U1, L1, and L2 can be assembled in
+  // one of two ways, and the leg in 8 ways in all; these checks leave only
+  // Jansen's. Of the other 7, the 4 with U1 below the line from the fixed
+  // pivot Y to the crank pin X can't turn the crank all the way around, and
+  // the other 3 lose the long, flat bottom of the foot's path that makes the
   // machine walk smoothly: Jansen's foot stays within 1 cm of its lowest point
-  // for 155 degrees of each crank turn, the others' for 60 degrees at most.
+  // for 155 degrees of each crank turn, the others' for 56 degrees at most.
+  // (Mirroring a triangle would give more ways, but those would be different
+  // linkages, not other ways to assemble this one.)
 
   // The crank's four-bar loop X-U1-Y-L1 (bars j, b, c, and k) is convex,
-  // with U1 above the line from the fixed pivot Y to the crank pin X, and so
-  // L1 below it.
+  // with U1 above the line from Y to X, and so L1 below it.
   EXPECT_TRUE(IsConvex(X, U1, Y, L1));
   EXPECT_GT(Cross(Y, X, U1), 0);
   // The upper triangle bde is on the far side of its bar b (Y-U1) from the
-  // crank pin.
+  // crank pin. With U1 where it belongs, that confirms that the model file
+  // draws bde the way around that Jansen does.
   EXPECT_TRUE(AreOnOppositeSides(Y, U1, U2, X));
   // The four-bar loop Y-U2-L2-L1 (bars d, f, g, and c), which Jansen made
   // nearly a parallelogram, is convex.
   EXPECT_TRUE(IsConvex(Y, U2, L2, L1));
   // The foot hangs below the lower triangle's side g (L1-L2), on the far side
-  // of it from the upper triangle.
+  // of it from the upper triangle. With L2 where it belongs, that confirms
+  // that the model file draws ghi the way around that Jansen does.
   EXPECT_TRUE(AreOnOppositeSides(L1, L2, F, U2));
 }
 

@@ -179,8 +179,10 @@ Here is a leg's pin `U1` (simplified from what the `pin` macro produces):
 The joint is all that relates the two parts, so each part can be laid out
 wherever it is convenient. A standard SDFormat joint has only a single frame,
 which forces a model to be described already assembled. See
-[the four-bar examples](../four_bar/README.md#describing-an-unassembled-loop-in-sdformat)
-for more about the extension.
+[the four-bar examples][four_bar_sdformat] for more about the extension.
+
+[four_bar_sdformat]:
+  ../four_bar/README.md#describing-an-unassembled-loop-in-sdformat
 
 ## How the machine is assembled
 
@@ -189,6 +191,15 @@ A linkage with loops can usually be assembled in more than one way, and
 model file draws each leg as it looks with its crank pointing straight away
 from it, and the program assembles every leg with its crank there, at zero.
 That puts every leg on the intended branch at once.
+
+There is one exception. For drama, the model file draws bar f horizontally,
+far from where it hangs in the assembled leg, and from that far away the
+optimizer can fold the leg the wrong way. So the program turns f most of the
+way down before it assembles the legs. The replay of the assembly still starts
+from the drawing, so f still swings all the way down. A model of your own may
+need the same help for a part that is drawn far from where it belongs.
+`AssembleNearestConfiguration()` always uses IPOPT, because from a start far
+from assembled, different solvers can find different assemblies.
 
 One drawing fits only one crank angle, though, and each leg's crank has its
 own phase, marked on the crankshaft by the frame `<prefix>crank_phase`. So the
@@ -211,6 +222,8 @@ together. Every leg is drawn and assembled the same way (some mirrored), so
 that covers them all.
 
 To see the shadow links that Drake adds, and the welds that join them to their
-parts, run the simpler
-[`four_bar_unassembled`](../four_bar/README.md#watching-a-loop-be-modeled-four_bar_unassembled)
+parts, run the simpler [`four_bar_unassembled`][four_bar_unassembled]
 example, which draws them.
+
+[four_bar_unassembled]:
+  ../four_bar/README.md#watching-a-loop-be-modeled-four_bar_unassembled

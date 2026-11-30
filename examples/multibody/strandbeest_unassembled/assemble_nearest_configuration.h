@@ -18,7 +18,9 @@ length. The welds are satisfied to within about `tolerance` meters.
 
 A mechanism with kinematic loops can usually be assembled in more than one way.
 This function finds the way nearest the starting configuration, so describe
-your model so that it starts near the configuration you intend.
+your model so that it starts near the configuration you intend. It searches
+from there with IPOPT, always, because from a start far from assembled,
+different solvers can find different assemblies.
 
 Returns the solver's result. On failure, the positions in `plant_context` are
 left as they were.
