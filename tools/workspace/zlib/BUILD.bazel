@@ -1,54 +1,19 @@
-load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("//tools/install:check_is_cc_import.bzl", "check_is_cc_import")
 load("//tools/install:install.bzl", "install", "install_license")
 load("//tools/lint:lint.bzl", "add_lint_tests")
-load("//tools/skylark:cc.bzl", "cc_library")
 load("//tools/skylark:cc_hidden.bzl", "cc_static_hidden_library")
 
-# ---- Logic for choosing which zlib to use. ---
-
-cc_library(
-    name = "hardcoded",
-    linkopts = ["-lz"],
-    tags = ["manual"],
-    visibility = ["@zlib//:__subpackages__"],
-)
+# ---- Logic for building a hidden zlib. ---
 
 cc_static_hidden_library(
     name = "module_zlib_static_hidden",
     deps = ["@module_zlib//:zlib"],
 )
 
-config_setting(
-    name = "flag_private_runtime_repo_default_external",
-    flag_values = {
-        "//tools/flags:private_runtime_repo_default": "external",
-    },
-)
-
-selects.config_setting_group(
-    name = "flag_zlib_repo_default_hardcoded",
-    match_all = [
-        "//tools/flags:flag_zlib_repo_default",
-        ":flag_private_runtime_repo_default_external",
-    ],
-)
-
-selects.config_setting_group(
-    name = "use_hardcoded",
-    match_any = [
-        "//tools/flags:flag_zlib_repo_hardcoded",
-        ":flag_zlib_repo_default_hardcoded",
-    ],
-)
-
 alias(
     name = "zlib",
-    actual = select({
-        ":use_hardcoded": ":hardcoded",
-        "//conditions:default": ":module_zlib_static_hidden",
-    }),
+    actual = ":module_zlib_static_hidden",
     visibility = ["//visibility:public"],
 )
 
@@ -89,7 +54,6 @@ install(
     visibility = ["//tools/workspace:__pkg__"],
     deps = select({
         ":is_with_user_true": [":check_is_cc_import"],
-        ":use_hardcoded": [],
         "//conditions:default": [":install_source_license"],
     }),
 )
