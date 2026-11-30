@@ -881,7 +881,8 @@ const Frame<double>* FindFrame(const SDFormatDiagnostic& diagnostic,
 // either. A frame attached to one belongs to the model that declares it, which
 // may have links, so this checks the model of each frame along the chain of
 // attachments, as FindFrame() does.
-// TODO(#25151) Allow those in <parent> once an ordinary joint can name them.
+// Allowing those in <parent> would need an ordinary joint to be able to name
+// them too, which it can't.
 const Frame<double>* FindIndependentJointFrame(
     const SDFormatDiagnostic& diagnostic, const sdf::Joint& joint_spec,
     const char* element_name, const std::string& frame_name,
@@ -957,6 +958,30 @@ const JointType<double>& AddJointBetweenFrames(MultibodyPlant<double>* plant,
       name, frame_Jp, frame_Jc, std::forward<Args>(args)...));
 }
 
+// Returns true if `link_name`, which libsdformat resolved from the <`tag`>
+// child of `joint_spec`, names a link or the world. Otherwise reports an error
+// and returns false. For a frame, or a model, that has no links, such as a
+// static model with only frames, or a frame attached to one, libsdformat
+// resolves the name to the model's __model__ frame, which isn't a link.
+bool CheckJointNamesLink(const SDFormatDiagnostic& diagnostic,
+                         const sdf::Joint& joint_spec, const char* tag,
+                         const std::string& raw_name,
+                         const std::string& link_name,
+                         ModelInstanceIndex model_instance,
+                         const MultibodyPlant<double>& plant) {
+  if (link_name.empty() || link_name == "world") return true;
+  const auto [resolved_instance, local_name] =
+      GetResolvedModelInstanceAndLocalName(link_name, model_instance, plant);
+  if (local_name != "__model__") return true;
+  diagnostic.Error(
+      joint_spec.Element(),
+      fmt::format("<joint name='{0}'>: <{1}>{2}</{1}> is fixed to model '{3}', "
+                  "which has no links. Name a link instead.",
+                  joint_spec.Name(), tag, raw_name,
+                  plant.GetModelInstanceName(resolved_instance)));
+  return false;
+}
+
 // Returns the frames of a standard SDFormat joint, which has a single joint
 // frame J located by its <pose>: Jp and Jc are both placed at J, on the parent
 // and child links. X_WM should be an identity when adding a world joint
@@ -966,11 +991,24 @@ std::optional<JointFrames> ResolveJointFramesAtJ(
     const SDFormatDiagnostic& diagnostic, const RigidTransformd& X_WM,
     const sdf::Joint& joint_spec, ModelInstanceIndex model_instance,
     const MultibodyPlant<double>& plant, bool is_model_joint) {
-  const RigidBody<double>& parent_body = GetBodyByLinkSpecificationName(
-      ResolveJointParentLinkName(diagnostic, joint_spec), model_instance,
-      plant);
-  const RigidBody<double>& child_body = GetBodyByLinkSpecificationName(
-      ResolveJointChildLinkName(diagnostic, joint_spec), model_instance, plant);
+  const std::string parent_link_name =
+      ResolveJointParentLinkName(diagnostic, joint_spec);
+  const std::string child_link_name =
+      ResolveJointChildLinkName(diagnostic, joint_spec);
+  // Check both, so that we report both errors.
+  const bool parent_ok = CheckJointNamesLink(
+      diagnostic, joint_spec, "parent", joint_spec.ParentName(),
+      parent_link_name, model_instance, plant);
+  const bool child_ok = CheckJointNamesLink(
+      diagnostic, joint_spec, "child", joint_spec.ChildName(), child_link_name,
+      model_instance, plant);
+  if (!parent_ok || !child_ok) {
+    return std::nullopt;
+  }
+  const RigidBody<double>& parent_body =
+      GetBodyByLinkSpecificationName(parent_link_name, model_instance, plant);
+  const RigidBody<double>& child_body =
+      GetBodyByLinkSpecificationName(child_link_name, model_instance, plant);
 
   const DiagnosticPolicy policy =
       diagnostic.MakePolicyForNode(*joint_spec.Element());
