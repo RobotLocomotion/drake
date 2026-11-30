@@ -399,15 +399,17 @@ bool_flag(
 # -----------------------------------------------------------------------------
 # Configuration for Drake features.
 
-# When set to 'nanobind', uses nanobind to provide pydrake bindings. This will
-# become Drake's default around 2026-12-01.
+# When set to 'nanobind', uses nanobind to provide pydrake bindings. This is
+# Drake's default.
 #
 # When set to 'pybind11', uses pybind11 to provide pydrake bindings. This is
 # deprecated and will be removed from Drake on or after 2027-03-01. For help,
 # see https://github.com/RobotLocomotion/drake/issues/21572#porting-guide.
 string_flag(
     name = "python_binder",
-    build_setting_default = "pybind11",
+    build_setting_default = "nanobind",
+    # TODO(#21572) Remove "pybind11" and simplify this flag once pybind11
+    # support is removed from Drake.
     values = [
         "pybind11",
         "nanobind",
@@ -427,9 +429,12 @@ bool_flag(
     build_setting_default = True,
 )
 
-# When False, Drake's Python-related software (i.e., pydrake, pybind11 headers,
-# tutorials, and Python lcmtypes) will not be installed. (This might be helpful
-# to avoid spending time compiling code that's not needed.)
+# When False, Drake's Python-related software (i.e., pydrake, tutorials, Python
+# lcmtypes, and the pybind11 headers when pybind11 is the binder) will not be
+# installed. (This might be helpful to avoid spending time compiling code that's
+# not needed.)
+# TODO(#21572): Drop the pybind11 headers mention once pybind11 support is
+# removed.
 bool_flag(
     name = "install_python",
     build_setting_default = True,

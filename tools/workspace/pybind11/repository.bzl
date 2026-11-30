@@ -1,6 +1,9 @@
 load("//tools/workspace:generate_file.bzl", "generate_file")
 load("//tools/workspace:github.bzl", "github_archive")
 
+# TODO(#21572) Remove this entire workspace module once pybind11 support is
+# removed from Drake.
+#
 # Any time you change either the _REPOSITORY or _COMMIT below, check the
 # version header within the file `include/pybind11/detail/common.h` in the
 # branch indicated by `_REPOSITORY` and `_COMMIT`, and if it has changed, then

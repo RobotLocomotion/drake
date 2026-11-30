@@ -18,6 +18,8 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# TODO(#21572) Once pybind11 support is removed, nanobind is always enabled, so
+# this config_setting (and the selects that use it) can be simplified away.
 config_setting(
     name = "enabled",
     flag_values = {"//tools/flags:python_binder": "nanobind"},
