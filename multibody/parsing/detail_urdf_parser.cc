@@ -150,6 +150,10 @@ class UrdfParser {
   TinyXml2Diagnostic diagnostic_;
 
   ModelInstanceIndex model_instance_{};
+  // The names of the <frame> elements of the model being parsed. They are
+  // added after the joints, so joint frames must avoid them; see
+  // AddImplicitJointFrame().
+  std::set<std::string> authored_frame_names_;
 };
 
 const char* kWorldName = "world";
@@ -608,17 +612,10 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     }
   };
 
-  // Helps avoid making extra, redundant frames via the X_PF argument of
-  // MultibodyPlant::AddJoint. If P and [F] are coincident, we won't create a
-  // new frame for [F], but use frame P directly. We indicate that by passing a
-  // nullopt.
-  auto elide_identity_frame =
-      [](const RigidTransformd& X_PF) -> std::optional<RigidTransformd> {
-    if (X_PF.IsExactlyIdentity()) {
-      return std::nullopt;
-    }
-    return X_PF;
-  };
+  // Every joint gets a frame on each side, even when the frame coincides with
+  // its body's frame; see AddJointWithImplicitFrames(). A URDF joint frame M is
+  // frame B of the child body, except for a planar joint.
+  const RigidTransformd X_CM = RigidTransformd::Identity();
 
   auto plant = w_.plant;
   std::optional<JointIndex> index{};
@@ -629,10 +626,9 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     // Frame M is Frame B. Frame F and Frame M are coincident at the zero state
     // of the joint. See Joint class documentation.
     const RigidTransformd& X_PF = X_PB;
-    index = plant
-                ->AddJoint<RevoluteJoint>(
-                    name, *parent_body, elide_identity_frame(X_PF), *child_body,
-                    std::nullopt, axis, lower, upper, damping)
+    index = AddJointWithImplicitFrames<RevoluteJoint>(
+                plant, name, *parent_body, X_PF, *child_body, X_CM,
+                authored_frame_names_, axis, lower, upper, damping)
                 .index();
     Joint<double>& joint = plant->get_mutable_joint(*index);
     joint.set_velocity_limits(Vector1d(-velocity), Vector1d(velocity));
@@ -643,10 +639,9 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     // Frame M is Frame B. Frame F and Frame M are coincident at the zero state
     // of the joint. See Joint class documentation.
     const RigidTransformd& X_PF = X_PB;
-    index = plant
-                ->AddJoint<WeldJoint>(name, *parent_body,
-                                      elide_identity_frame(X_PF), *child_body,
-                                      std::nullopt, RigidTransformd::Identity())
+    index = AddJointWithImplicitFrames<WeldJoint>(
+                plant, name, *parent_body, X_PF, *child_body, X_CM,
+                authored_frame_names_, RigidTransformd::Identity())
                 .index();
   } else if (type.compare("prismatic") == 0) {
     throw_on_custom_joint(false);
@@ -655,10 +650,9 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     // Frame M is Frame B. Frame F and Frame M are coincident at the zero state
     // of the joint. See Joint class documentation.
     const RigidTransformd& X_PF = X_PB;
-    index = plant
-                ->AddJoint<PrismaticJoint>(
-                    name, *parent_body, elide_identity_frame(X_PF), *child_body,
-                    std::nullopt, axis, lower, upper, damping)
+    index = AddJointWithImplicitFrames<PrismaticJoint>(
+                plant, name, *parent_body, X_PF, *child_body, X_CM,
+                authored_frame_names_, axis, lower, upper, damping)
                 .index();
     Joint<double>& joint = plant->get_mutable_joint(*index);
     joint.set_velocity_limits(Vector1d(-velocity), Vector1d(velocity));
@@ -676,10 +670,9 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     // Frame M is Frame B. Frame F and Frame M are coincident at the zero state
     // of the joint. See Joint class documentation.
     const RigidTransformd& X_PF = X_PB;
-    index = plant
-                ->AddJoint<BallRpyJoint>(name, *parent_body,
-                                         elide_identity_frame(X_PF),
-                                         *child_body, std::nullopt, damping)
+    index = AddJointWithImplicitFrames<BallRpyJoint>(
+                plant, name, *parent_body, X_PF, *child_body, X_CM,
+                authored_frame_names_, damping)
                 .index();
   } else if (type.compare("planar") == 0) {
     // Permit both the standard 'joint' and custom 'drake:joint' spellings
@@ -709,10 +702,9 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     const RigidTransformd X_BM = RigidTransformd(R_BM, Vector3d::Zero());
     const RigidTransformd X_PM = X_PB * X_BM;
     const RigidTransformd& X_PF = X_PM;
-    index = plant
-                ->AddJoint<PlanarJoint>(name, *parent_body,
-                                        elide_identity_frame(X_PF), *child_body,
-                                        X_BM, damping_vec)
+    index = AddJointWithImplicitFrames<PlanarJoint>(
+                plant, name, *parent_body, X_PF, *child_body, X_BM,
+                authored_frame_names_, damping_vec)
                 .index();
   } else if (type.compare("screw") == 0) {
     throw_on_custom_joint(true);
@@ -722,10 +714,9 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     // Frame M is Frame B. Frame F and Frame M are coincident at the zero state
     // of the joint. See Joint class documentation.
     const RigidTransformd& X_PF = X_PB;
-    index = plant
-                ->AddJoint<ScrewJoint>(
-                    name, *parent_body, elide_identity_frame(X_PF), *child_body,
-                    std::nullopt, axis, screw_thread_pitch, damping)
+    index = AddJointWithImplicitFrames<ScrewJoint>(
+                plant, name, *parent_body, X_PF, *child_body, X_CM,
+                authored_frame_names_, axis, screw_thread_pitch, damping)
                 .index();
   } else if (type.compare("universal") == 0) {
     throw_on_custom_joint(true);
@@ -734,10 +725,9 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     // Frame M is Frame B. Frame F and Frame M are coincident at the zero state
     // of the joint. See Joint class documentation.
     const RigidTransformd& X_PF = X_PB;
-    index = plant
-                ->AddJoint<UniversalJoint>(name, *parent_body,
-                                           elide_identity_frame(X_PF),
-                                           *child_body, std::nullopt, damping)
+    index = AddJointWithImplicitFrames<UniversalJoint>(
+                plant, name, *parent_body, X_PF, *child_body, X_CM,
+                authored_frame_names_, damping)
                 .index();
   } else if (type.compare("curvilinear") == 0) {
     throw_on_custom_joint(true);
@@ -772,10 +762,9 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
         breaks, turning_rates, initial_tangent, plane_normal, Vector3d::Zero(),
         is_periodic);
     const RigidTransformd& X_PF = X_PB;
-    index = plant
-                ->AddJoint<CurvilinearJoint>(
-                    name, *parent_body, elide_identity_frame(X_PF), *child_body,
-                    std::nullopt, trajectory, damping)
+    index = AddJointWithImplicitFrames<CurvilinearJoint>(
+                plant, name, *parent_body, X_PF, *child_body, X_CM,
+                authored_frame_names_, trajectory, damping)
                 .index();
   } else {
     Error(*node,
@@ -1117,7 +1106,18 @@ void UrdfParser::ParseBushing(XMLElement* node) {
                                          frame_name, element_name));
           return {};
         }
-        return &plant->GetFrameByName(frame_name, model_instance_);
+        const Frame<double>& frame =
+            plant->GetFrameByName(frame_name, model_instance_);
+        // The frames that Drake adds for joints are not frames the model
+        // defines.
+        if (frame.is_implementation_detail()) {
+          Error(*value_node,
+                fmt::format("Frame: {} specified for <{}> is one that Drake "
+                            "adds for a joint, not one the model defines.",
+                            frame_name, element_name));
+          return {};
+        }
+        return &frame;
       } else {
         Error(*value_node, fmt::format("Unable to read the 'name' attribute for"
                                        " the <{}> tag",
@@ -1480,6 +1480,20 @@ std::pair<std::optional<ModelInstanceIndex>, std::string> UrdfParser::Parse() {
   // Joint effort limits are stored with joints, but used when creating the
   // actuator (which is done when parsing the transmission).
   JointEffortLimits joint_effort_limits;
+
+  // The model's <frame> elements are added after its joints, so note their
+  // names now, to keep the frames that we add for joints from taking them.
+  authored_frame_names_.clear();
+  if (w_.reserved_frame_names != nullptr) {
+    authored_frame_names_ = *w_.reserved_frame_names;
+  }
+  for (XMLElement* frame_node = node->FirstChildElement("frame"); frame_node;
+       frame_node = frame_node->NextSiblingElement("frame")) {
+    std::string frame_name;
+    if (ParseStringAttribute(frame_node, "name", &frame_name)) {
+      authored_frame_names_.insert(frame_name);
+    }
+  }
 
   // Parses the model's joint elements.  While it may not be strictly required
   // to be true in MultibodyPlant, generally the JointIndex for any given

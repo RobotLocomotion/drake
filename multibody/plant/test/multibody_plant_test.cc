@@ -398,13 +398,15 @@ GTEST_TEST(MultibodyPlant, SimpleModelCreation) {
   EXPECT_EQ(model_frame.model_instance(), pendulum_model_instance);
   const std::vector<FrameIndex> pendulum_frame_indices =
       plant->GetFrameIndices(pendulum_model_instance);
-  ASSERT_EQ(pendulum_frame_indices.size(), 6);
+  // The parser adds both frames of each joint.
+  ASSERT_EQ(pendulum_frame_indices.size(), 7);
   EXPECT_EQ(pendulum_frame_indices[0], upper.body_frame().index());
   EXPECT_EQ(pendulum_frame_indices[1], lower.body_frame().index());
   EXPECT_EQ(pendulum_frame_indices[2], model_frame.index());
-  EXPECT_EQ(pendulum_frame_indices[3], pin_joint.frame_on_child().index());
-  EXPECT_EQ(pendulum_frame_indices[4], weld_joint.frame_on_parent().index());
-  EXPECT_EQ(pendulum_frame_indices[5], weld_joint.frame_on_child().index());
+  EXPECT_EQ(pendulum_frame_indices[3], pin_joint.frame_on_parent().index());
+  EXPECT_EQ(pendulum_frame_indices[4], pin_joint.frame_on_child().index());
+  EXPECT_EQ(pendulum_frame_indices[5], weld_joint.frame_on_parent().index());
+  EXPECT_EQ(pendulum_frame_indices[6], weld_joint.frame_on_child().index());
 }
 
 GTEST_TEST(MultibodyPlantTest, AddJointActuator) {

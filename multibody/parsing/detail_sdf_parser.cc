@@ -166,8 +166,10 @@ std::pair<ModelInstanceIndex, std::string> GetResolvedModelInstanceAndLocalName(
 // name.
 //
 // Returns nullopt (and reports a diagnostic error) when @p body is not a
-// descendant of @p relative_to_model_instance. That can happen for malformed
-// inputs such as a nested URDF that welds a link to the world (see #21413).
+// descendant of @p relative_to_model_instance. Callers pass bodies of the model
+// being parsed, or of models nested in it, so this is a safeguard; it was added
+// for a nested URDF that welded a link to the world (see #21413), which no
+// longer gets here.
 std::optional<std::string> GetRelativeBodyName(
     const RigidBody<double>& body,
     ModelInstanceIndex relative_to_model_instance,
@@ -194,9 +196,7 @@ std::optional<std::string> GetRelativeBodyName(
     if (!nested_model_absolute_name.starts_with(required_prefix)) {
       diagnostic.Error(fmt::format(
           "Body '{}' belonging to model instance '{}' is not a descendant of "
-          "model instance '{}'. This can happen when a nested model (for "
-          "example a URDF included from SDFormat) contains a joint to the "
-          "world.",
+          "model instance '{}'.",
           body.name(), nested_model_absolute_name,
           relative_to_model_absolute_name));
       return std::nullopt;
@@ -775,10 +775,9 @@ const Frame<double>* FindFrame(const SDFormatDiagnostic& diagnostic,
     return nullptr;
   }
 
-  // No frame in the plant has a joint's name; the frames Drake adds for a
-  // joint foo, if any, are named foo_parent and foo_child. Worse, the plant
-  // might have a frame by that name that Drake added for some other joint, as
-  // when a joint is named foo_child, and that frame is on a different link.
+  // No frame in the plant has a joint's name, though SDFormat has a frame for
+  // each joint. A plant frame that happens to have a joint's name would be an
+  // unrelated frame, so report the name as the joint's rather than resolve it.
   if (scope.is_joint_name(normalized_name)) {
     diagnostic.Error(
         node, fmt::format("{0}: <{1}>{2}</{1}> names a joint; it must name a "
@@ -866,8 +865,17 @@ const Frame<double>* FindFrame(const SDFormatDiagnostic& diagnostic,
     return nullptr;
   }
 
-  return check_frame(
-      plant.GetFrameByName(search_frame_name, search_model_instance));
+  const Frame<double>& found =
+      plant.GetFrameByName(search_frame_name, search_model_instance);
+  // The frames that Drake adds for joints are not frames the model defines.
+  if (found.is_implementation_detail()) {
+    diagnostic.Error(
+        node, fmt::format("{}: Frame '{}' specified for <{}> is one that Drake "
+                          "adds for a joint, not one the model defines.",
+                          referrer, frame_name, element_name));
+    return nullptr;
+  }
+  return check_frame(found);
 }
 
 // Returns the frame that `frame_name`, given by the <`element_name`> child of
@@ -930,8 +938,9 @@ bool CheckJointHasNoPose(const SDFormatDiagnostic& diagnostic,
 
 // Where a joint's frames Jp and Jc are: Jp is fixed to frame P at pose X_PJp,
 // and Jc is fixed to frame C at pose X_CJc, where P and C are frames already in
-// the plant. A missing pose means that P (or C) itself is the joint frame;
-// otherwise a new frame will be added for it.
+// the plant. A missing pose means that P (or C) itself is the joint frame, as
+// for a joint with <drake:independent_frames/>; otherwise a new frame will be
+// added for it.
 struct JointFrames {
   const Frame<double>* P{};
   std::optional<RigidTransformd> X_PJp;
@@ -940,19 +949,26 @@ struct JointFrames {
 };
 
 // Adds a joint of type JointType<double>, named `name`, between the frames Jp
-// and Jc described by `frames`, first having the plant add any new frames that
-// requires, named as AddJoint() names them. They go in the joint's model
-// instance, which is that of `frames.C`.
+// and Jc described by `frames`, first adding any new frames that requires, as
+// AddImplicitJointFrame() does. They go in the joint's model instance, which is
+// that of `frames.C`. Every authored frame is in the plant by now, so the plant
+// is all that name probing needs.
 template <template <typename> class JointType, typename... Args>
 const JointType<double>& AddJointBetweenFrames(MultibodyPlant<double>* plant,
                                                const std::string& name,
                                                const JointFrames& frames,
                                                Args&&... args) {
   const ModelInstanceIndex model_instance = frames.C->model_instance();
-  const Frame<double>& frame_Jp = plant->AddOrGetJointFrame(
-      *frames.P, frames.X_PJp, model_instance, name, JointFrameSide::kParent);
-  const Frame<double>& frame_Jc = plant->AddOrGetJointFrame(
-      *frames.C, frames.X_CJc, model_instance, name, JointFrameSide::kChild);
+  const Frame<double>& frame_Jp =
+      frames.X_PJp.has_value()
+          ? AddImplicitJointFrame(plant, *frames.P, *frames.X_PJp,
+                                  model_instance, name, JointFrameSide::kParent)
+          : *frames.P;
+  const Frame<double>& frame_Jc =
+      frames.X_CJc.has_value()
+          ? AddImplicitJointFrame(plant, *frames.C, *frames.X_CJc,
+                                  model_instance, name, JointFrameSide::kChild)
+          : *frames.C;
   return plant->AddJoint(std::make_unique<JointType<double>>(
       name, frame_Jp, frame_Jc, std::forward<Args>(args)...));
 }
@@ -1012,10 +1028,6 @@ std::optional<JointFrames> ResolveJointFramesAtJ(
     X_PJ = ResolveRigidTransform(diagnostic, joint_spec.SemanticPose(),
                                  *parent_relative_name);
   }
-
-  // If P and J are coincident, we won't create a new frame for J, but use frame
-  // P directly. We indicate that by passing a nullopt.
-  if (X_PJ.value().IsExactlyIdentity()) X_PJ = std::nullopt;
 
   return JointFrames{.P = &parent_body.body_frame(),
                      .X_PJp = X_PJ,
@@ -3115,12 +3127,14 @@ bool AddFramesToInterfaceModel(const MultibodyPlant<double>& plant,
       continue;
     }
     if (frame.name().empty() || frame.name() == model_frame_name ||
+        frame.is_implementation_detail() ||
         plant.HasBodyNamed(frame.name(), model_instance)) {
       // Skip unnamed frames, and __model__ since it's already added.  Also
-      // skip frames with the same name as a link since those are frames added
-      // by Drake and are considered implicit by SDFormat. Sending such frames
-      // to SDFormat would imply that these frames are explicit (i.e., frames
-      // created using the <frame> tag).
+      // skip the frames that parsers add for joints, and frames with the same
+      // name as a link, since those are frames added by Drake and are
+      // considered implicit by SDFormat. Sending such frames to SDFormat would
+      // imply that these frames are explicit (i.e., frames created using the
+      // <frame> tag).
       continue;
     }
     const std::optional<std::string> attached_to =
@@ -3255,7 +3269,7 @@ sdf::InterfaceModelPtr ParseNestedInterfaceModel(
     const ParsingWorkspace& workspace, const sdf::NestedInclude& include,
     sdf::Errors* errors, const std::shared_ptr<sdf::Errors>& reposture_errors) {
   auto& [options, package_map, diagnostic, builder, plant, scene_graph,
-         collision_resolver, parser_selector] = workspace;
+         collision_resolver, parser_selector, reserved_frame_names] = workspace;
   const std::string resolved_filename{include.ResolvedFileName()};
 
   // Do not attempt to parse anything other than URDF and MuJoCo xml files.
@@ -3288,10 +3302,27 @@ sdf::InterfaceModelPtr ParseNestedInterfaceModel(
   // New instances will have indices starting from cur_num_models
   const bool is_merge_include = include.IsMerge().value_or(false);
 
+  // A merged model's frames go in the including model's instance, which has
+  // no links or frames of its own yet, because libsdformat includes models
+  // while it is loading the including one. So tell the parser the names that
+  // the including model defines, which the frames it adds for joints must
+  // avoid.
+  std::set<std::string> including_names;
+  if (is_merge_include) {
+    for (sdf::ElementPtr child =
+             include.IncludeElement()->GetParent()->GetFirstElement();
+         child != nullptr; child = child->GetNextElement()) {
+      if ((child->GetName() == "link" || child->GetName() == "frame") &&
+          child->HasAttribute("name")) {
+        including_names.insert(child->Get<std::string>("name"));
+      }
+    }
+  }
+
   InterfaceModelHelper interface_model_helper(*plant);
-  ParsingWorkspace subworkspace{options,        package_map, subdiagnostic,
-                                builder,        plant,       collision_resolver,
-                                parser_selector};
+  ParsingWorkspace subworkspace{
+      options, package_map,        subdiagnostic,   builder,
+      plant,   collision_resolver, parser_selector, &including_names};
 
   std::string model_frame_name = "__model__";
   std::string model_name;
