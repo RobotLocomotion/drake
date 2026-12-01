@@ -291,6 +291,12 @@ class MeshcatVisualizer final : public systems::LeafSystem<T> {
    state. */
   mutable std::map<FrameId, std::string> dynamic_frames_{};
 
+  /* For each dynamic frame F whose path lies under the path of another dynamic
+   frame P (e.g., bodies named "a" and "a/b"), the nearest such P. Meshcat
+   composes transforms along a path, so F's transform is sent relative to P.
+   It is coupled with the version_, like dynamic_frames_. */
+  mutable std::map<FrameId, FrameId> dynamic_frame_parents_{};
+
   /* Store a colored surface mesh for each discrete component of a deformable
    geometry's visible geometry. */
   struct ColoredMesh {

@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -764,6 +765,61 @@ GTEST_TEST(MeshcatVisualizerTest, MultipleModels) {
                   "/drake/visualizer/second/iiwa14/iiwa_link_{}", link)),
               "");
   }
+}
+
+// Decodes the most recent transform that `meshcat` holds for `path`.
+Eigen::Matrix4d GetTransformMatrix(const Meshcat& meshcat,
+                                   std::string_view path) {
+  const std::string message = meshcat.GetPackedTransform(path);
+  EXPECT_FALSE(message.empty());
+  if (message.empty()) {
+    return Eigen::Matrix4d::Constant(std::numeric_limits<double>::quiet_NaN());
+  }
+  msgpack::object_handle oh = msgpack::unpack(message.data(), message.size());
+  const auto decoded = oh.get().as<internal::SetTransformData>();
+  return Eigen::Map<const Eigen::Matrix4d>(decoded.matrix);
+}
+
+// A body whose name contains "/" can have a Meshcat path under another body's
+// path (e.g., "a" and "a/b"). Meshcat composes transforms along a path, so the
+// nested frame must be posed relative to its parent path, not the world
+// (#25303).
+GTEST_TEST(MeshcatVisualizerTest, NestedFramePaths) {
+  auto meshcat = std::make_shared<Meshcat>();
+
+  systems::DiagramBuilder<double> builder;
+  auto [plant, scene_graph] = AddMultibodyPlantSceneGraph(&builder, 0.0);
+  const auto M =
+      multibody::SpatialInertia<double>::SolidBoxWithMass(1.0, 0.1, 0.1, 0.1);
+  const auto& a = plant.AddRigidBody("a", M);
+  const auto& b = plant.AddRigidBody("a/b", M);
+  for (const auto* body : {&a, &b}) {
+    plant.RegisterVisualGeometry(*body, math::RigidTransformd(),
+                                 Box(0.1, 0.1, 0.1), "box",
+                                 Eigen::Vector4d(1, 0, 0, 1));
+  }
+  // A is flipped upside down; B hangs below it.
+  const math::RigidTransformd X_WA(math::RotationMatrixd::MakeXRotation(M_PI),
+                                   Eigen::Vector3d(0, 0, 2));
+  const math::RigidTransformd X_AB(Eigen::Vector3d(0, 0, -0.5));
+  plant.WeldFrames(plant.world_frame(), a.body_frame(), X_WA);
+  plant.WeldFrames(a.body_frame(), b.body_frame(), X_AB);
+  plant.Finalize();
+  MeshcatVisualizer<double>::AddToBuilder(&builder, scene_graph, meshcat);
+  auto diagram = builder.Build();
+  auto context = diagram->CreateDefaultContext();
+  diagram->ForcedPublish(*context);
+
+  ASSERT_TRUE(meshcat->HasPath("/drake/visualizer/a/b"));
+  const Eigen::Matrix4d T_a =
+      GetTransformMatrix(*meshcat, "/drake/visualizer/a");
+  const Eigen::Matrix4d T_ab =
+      GetTransformMatrix(*meshcat, "/drake/visualizer/a/b");
+  const double kTol = 1e-14;
+  EXPECT_TRUE(CompareMatrices(T_a, X_WA.GetAsMatrix4(), kTol));
+  EXPECT_TRUE(CompareMatrices(T_ab, X_AB.GetAsMatrix4(), kTol));
+  // Meshcat draws B at the composition along its path, which is X_WB.
+  EXPECT_TRUE(CompareMatrices(T_a * T_ab, (X_WA * X_AB).GetAsMatrix4(), kTol));
 }
 
 // Use geometry properties to control which geometry is shown.

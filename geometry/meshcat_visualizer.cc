@@ -1,9 +1,11 @@
 #include "drake/geometry/meshcat_visualizer.h"
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <fmt/format.h>
@@ -388,6 +390,28 @@ void MeshcatVisualizer<T>::SetObjects(
     }
   }
 
+  // A frame's path can lie under another frame's path (e.g., when a body name
+  // contains "/"). Meshcat composes the transforms along a path, so record the
+  // nearest such ancestor frame; SetTransforms() poses the frame relative to
+  // it.
+  dynamic_frame_parents_.clear();
+  std::map<std::string, FrameId> frame_ids_by_path;
+  for (const auto& [frame_id, path] : dynamic_frames_) {
+    frame_ids_by_path.emplace(path, frame_id);
+  }
+  for (const auto& [frame_id, path] : dynamic_frames_) {
+    std::string_view ancestor_path(path);
+    size_t pos;
+    while ((pos = ancestor_path.rfind('/')) != std::string_view::npos) {
+      ancestor_path = ancestor_path.substr(0, pos);
+      const auto it = frame_ids_by_path.find(std::string(ancestor_path));
+      if (it != frame_ids_by_path.end()) {
+        dynamic_frame_parents_[frame_id] = it->second;
+        break;
+      }
+    }
+  }
+
   for (const auto& [geom_id, path] : geometries_to_delete) {
     unused(geom_id);
     meshcat_->Delete(path);
@@ -405,8 +429,17 @@ void MeshcatVisualizer<T>::SetTransforms(
   for (const auto& [frame_id, path] : dynamic_frames_) {
     const math::RigidTransformd X_WF =
         internal::convert_to_double(query_object.GetPoseInWorld(frame_id));
-    meshcat_->SetTransform(path, X_WF,
-                           ExtractDoubleOrThrow(context.get_time()));
+    const auto parent = dynamic_frame_parents_.find(frame_id);
+    if (parent == dynamic_frame_parents_.end()) {
+      meshcat_->SetTransform(path, X_WF,
+                             ExtractDoubleOrThrow(context.get_time()));
+    } else {
+      // Meshcat will compose this with the parent path's transform X_WP.
+      const math::RigidTransformd X_WP = internal::convert_to_double(
+          query_object.GetPoseInWorld(parent->second));
+      meshcat_->SetTransform(path, X_WP.InvertAndCompose(X_WF),
+                             ExtractDoubleOrThrow(context.get_time()));
+    }
   }
 }
 
