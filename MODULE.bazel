@@ -243,7 +243,7 @@ use_repo(maven, "drake_maven_internal")
 
 bazel_dep(
     name = "buildifier_prebuilt",
-    version = "10.1.0",
+    version = "10.2.0",
     dev_dependency = True,
 )
 bazel_dep(
