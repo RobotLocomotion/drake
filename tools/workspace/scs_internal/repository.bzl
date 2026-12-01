@@ -11,8 +11,8 @@ def scs_internal_repository(
         drake/tools/workspace/qdldl_internal/README.md.
         """,
         upgrade_type = "release",
-        commit = "3.3.1",
-        sha256 = "99a1437b2508ed29933d259793a5745f29000fd8ec58f63a8f54a20006aacb86",  # noqa
+        commit = "3.3.2",
+        sha256 = "21c06eca0279ca3561bc8b13a4a48dab553b2e7fec337445c2186ec2d4904cf3",  # noqa
         build_file = ":package.BUILD.bazel",
         patches = [
             ":patches/upstream/include_paths.patch",
