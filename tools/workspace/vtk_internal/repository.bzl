@@ -189,8 +189,8 @@ def vtk_internal_repository(
         local_repository_override = None,
         repository = "Kitware/VTK",
         upgrade_type = "commit",
-        commit = "5103794000cefbfd51ff57e1453e96abce8f41cf",
-        sha256 = "d107585a59835c52296c2700b55ae38de6d2141c612b0363072ce73bb624703b",  # noqa
+        commit = "834a1a512a4be2c05294d7a30f74c664a6727e1f",
+        sha256 = "89e36cc03149e4542c6bc9975253178031f8277e9e3da06c9aa3ade868ac6308",  # noqa
         build_file = ":package.BUILD.bazel",
         patches = [
             # Drake's conventions for VTK patches are:
@@ -202,7 +202,6 @@ def vtk_internal_repository(
             # - Use alphabetical order within a directory when listing patches.
             ":patches/upstream/common_executionmodel_disable_static_destructors.patch",  # noqa
             ":patches/upstream/vtkpugixml_never_destroyed.patch",
-            ":patches/upstream/vtksys_static_string_locals.patch",
             ":patches/common_core_fmt9.patch",
             ":patches/common_core_nobacktrace.patch",
             ":patches/common_core_rm_cin_prompting.patch",

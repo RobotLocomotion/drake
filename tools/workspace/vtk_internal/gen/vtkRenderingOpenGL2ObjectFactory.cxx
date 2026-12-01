@@ -35,6 +35,7 @@
 #include "vtkOpenGLTextActor3D.h"
 #include "vtkOpenGLTextMapper.h"
 #include "vtkOpenGLTexture.h"
+#include "vtkOpenGLToneMappingPass.h"
 // Removed the next lines for Drake.
 // #include "vtkOpenGLBatchedLabeledDataMapper.h"
 // #include "vtkOpenGLHyperTreeGridMapper.h"
@@ -72,6 +73,7 @@ VTK_CREATE_CREATE_FUNCTION(vtkOpenGLTextActor)
 VTK_CREATE_CREATE_FUNCTION(vtkOpenGLTextActor3D)
 VTK_CREATE_CREATE_FUNCTION(vtkOpenGLTextMapper)
 VTK_CREATE_CREATE_FUNCTION(vtkOpenGLTexture)
+VTK_CREATE_CREATE_FUNCTION(vtkOpenGLToneMappingPass)
 // Removed the next lines for Drake.
 // VTK_CREATE_CREATE_FUNCTION(vtkOpenGLBatchedLabeledDataMapper)
 // VTK_CREATE_CREATE_FUNCTION(vtkOpenGLHyperTreeGridMapper)
@@ -362,6 +364,17 @@ this->RegisterOverride("vtkTexture",
       vtkObjectFactoryCreatevtkOpenGLTexture,
       #if defined(vtkOpenGLTexture_OVERRIDE_ATTRIBUTES)
       vtkOpenGLTexture_OVERRIDE_ATTRIBUTES
+      #else
+      nullptr
+      #endif
+      );
+this->RegisterOverride("vtkToneMappingPass",
+      "vtkOpenGLToneMappingPass",
+      "Override for VTK::RenderingOpenGL2 module",
+      1,
+      vtkObjectFactoryCreatevtkOpenGLToneMappingPass,
+      #if defined(vtkOpenGLToneMappingPass_OVERRIDE_ATTRIBUTES)
+      vtkOpenGLToneMappingPass_OVERRIDE_ATTRIBUTES
       #else
       nullptr
       #endif
