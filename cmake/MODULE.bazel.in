@@ -4,7 +4,7 @@ module(name = "drake_cmake")
 # //tools/workspace:bzlmod_sync_test lint test.
 bazel_dep(name = "apple_support", version = "2.11.0")
 bazel_dep(name = "platforms", version = "1.1.0")
-bazel_dep(name = "rules_python", version = "2.4.6")
+bazel_dep(name = "rules_python", version = "2.5.2")
 bazel_dep(name = "rules_rs", version = "0.2.1")
 rules_rust = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
 use_repo(rules_rust, "rules_rust")
