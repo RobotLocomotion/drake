@@ -2,6 +2,10 @@
 
 #include <array>
 
+/* This file is the home for functions that find the real roots of low-degree
+ polynomials in one variable: quadratic, cubic, and cubic restricted to an
+ interval. */
+
 namespace drake {
 namespace math {
 
@@ -19,7 +23,8 @@ The coefficients may have any finite magnitudes; they are internally rescaled
 so that intermediate computations neither overflow nor underflow. A root whose
 magnitude exceeds the largest finite double is not reported (e.g., the large
 root of a⋅x² + x - 1 for subnormal `a`), and is treated like any other missing
-root.
+root. Because computed roots carry a few ulps of rounding error, a root within
+a few ulps of the largest finite double may likewise go unreported.
 
 @throws std::exception if any coefficient is not finite. */
 std::array<double, 2> FindQuadraticRealRoots(double a, double b, double c);

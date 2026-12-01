@@ -1229,7 +1229,9 @@ The coefficients may have any finite magnitudes; they are internally
 rescaled so that intermediate computations neither overflow nor
 underflow. A root whose magnitude exceeds the largest finite double is
 not reported (e.g., the large root of a⋅x² + x - 1 for subnormal
-``a``), and is treated like any other missing root.
+``a``), and is treated like any other missing root. Because computed
+roots carry a few ulps of rounding error, a root within a few ulps of
+the largest finite double may likewise go unreported.
 
 Raises:
     RuntimeError if any coefficient is not finite.)""";

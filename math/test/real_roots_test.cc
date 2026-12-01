@@ -207,6 +207,37 @@ GTEST_TEST(FindQuadraticRealRootsTest, NonFiniteCoefficientsThrows) {
                std::runtime_error);  // non-finite c
 }
 
+GTEST_TEST(FindQuadraticRealRootsTest, DistinctNearbyRoots) {
+  // Exact factorization: (x + 1)⋅(2²⁷⋅x + 2²⁷ + 1). The exact discriminant is
+  // 1, but computing b² and 4ac as separately rounded products gives 0.
+  const std::array<double, 2> roots =
+      FindQuadraticRealRoots(0x1p27, 0x1p28 + 1, 0x1p27 + 1);
+  EXPECT_EQ(roots[0], -1.0 - 0x1p-27);
+  EXPECT_EQ(roots[1], -1.0);
+}
+
+GTEST_TEST(FindQuadraticRealRootsTest, NegativeSmallDiscriminant) {
+  // In exact arithmetic, a⋅c > 1, so the discriminant is negative. Computing
+  // b² and 4ac as separately rounded products gives 0 (a repeated root).
+  const double a = std::nextafter(1.0, 2.0);
+  const double c = std::nextafter(1.0, 0.0);
+  EXPECT_TRUE(AreBothNaN(FindQuadraticRealRoots(a, 2.0, c)));
+}
+
+GTEST_TEST(FindQuadraticRealRootsTest, DegenerateFiniteRootNearDoubleMax) {
+  /* With a or c zero, a root is a single quotient. Here, the correctly rounded
+   value of -4/t is finite, even though it is close to overflowing. */
+  constexpr double t = 0x1.0000000000001p-1022;
+  constexpr double expected = -0x1.ffffffffffffep+1023;
+  const std::array<double, 2> linear = FindQuadraticRealRoots(0.0, t, 4.0);
+  EXPECT_EQ(linear[0], expected);
+  EXPECT_TRUE(isnan(linear[1]));
+
+  const std::array<double, 2> quadratic = FindQuadraticRealRoots(t, 4.0, 0.0);
+  EXPECT_EQ(quadratic[0], expected);
+  EXPECT_EQ(quadratic[1], 0.0);
+}
+
 }  // namespace
 }  // namespace math
 }  // namespace drake

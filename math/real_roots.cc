@@ -2,11 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <limits>
 #include <utility>
 
-#include "drake/common/drake_assert.h"
 #include "drake/common/drake_throw.h"
 
 namespace drake {
@@ -15,27 +13,6 @@ namespace math {
 namespace {
 
 constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
-
-/* Rescales the coefficients by an exact power of two so that the largest
- magnitude lies in [1, 2). This changes neither the roots nor (barring
- underflow of negligible coefficients) any coefficient's significand.
- @pre At least one coefficient is non-zero. */
-template <std::size_t N>
-void NormalizeByPowerOfTwo(std::array<double, N>* coeffs) {
-  double m = 0;
-  for (const double c : *coeffs) m = std::max(m, std::abs(c));
-  DRAKE_ASSERT(m > 0);
-  const int e = std::ilogb(m);
-  if (e >= std::numeric_limits<double>::min_exponent - 1) {
-    // Multiplying by a (representable) power of two is exact, barring
-    // underflow.
-    const double scale = std::scalbn(1.0, -e);
-    for (double& c : *coeffs) c *= scale;
-  } else {
-    // The largest coefficient is subnormal, so 2⁻ᵉ is not representable.
-    for (double& c : *coeffs) c = std::scalbn(c, -e);
-  }
-}
 
 /* Returns the finite values among x0 and x1 in ascending order, with NaN
  padding at the tail. Non-finite values are roots whose magnitude exceeds the
@@ -52,8 +29,10 @@ std::array<double, 2> SortFiniteRoots(double x0, double x1) {
 /* Solves for the real roots of a⋅x² + b⋅x + c with coefficients that are
  already scaled so that the discriminant b² - 4ac cannot overflow, and so that
  where one of its terms underflows, that term is negligible relative to the
- other. FindQuadraticRealRootsImpl() establishes this. A root itself may still
- overflow (e.g., -c/b with tiny b); such roots are not reported.
+ other. FindQuadraticRealRootsImpl() establishes this. (When `a` or `c` is
+ zero, the discriminant isn't formed, and no scaling is required.) A root
+ itself may still overflow (e.g., -c/b with tiny b); such roots are not
+ reported.
  @pre The coefficients are finite, not all zero, and scaled as described. */
 std::array<double, 2> FindScaledQuadraticRealRoots(double a, double b,
                                                    double c) {
@@ -91,7 +70,14 @@ std::array<double, 2> FindScaledQuadraticRealRoots(double a, double b,
   }
 
   // General case.
-  const double discriminant = b * b - 4.0 * a * c;
+  // b² and 4ac can nearly cancel, so compute their difference with Kahan's
+  // FMA-based algorithm: w = 4ac rounded, fma(-4a, c, w) recovers the rounding
+  // error of w, and fma(b, b, -w) avoids rounding b². Barring underflow, the
+  // result is accurate to a few ulps, so its sign is correct even near a
+  // repeated root.
+  const double four_a = 4.0 * a;
+  const double w = four_a * c;
+  const double discriminant = std::fma(b, b, -w) + std::fma(-four_a, c, w);
 
   // No real roots.
   if (discriminant < 0) {
@@ -112,16 +98,18 @@ std::array<double, 2> FindScaledQuadraticRealRoots(double a, double b,
  coefficients (see FindQuadraticRealRoots()), by scaling them for
  FindScaledQuadraticRealRoots().
 
- When every non-zero coefficient's magnitude lies in [2⁻⁵⁰⁰, 2⁵⁰⁰], they need
- no scaling: b² and 4ac can neither overflow nor underflow. Otherwise, the
- coefficients are normalized by a power of two (see NormalizeByPowerOfTwo()).
- Normalizing the coefficients alone is not enough: the ratio between them can
- be too extreme to survive normalization (e.g., 1e-170⋅x² - 1e170, whose roots
- ±1e170 are representable but whose a/c = 1e-340 is not). So, when `a` and `c`
- are both non-zero, x is also rescaled as x = 2ᵏ⋅y, with 2ᵏ ≈ √|c/a|, which
- makes the coefficients of y² and y⁰ comparable. If b² exceeds 4ac by so much
- that even this would underflow them, the roots are -b/a and -c/b to full
- double precision. */
+ When every non-zero coefficient's magnitude lies in [2⁻⁴⁵⁰, 2⁵⁰⁰], they need
+ no scaling: b² and 4ac can neither overflow nor underflow, and the rounding
+ errors of those products (which the discriminant's FMA compensation recovers)
+ are normal doubles, so that compensation is exact. When `a` or `c` is zero,
+ the roots are direct quotients, which need no scaling either. Otherwise,
+ scaling all coefficients by a common power of two is not enough: the ratio
+ between them can be too extreme to survive it (e.g., 1e-170⋅x² - 1e170, whose
+ roots ±1e170 are representable but whose a/c = 1e-340 is not). So x is
+ rescaled as x = 2ᵏ⋅y, with 2ᵏ ≈ √|c/a|, which makes the coefficients of y² and
+ y⁰ comparable, and the resulting coefficients are normalized by a power of
+ two. If b² exceeds 4ac by so much that even this would underflow them, the
+ roots are -b/a and -c/b to full double precision. */
 std::array<double, 2> FindQuadraticRealRootsImpl(double a, double b, double c) {
   using std::ilogb;
   using std::scalbn;
@@ -133,7 +121,9 @@ std::array<double, 2> FindQuadraticRealRootsImpl(double a, double b, double c) {
   }
 
   // The common case: no scaling needed. (A zero coefficient is fine too.)
-  constexpr double kSafeMin = 0x1p-500;
+  // kSafeMin keeps the products' rounding errors (≈ 2⁻¹⁰⁶ relative to products
+  // as small as 2⁻⁹⁰⁰) out of the subnormal range.
+  constexpr double kSafeMin = 0x1p-450;
   constexpr double kSafeMax = 0x1p500;
   const auto in_safe_range = [](double v) {
     const double m = std::abs(v);
@@ -143,13 +133,12 @@ std::array<double, 2> FindQuadraticRealRootsImpl(double a, double b, double c) {
     return FindScaledQuadraticRealRoots(a, b, c);
   }
 
-  /* With a or c zero, the roots are {-c/b} or {0, -b/a}. Normalization can
-   only underflow a coefficient that is so small relative to the others that
-   the root depending on it isn't representable anyway. */
+  /* With a or c zero, the roots are {-c/b} or {0, -b/a}. These are single,
+   correctly rounded quotients that need no scaling;
+   FindScaledQuadraticRealRoots handles these cases without forming the
+   discriminant. */
   if (a == 0 || c == 0) {
-    std::array<double, 3> coeffs{a, b, c};
-    NormalizeByPowerOfTwo(&coeffs);
-    return FindScaledQuadraticRealRoots(coeffs[0], coeffs[1], coeffs[2]);
+    return FindScaledQuadraticRealRoots(a, b, c);
   }
 
   const int e_a = ilogb(a);
