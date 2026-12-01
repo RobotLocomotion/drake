@@ -37,7 +37,7 @@ using DistanceQueryResult =
 template <typename T>
 using VoxelFillFunction = std::function<T(const DistanceQueryResult&)>;
 
-/// Fills an initialized VoxelGrid<T, Alloc, BackingStore> or derived class.
+/// Fills an initialized VoxelGridBase<T>-derived class.
 /// Cell fill is set by voxel_fill_fn.
 /// @param plant MultibodyPlant model with a registered SceneGraph.
 /// @param plant_context Context of plant.
@@ -47,15 +47,14 @@ using VoxelFillFunction = std::function<T(const DistanceQueryResult&)>;
 /// collision check query.
 /// @param parent_body_index Index of parent body in the MultibodyPlant.
 /// @param grid VoxelGridBase<T>-derived class to fill.
-template <typename T, typename BackingStore = std::vector<T>>
+template <typename T, typename VoxelGridType>
 void FillVoxelGrid(
     const multibody::MultibodyPlant<double>& plant,
     const systems::Context<double>& plant_context,
     const std::unordered_set<geometry::GeometryId>& geometries_to_ignore,
     const VoxelFillFunction<T>& voxel_fill_fn,
     multibody::BodyIndex parent_body_index, Parallelism parallelism,
-    common_robotics_utilities::voxel_grid::VoxelGridBase<T, BackingStore>*
-        grid) {
+    VoxelGridType* grid) {
   DRAKE_THROW_UNLESS(grid != nullptr);
   DRAKE_THROW_UNLESS(grid->IsInitialized());
   DRAKE_THROW_UNLESS(grid->HasUniformVoxelSize());
