@@ -20,6 +20,7 @@ DAQP_SOURCES = [
     "src/eq_elim.c",
     "src/factorization.c",
     "src/hierarchical.c",
+    "src/presolve.c",
     "src/utils.c",
 ]
 
@@ -35,6 +36,7 @@ DAQP_HEADERS = [
     "include/eq_elim.h",
     "include/factorization.h",
     "include/hierarchical.h",
+    "include/presolve.h",
     "include/types.h",
     "include/utils.h",
 ]
