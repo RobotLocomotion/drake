@@ -8,8 +8,8 @@
 #include "drake/multibody/inverse_kinematics/position_constraint.h"
 #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
 #include "drake/multibody/topology/spanning_forest.h"
+#include "drake/solvers/ipopt_solver.h"
 #include "drake/solvers/mathematical_program.h"
-#include "drake/solvers/solve.h"
 
 namespace drake {
 namespace examples {
@@ -135,7 +135,13 @@ MathematicalProgramResult AssembleWelds(const MultibodyPlant<double>& plant,
     }
   }
 
-  const MathematicalProgramResult result = solvers::Solve(prog, q_in_range);
+  // Solve with IPOPT, which Drake includes unless it is built without it.
+  // Left to choose, Solve() would use SNOPT instead in builds that have it.
+  // Each solver searches its own way from the starting configuration, and
+  // from one far from assembled, two solvers can find different assemblies.
+  // Always using the same solver gives the same assembly in every build.
+  const MathematicalProgramResult result =
+      solvers::IpoptSolver().Solve(prog, q_in_range);
   // The constraints were evaluated using `plant_context`, so it holds whatever
   // positions were tried last. Set them explicitly either way.
   plant.SetPositions(plant_context,

@@ -44,14 +44,15 @@ drake_cc_library(
     name = "assemble_welds",
     srcs = ["assemble_welds.cc"],
     hdrs = ["assemble_welds.h"],
+    visibility = ["//examples/multibody/strandbeest_unassembled:__pkg__"],
     deps = [
         "//common:essential",
         "//multibody/inverse_kinematics",
         "//multibody/plant",
         "//multibody/topology",
+        "//solvers:ipopt_solver",
         "//solvers:mathematical_program",
         "//solvers:mathematical_program_result",
-        "//solvers:solve",
         "//systems/framework:context",
     ],
 )
@@ -100,6 +101,7 @@ drake_cc_googletest(
         "//multibody/parsing",
         "//multibody/plant",
         "//multibody/tree",
+        "//solvers:ipopt_solver",
     ],
 )
 
