@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<mujoco model="imported_joint_frames">
+  <worldbody>
+    <body name="R">
+      <geom type="sphere" size="0.1"/>
+      <joint name="hinge" type="hinge"/>
+    </body>
+  </worldbody>
+</mujoco>

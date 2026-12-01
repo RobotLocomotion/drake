@@ -239,6 +239,36 @@ TEST_F(MujocoParserTest, Option) {
                               Vector3d{0, -9.81, 0}));
 }
 
+// Drake adds a frame on each side of a joint, named "$<joint>_parent" and
+// "$<joint>_child". A body added after the joint, as this one is, may have such
+// a name, in which case Drake prepends more "$"s to its own frame's name.
+TEST_F(MujocoParserTest, JointFrameNameCollision) {
+  const std::string xml = R"""(
+<mujoco model="test">
+  <worldbody>
+    <body name="A">
+      <geom type="sphere" size="0.1"/>
+      <joint name="hinge" type="hinge"/>
+      <body name="$hinge_parent">
+        <geom type="sphere" size="0.1"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
+)""";
+  const std::optional<ModelInstanceIndex> instance =
+      AddModelFromString(xml, "test");
+  ASSERT_TRUE(instance.has_value());
+  const Joint<double>& joint = plant_->GetJointByName("hinge", *instance);
+  EXPECT_EQ(joint.frame_on_parent().name(), "$$hinge_parent");
+  EXPECT_EQ(joint.frame_on_child().name(), "$hinge_child");
+  EXPECT_TRUE(joint.frame_on_parent().is_implementation_detail());
+  EXPECT_TRUE(joint.frame_on_child().is_implementation_detail());
+  const RigidBody<double>& body = plant_->GetBodyByName("$hinge_parent");
+  EXPECT_FALSE(body.body_frame().is_implementation_detail());
+  EXPECT_NE(&joint.frame_on_parent(), &body.body_frame());
+}
+
 TEST_F(MujocoParserTest, EmptyString) {
   EXPECT_TRUE(AddAllModelsFromString("", {}).empty());
   EXPECT_THAT(TakeError(), MatchesRegex(".*XML_ERROR_EMPTY_DOCUMENT.*"));

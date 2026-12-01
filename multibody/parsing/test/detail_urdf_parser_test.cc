@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <Eigen/Dense>
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -896,7 +897,10 @@ TEST_F(UrdfParserTest, DoublePendulum) {
   plant_.Finalize();
 
   EXPECT_EQ(plant_.num_bodies(), 4);
-  EXPECT_EQ(plant_.num_frames(), 9);
+  // The world, the 3 links and the 4 frames that the file defines, plus 2 for
+  // each of the 2 joints. A joint's frames are always added, even when they
+  // coincide with a body's frame.
+  EXPECT_EQ(plant_.num_frames(), 12);
 
   ASSERT_TRUE(plant_.HasFrameNamed("frame_on_link1"));
   ASSERT_TRUE(plant_.HasFrameNamed("frame_on_link2"));
@@ -982,7 +986,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
   DRAKE_EXPECT_NO_THROW(plant_.GetJointByName<RevoluteJoint>("revolute_joint"));
   const RevoluteJoint<double>& revolute_joint =
       plant_.GetJointByName<RevoluteJoint>("revolute_joint");
-  EXPECT_FALSE(plant_.HasFrameNamed("revolute_joint_parent"));
+  EXPECT_TRUE(plant_.GetFrameByName("$revolute_joint_parent")
+                  .is_implementation_detail());
   EXPECT_EQ(revolute_joint.name(), "revolute_joint");
   EXPECT_EQ(revolute_joint.parent_body().name(), "link1");
   EXPECT_EQ(revolute_joint.child_body().name(), "link2");
@@ -1012,7 +1017,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
       plant_.GetJointByName<PrismaticJoint>("prismatic_joint"));
   const PrismaticJoint<double>& prismatic_joint =
       plant_.GetJointByName<PrismaticJoint>("prismatic_joint");
-  EXPECT_FALSE(plant_.HasFrameNamed("prismatic_joint_parent"));
+  EXPECT_TRUE(plant_.GetFrameByName("$prismatic_joint_parent")
+                  .is_implementation_detail());
   EXPECT_EQ(prismatic_joint.name(), "prismatic_joint");
   EXPECT_EQ(prismatic_joint.parent_body().name(), "link2");
   EXPECT_EQ(prismatic_joint.child_body().name(), "link3");
@@ -1037,7 +1043,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
   DRAKE_EXPECT_NO_THROW(plant_.GetJointByName<BallRpyJoint>("ball_joint"));
   const BallRpyJoint<double>& ball_joint =
       plant_.GetJointByName<BallRpyJoint>("ball_joint");
-  EXPECT_FALSE(plant_.HasFrameNamed("ball_joint_parent"));
+  EXPECT_TRUE(
+      plant_.GetFrameByName("$ball_joint_parent").is_implementation_detail());
   EXPECT_EQ(ball_joint.name(), "ball_joint");
   EXPECT_EQ(ball_joint.parent_body().name(), "link3");
   EXPECT_EQ(ball_joint.child_body().name(), "link4");
@@ -1057,7 +1064,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
   // Limitless revolute joint
   const Joint<double>& no_limit_joint =
       plant_.GetJointByName("revolute_joint_no_limits");
-  EXPECT_FALSE(plant_.HasFrameNamed("revolute_joint_no_limits_parent"));
+  EXPECT_TRUE(plant_.GetFrameByName("$revolute_joint_no_limits_parent")
+                  .is_implementation_detail());
   const Vector1d inf(std::numeric_limits<double>::infinity());
   const Vector1d neg_inf(-std::numeric_limits<double>::infinity());
 
@@ -1080,7 +1088,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
       plant_.GetJointByName<UniversalJoint>("universal_joint"));
   const UniversalJoint<double>& universal_joint =
       plant_.GetJointByName<UniversalJoint>("universal_joint");
-  EXPECT_FALSE(plant_.HasFrameNamed("universal_joint_parent"));
+  EXPECT_TRUE(plant_.GetFrameByName("$universal_joint_parent")
+                  .is_implementation_detail());
   EXPECT_EQ(universal_joint.name(), "universal_joint");
   EXPECT_EQ(universal_joint.parent_body().name(), "link5");
   EXPECT_EQ(universal_joint.child_body().name(), "link6");
@@ -1100,7 +1109,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
   DRAKE_EXPECT_NO_THROW(plant_.GetJointByName<PlanarJoint>("planar_joint"));
   const PlanarJoint<double>& planar_joint =
       plant_.GetJointByName<PlanarJoint>("planar_joint");
-  EXPECT_TRUE(plant_.HasFrameNamed("planar_joint_parent"));
+  EXPECT_TRUE(
+      plant_.GetFrameByName("$planar_joint_parent").is_implementation_detail());
   EXPECT_EQ(planar_joint.name(), "planar_joint");
   EXPECT_EQ(planar_joint.parent_body().name(), "link6");
   EXPECT_EQ(planar_joint.child_body().name(), "link7");
@@ -1116,7 +1126,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
       plant_.GetJointByName<RevoluteJoint>("continuous_joint"));
   const RevoluteJoint<double>& continuous_joint =
       plant_.GetJointByName<RevoluteJoint>("continuous_joint");
-  EXPECT_FALSE(plant_.HasFrameNamed("continuous_joint_parent"));
+  EXPECT_TRUE(plant_.GetFrameByName("$continuous_joint_parent")
+                  .is_implementation_detail());
   EXPECT_EQ(continuous_joint.name(), "continuous_joint");
   EXPECT_EQ(continuous_joint.parent_body().name(), "link7");
   EXPECT_EQ(continuous_joint.child_body().name(), "link8");
@@ -1136,7 +1147,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
   DRAKE_EXPECT_NO_THROW(plant_.GetJointByName<ScrewJoint>("screw_joint"));
   const ScrewJoint<double>& screw_joint =
       plant_.GetJointByName<ScrewJoint>("screw_joint");
-  EXPECT_FALSE(plant_.HasFrameNamed("screw_joint_parent"));
+  EXPECT_TRUE(
+      plant_.GetFrameByName("$screw_joint_parent").is_implementation_detail());
   EXPECT_EQ(screw_joint.name(), "screw_joint");
   EXPECT_EQ(screw_joint.parent_body().name(), "link8");
   EXPECT_EQ(screw_joint.child_body().name(), "link9");
@@ -1197,7 +1209,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
       plant_.GetJointByName<CurvilinearJoint>("curvilinear_periodic"));
   const CurvilinearJoint<double>& curvilinear_joint =
       plant_.GetJointByName<CurvilinearJoint>("curvilinear_periodic");
-  EXPECT_TRUE(plant_.HasFrameNamed("curvilinear_periodic_parent"));
+  EXPECT_TRUE(plant_.GetFrameByName("$curvilinear_periodic_parent")
+                  .is_implementation_detail());
   EXPECT_EQ(curvilinear_joint.name(), "curvilinear_periodic");
   EXPECT_EQ(curvilinear_joint.parent_body().name(), "link12");
   EXPECT_EQ(curvilinear_joint.child_body().name(), "link13");
@@ -1242,7 +1255,8 @@ TEST_F(UrdfParserTest, JointParsingTest) {
       plant_.GetJointByName<CurvilinearJoint>("curvilinear_aperiodic"));
   const CurvilinearJoint<double>& curvilinear_joint2 =
       plant_.GetJointByName<CurvilinearJoint>("curvilinear_aperiodic");
-  EXPECT_TRUE(plant_.HasFrameNamed("curvilinear_aperiodic_parent"));
+  EXPECT_TRUE(plant_.GetFrameByName("$curvilinear_aperiodic_parent")
+                  .is_implementation_detail());
   const PiecewiseConstantCurvatureTrajectory<double> joint2_curve =
       curvilinear_joint2.get_trajectory();
   EXPECT_EQ(curvilinear_joint2.name(), "curvilinear_aperiodic");
@@ -2110,6 +2124,95 @@ TEST_F(UrdfParserTest, BushingParsing) {
   EXPECT_STREQ(bushing2.frameC().name().c_str(), "frameC");
   EXPECT_EQ(bushing2.frameA().model_instance(), bushing2.model_instance());
   EXPECT_NE(bushing.model_instance(), bushing2.model_instance());
+}
+
+// Drake always adds a frame on each side of a joint, even when its pose is the
+// identity, and flags it as an implementation detail. The names begin with
+// "$", so they can't collide with any name a URDF model is likely to have.
+TEST_F(UrdfParserTest, JointFramesAlwaysAdded) {
+  const std::optional<ModelInstanceIndex> instance =
+      AddModelFromUrdfString(R"""(
+    <robot name="m">
+      <link name="A"/>
+      <link name="C"/>
+      <joint name="j" type="fixed">
+        <parent link="A"/>
+        <child link="C"/>
+      </joint>
+    </robot>)""",
+                             "");
+  ASSERT_TRUE(instance.has_value());
+  const Joint<double>& joint = plant_.GetJointByName("j", *instance);
+  EXPECT_EQ(joint.frame_on_parent().name(), "$j_parent");
+  EXPECT_EQ(joint.frame_on_child().name(), "$j_child");
+  EXPECT_NE(&joint.frame_on_parent(), &plant_.GetFrameByName("A", *instance));
+  EXPECT_NE(&joint.frame_on_child(), &plant_.GetFrameByName("C", *instance));
+  EXPECT_TRUE(joint.frame_on_parent().is_implementation_detail());
+  EXPECT_TRUE(joint.frame_on_child().is_implementation_detail());
+  EXPECT_FALSE(
+      plant_.GetFrameByName("A", *instance).is_implementation_detail());
+  EXPECT_FALSE(plant_.HasFrameNamed("j_parent", *instance));
+}
+
+// A <frame> may have the name that Drake would give a joint's frame, even
+// though <frame>s are added after joints. Then Drake prepends more "$"s to its
+// own frame's name, and the <frame> is still the one the name refers to.
+TEST_F(UrdfParserTest, JointFrameNameCollision) {
+  for (const std::string suffix : {"parent", "child"}) {
+    SCOPED_TRACE(suffix);
+    const std::optional<ModelInstanceIndex> instance =
+        AddModelFromUrdfString(fmt::format(R"""(
+    <robot name="m_{0}">
+      <link name="A"/>
+      <link name="C"/>
+      <joint name="j" type="fixed">
+        <parent link="A"/>
+        <child link="C"/>
+      </joint>
+      <frame name="$j_{0}" link="A"/>
+    </robot>)""",
+                                           suffix),
+                               "");
+    ASSERT_TRUE(instance.has_value());
+    const Joint<double>& joint = plant_.GetJointByName("j", *instance);
+    const Frame<double>& authored =
+        plant_.GetFrameByName(fmt::format("$j_{}", suffix), *instance);
+    EXPECT_FALSE(authored.is_implementation_detail());
+    EXPECT_EQ(joint.frame_on_parent().name(),
+              suffix == "parent" ? "$$j_parent" : "$j_parent");
+    EXPECT_EQ(joint.frame_on_child().name(),
+              suffix == "child" ? "$$j_child" : "$j_child");
+    EXPECT_TRUE(joint.frame_on_parent().is_implementation_detail());
+    EXPECT_TRUE(joint.frame_on_child().is_implementation_detail());
+  }
+}
+
+// A bushing can't name a frame that Drake adds for a joint.
+TEST_F(UrdfParserTest, BushingCannotNameJointFrame) {
+  EXPECT_NE(AddModelFromUrdfString(R"""(
+    <robot name="bushing_test">
+      <link name="A"/>
+      <link name="C"/>
+      <joint name="j" type="fixed">
+        <parent link="A"/>
+        <child link="C"/>
+      </joint>
+      <frame name="frameC" link="C"/>
+      <drake:linear_bushing_rpy>
+        <drake:bushing_frameA name="$j_parent"/>
+        <drake:bushing_frameC name="frameC"/>
+        <drake:bushing_torque_stiffness value="1 2 3"/>
+        <drake:bushing_torque_damping   value="4 5 6"/>
+        <drake:bushing_force_stiffness  value="7 8 9"/>
+        <drake:bushing_force_damping    value="10 11 12"/>
+      </drake:linear_bushing_rpy>
+    </robot>)""",
+                                   ""),
+            std::nullopt);
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*Frame: \\$j_parent specified for "
+                           "<drake:bushing_frameA> is one that Drake adds for "
+                           "a joint, not one the model defines.*"));
 }
 
 TEST_F(UrdfParserTest, BushingMissingFrameTag) {
