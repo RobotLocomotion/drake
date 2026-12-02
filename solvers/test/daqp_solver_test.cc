@@ -213,16 +213,14 @@ GTEST_TEST(DaqpSolverTest, InfeasibleBounds) {
 }
 
 GTEST_TEST(DaqpSolverTest, Unbounded) {
-  // With a positive semidefinite Hessian, DAQP's proximal-point iterations
-  // do not detect unboundedness; they stop at the iteration limit instead.
+  // DAQP detects that this program is unbounded below (x(1) -> -inf).
   MathematicalProgram prog;
   const auto x = prog.NewContinuousVariables<3>();
   prog.AddQuadraticCost(x(0) * x(0) + x(1));
-  prog.SetSolverOption(DaqpSolver::id(), "iter_limit", 100);
   DaqpSolver solver;
   const auto result = solver.Solve(prog);
   EXPECT_FALSE(result.is_success());
-  EXPECT_EQ(result.get_solution_result(), SolutionResult::kIterationLimit);
+  EXPECT_EQ(result.get_solution_result(), SolutionResult::kUnbounded);
 }
 
 GTEST_TEST(DaqpSolverTest, SemidefiniteLeastSquaresCost) {
