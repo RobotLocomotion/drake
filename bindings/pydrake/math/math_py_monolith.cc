@@ -612,6 +612,14 @@ void DoScalarIndependentDefinitions(py::module_ m) {
             return ExtractPrincipalSubmatrix(matrix, indices);
           },
           py::arg("matrix"), py::arg("indices"),
+          doc.ExtractPrincipalSubmatrix.doc)
+      .def(
+          "ExtractPrincipalSubmatrix",
+          [](const Eigen::Ref<const MatrixX<Variable>>& matrix,
+              const std::set<int>& indices) {
+            return ExtractPrincipalSubmatrix(matrix, indices);
+          },
+          py::arg("matrix"), py::arg("indices"),
           doc.ExtractPrincipalSubmatrix.doc);
 
   // Quadratic Form.
