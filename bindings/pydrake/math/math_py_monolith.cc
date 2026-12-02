@@ -1,6 +1,7 @@
 #include <cmath>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -509,6 +510,43 @@ void DoMiscScalarDependentDefinitions(py::module_ m, T) {
           &IsBothQuaternionAndQuaternionDtOK<T>, py::arg("quat"),
           py::arg("quatDt"), py::arg("tolerance"),
           doc.IsBothQuaternionAndQuaternionDtOK.doc);
+
+  // Matrix Util.
+  //
+  // Only nanobind binds the non-double scalars. With pybind11, every extra
+  // object-array overload makes numeric matrices get converted through it
+  // before the double overload is chosen, which is a large slowdown for the
+  // common case.
+#ifdef PYDRAKE_USE_NANOBIND
+  if constexpr (std::is_same_v<T, Expression>) {
+    // A matrix of Variables can't join the scalar loop (Variable is not in
+    // CommonScalarPack), so it tags along with Expression. It must be defined
+    // before the Expression overload: a Variable matrix converts implicitly to
+    // Expression, and would otherwise come back as a matrix of Expressions.
+    m.def(
+        "ExtractPrincipalSubmatrix",
+        [](const Eigen::Ref<const MatrixX<Variable>>& matrix,
+            const std::set<int>& indices) {
+          return ExtractPrincipalSubmatrix(matrix, indices);
+        },
+        py::arg("matrix"), py::arg("indices"),
+        doc.ExtractPrincipalSubmatrix.doc);
+  }
+  constexpr bool kBindExtractPrincipalSubmatrix = true;
+#else
+  constexpr bool kBindExtractPrincipalSubmatrix = std::is_same_v<T, double>;
+#endif  // PYDRAKE_USE_NANOBIND
+  if constexpr (kBindExtractPrincipalSubmatrix) {
+    m.def(
+        "ExtractPrincipalSubmatrix",
+        [](const Eigen::Ref<const MatrixX<T>>& matrix,
+            const std::set<int>& indices) {
+          return ExtractPrincipalSubmatrix(matrix, indices);
+        },
+        py::arg("matrix"), py::arg("indices"),
+        doc.ExtractPrincipalSubmatrix.doc);
+  }
+
   // TODO(russt): Bind
   // IsQuaternionAndQuaternionDtEqualAngularVelocityExpressedInB, but this
   // requires additional support for T=Expression (e.g. if_then_else(Formula,
@@ -604,15 +642,7 @@ void DoScalarIndependentDefinitions(py::module_ m) {
           [](const Eigen::Ref<const MatrixX<T>>& matrix) {
             return ToLowerTriangularColumnsFromMatrix(matrix);
           },
-          py::arg("matrix"), doc.ToLowerTriangularColumnsFromMatrix.doc)
-      .def(
-          "ExtractPrincipalSubmatrix",
-          [](const Eigen::Ref<const MatrixX<T>>& matrix,
-              const std::set<int>& indices) {
-            return ExtractPrincipalSubmatrix(matrix, indices);
-          },
-          py::arg("matrix"), py::arg("indices"),
-          doc.ExtractPrincipalSubmatrix.doc);
+          py::arg("matrix"), doc.ToLowerTriangularColumnsFromMatrix.doc);
 
   // Quadratic Form.
   m  // BR
