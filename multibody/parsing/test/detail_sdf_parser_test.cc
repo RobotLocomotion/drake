@@ -2512,6 +2512,121 @@ TEST_F(SdfParserTest, OfficialMimicAxis2OnUniversalWarns) {
   EXPECT_EQ(plant_.num_coupler_constraints(), 0);
 }
 
+// The leader joint's name is relative to the follower's model, so it can name a
+// joint in a nested model.
+TEST_F(SdfParserTest, OfficialMimicScopedLeader) {
+  plant_.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
+  ParseTestString(R"""(
+    <model name='outer'>
+      <link name='A'/>
+      <link name='B'/>
+      <model name='inner'>
+        <link name='C'/>
+        <link name='D'/>
+        <joint name='leader' type='revolute'>
+          <parent>C</parent>
+          <child>D</child>
+          <axis>
+            <xyz>0 0 1</xyz>
+          </axis>
+        </joint>
+      </model>
+      <joint name='follower' type='revolute'>
+        <parent>A</parent>
+        <child>B</child>
+        <axis>
+          <xyz>0 0 1</xyz>
+          <mimic joint='inner::leader'>
+            <multiplier>1</multiplier>
+            <offset>0</offset>
+            <reference>0</reference>
+          </mimic>
+        </axis>
+      </joint>
+    </model>)""",
+                  "1.11");
+  ASSERT_EQ(plant_.num_coupler_constraints(), 1);
+  const auto& spec = plant_.get_coupler_constraint_specs().begin()->second;
+  const ModelInstanceIndex outer = plant_.GetModelInstanceByName("outer");
+  const ModelInstanceIndex inner =
+      plant_.GetModelInstanceByName("outer::inner");
+  EXPECT_EQ(spec.joint0_index,
+            plant_.GetJointByName("follower", outer).index());
+  EXPECT_EQ(spec.joint1_index, plant_.GetJointByName("leader", inner).index());
+}
+
+// A universal joint can mimic its own other axis (libsdformat only rejects
+// mimicking the same axis). Drake can't couple a two-dof joint, so this gets
+// the multi-dof warning.
+TEST_F(SdfParserTest, OfficialMimicOtherAxisOfSameJointWarns) {
+  plant_.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
+  ParseTestString(R"""(
+    <model name='a'>
+      <link name='A'/>
+      <link name='B'/>
+      <joint name='hinge' type='universal'>
+        <parent>A</parent>
+        <child>B</child>
+        <axis>
+          <xyz>0 0 1</xyz>
+          <limit><effort>0</effort></limit>
+        </axis>
+        <axis2>
+          <xyz>1 0 0</xyz>
+          <limit><effort>0</effort></limit>
+          <mimic joint='hinge' axis='axis'/>
+        </axis2>
+      </joint>
+    </model>)""",
+                  "1.11");
+  EXPECT_THAT(TakeWarning(),
+              MatchesRegex(".*Drake only supports the mimic element for "
+                           "single-dof joints.*"));
+  EXPECT_EQ(plant_.num_coupler_constraints(), 0);
+}
+
+// libsdformat loads an axis2 on any joint type. Drake ignores it on a 1-dof
+// joint, so a mimic that uses it, as follower or as leader, is ignored too.
+TEST_F(SdfParserTest, OfficialMimicOnStrayAxis2IsIgnored) {
+  plant_.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
+  ParseTestString(R"""(
+    <model name='mimic_stray_axis2'>
+      <link name='base'/>
+      <link name='A'/>
+      <link name='B'/>
+      <link name='C'/>
+      <joint name='leader' type='revolute'>
+        <parent>base</parent>
+        <child>A</child>
+        <axis><xyz>0 0 1</xyz></axis>
+        <axis2><xyz>1 0 0</xyz></axis2>
+      </joint>
+      <joint name='follower_axis2' type='revolute'>
+        <parent>base</parent>
+        <child>B</child>
+        <axis><xyz>0 0 1</xyz></axis>
+        <axis2>
+          <xyz>1 0 0</xyz>
+          <mimic joint='leader'/>
+        </axis2>
+      </joint>
+      <joint name='leader_axis2' type='revolute'>
+        <parent>base</parent>
+        <child>C</child>
+        <axis>
+          <xyz>0 0 1</xyz>
+          <mimic joint='leader' axis='axis2'/>
+        </axis>
+      </joint>
+    </model>)""",
+                  "1.11");
+  EXPECT_THAT(TakeWarning(),
+              MatchesRegex(".*axis2.*joint 'leader'.*ignored.*"));
+  EXPECT_THAT(TakeWarning(),
+              MatchesRegex(".*axis2.*joint 'follower_axis2'.*ignored.*"));
+  EXPECT_EQ(plant_.num_coupler_constraints(), 0);
+}
+
 // Specifying both official mimic and drake:mimic on the same joint adds both
 // coupler constraints (they are independent).
 TEST_F(SdfParserTest, OfficialAndDrakeMimicBothApplied) {

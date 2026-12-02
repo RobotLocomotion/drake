@@ -1635,7 +1635,11 @@ Drake also parses the official SDFormat 1.11+ `//joint/axis/mimic` and
 http://sdformat.org/spec?ver=1.11&elem=joint#axis_mimic). Those use child
 elements for `multiplier`, `offset`, and `reference`, with
 `follower = multiplier * (leader - reference) + offset`. When `reference` is
-zero, the mapping matches this custom tag and URDF.
+zero, the mapping matches this custom tag and URDF. The leader joint's name is
+relative to the follower's model, so it can name a joint in a nested model
+(e.g., `inner::leader`). Drake only installs a coupler when both the follower
+and the leader joints have one degree of freedom; if either has more (e.g., a
+universal joint), the mimic element is ignored with a warning.
 
 @subsection tag_drake_mu_dynamic drake:mu_dynamic
 

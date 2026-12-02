@@ -1302,16 +1302,46 @@ bool AddJointFromSpecification(
   return true;
 }
 
+// Which axes a mimic names. Index 0 is `axis` and index 1 is `axis2`.
+struct MimicAxes {
+  int follower{0};
+  int leader{0};
+  // Whether the leader joint name is relative to the follower's model, so it
+  // can name a joint in a nested model (e.g., "inner::leader"). SDFormat
+  // allows that; the custom drake:mimic tag does not.
+  bool scoped_leader_name{false};
+};
+
 // Helper method to add a coupler constraint from a mimic specification.
 // Reports diagnostics against `mimic_node` using `mimic_tag` in messages
 // (e.g., "mimic" or "drake:mimic"). The coupler models
-// q_follower = gear_ratio * q_leader + offset.
+// q_follower = gear_ratio * q_leader + delta_q.
 bool AddMimicCouplerConstraint(
     const SDFormatDiagnostic& diagnostic, sdf::ElementPtr mimic_node,
     const std::string& mimic_tag, const sdf::Joint& joint_spec,
-    const std::string& joint_to_mimic, double gear_ratio, double offset,
-    ModelInstanceIndex model_instance, MultibodyPlant<double>* plant) {
-  if (!plant->HasJointNamed(joint_to_mimic, model_instance)) {
+    const std::string& joint_to_mimic, const MimicAxes& axes, double gear_ratio,
+    double delta_q, ModelInstanceIndex model_instance,
+    MultibodyPlant<double>* plant) {
+  // Find the leader joint. A scoped name names a model, relative to the
+  // follower's, that holds the joint. (A missing model is reported by
+  // libsdformat before we get here; check anyway to avoid throwing.)
+  ModelInstanceIndex leader_instance = model_instance;
+  std::string leader_name = joint_to_mimic;
+  if (axes.scoped_leader_name) {
+    const auto [parent_name, unscoped_name] = sdf::SplitName(joint_to_mimic);
+    if (!parent_name.empty()) {
+      const std::string parent_absolute_name =
+          model_instance == world_model_instance()
+              ? parent_name
+              : sdf::JoinName(plant->GetModelInstanceName(model_instance),
+                              parent_name);
+      if (plant->HasModelInstanceNamed(parent_absolute_name)) {
+        leader_instance = plant->GetModelInstanceByName(parent_absolute_name);
+        leader_name = unscoped_name;
+      }
+    }
+  }
+  if (!plant->HasJointNamed(leader_name, leader_instance)) {
     diagnostic.Error(
         mimic_node,
         fmt::format("Joint '{}' {} element specifies joint '{}' which"
@@ -1320,7 +1350,24 @@ bool AddMimicCouplerConstraint(
     return false;
   }
 
-  if (joint_to_mimic == joint_spec.Name()) {
+  const Joint<double>& joint0 =
+      plant->GetJointByName(joint_spec.Name(), model_instance);
+  const Joint<double>& joint1 =
+      plant->GetJointByName(leader_name, leader_instance);
+
+  // libsdformat loads an axis2 on any joint type, but only a universal joint
+  // has a second axis in Drake. The joint parser already warns that a stray
+  // axis2 is ignored, so a mimic that uses one has nothing to couple.
+  const auto has_axis = [](const Joint<double>& joint, int axis_index) {
+    return axis_index == 0 || joint.num_velocities() > 1;
+  };
+  if (!has_axis(joint0, axes.follower) || !has_axis(joint1, axes.leader)) {
+    return true;
+  }
+
+  // An axis can't mimic itself. (A universal joint's first axis can mimic its
+  // second, which is a multi-dof mimic handled below.)
+  if (&joint0 == &joint1 && axes.follower == axes.leader) {
     diagnostic.Error(mimic_node,
                      fmt::format("Joint '{}' {} element specifies "
                                  "joint '{}'. Joints cannot mimic themselves.",
@@ -1328,15 +1375,10 @@ bool AddMimicCouplerConstraint(
     return false;
   }
 
-  const Joint<double>& joint0 =
-      plant->GetJointByName(joint_spec.Name(), model_instance);
-  const Joint<double>& joint1 =
-      plant->GetJointByName(joint_to_mimic, model_instance);
-
   if (joint0.num_velocities() != 1 || joint1.num_velocities() != 1) {
-    // Drake's coupler constraint only supports single-dof joints. Official
-    // SDFormat mimic allows multi-dof axes, but we warn and ignore them here.
-    // For drake:mimic (URDF-analog), multi-dof was never clearly specified.
+    // SDFormat allows mimicking an individual axis of a multi-dof joint, but
+    // Drake's coupler constraint only couples whole single-dof joints. Warn
+    // and ignore the tag, rather than fail, because the file is well-formed.
     diagnostic.Warning(
         mimic_node,
         fmt::format("Drake only supports the {} element for "
@@ -1345,10 +1387,10 @@ bool AddMimicCouplerConstraint(
                     "{} dofs). The {} element will be ignored.",
                     mimic_tag, joint0.name(), joint0.num_velocities(),
                     joint_to_mimic, joint1.num_velocities(), mimic_tag));
-  } else {
-    plant->AddCouplerConstraint(joint0, joint1, gear_ratio, offset);
+    return true;
   }
 
+  plant->AddCouplerConstraint(joint0, joint1, gear_ratio, delta_q);
   return true;
 }
 
@@ -1364,8 +1406,11 @@ bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
   struct OfficialMimic {
     sdf::ElementPtr node;
     sdf::MimicConstraint constraint;
+    int follower_axis_index;
   };
   std::vector<OfficialMimic> official_mimics;
+  // A mimic on axis2 couples nothing: either the joint is universal (two dofs,
+  // so the multi-dof warning applies) or the axis2 is stray and ignored.
   for (int axis_index = 0; axis_index < 2; ++axis_index) {
     const sdf::JointAxis* axis = joint_spec.Axis(axis_index);
     if (axis == nullptr) continue;
@@ -1373,7 +1418,8 @@ bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
     if (!mimic.has_value()) continue;
     DRAKE_DEMAND(axis->Element() != nullptr);
     DRAKE_DEMAND(axis->Element()->HasElement("mimic"));
-    official_mimics.push_back({axis->Element()->GetElement("mimic"), *mimic});
+    official_mimics.push_back(
+        {axis->Element()->GetElement("mimic"), *mimic, axis_index});
   }
 
   if (!has_drake_mimic && official_mimics.empty()) {
@@ -1386,12 +1432,15 @@ bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
   //   q0 = gear_ratio * q1 + Δq
   // when gear_ratio = multiplier and Δq = offset - multiplier * reference.
   for (const OfficialMimic& item : official_mimics) {
-    const double multiplier = item.constraint.Multiplier();
-    const double offset =
-        item.constraint.Offset() - multiplier * item.constraint.Reference();
+    const double gear_ratio = item.constraint.Multiplier();
+    const double delta_q =
+        item.constraint.Offset() - gear_ratio * item.constraint.Reference();
+    const MimicAxes axes{.follower = item.follower_axis_index,
+                         .leader = item.constraint.Axis() == "axis2" ? 1 : 0,
+                         .scoped_leader_name = true};
     if (!AddMimicCouplerConstraint(diagnostic, item.node, "mimic", joint_spec,
-                                   item.constraint.Joint(), multiplier, offset,
-                                   model_instance, plant)) {
+                                   item.constraint.Joint(), axes, gear_ratio,
+                                   delta_q, model_instance, plant)) {
       return false;
     }
   }
@@ -1429,10 +1478,10 @@ bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
   }
 
   const double gear_ratio = mimic_node->Get<double>("multiplier");
-  const double offset = mimic_node->Get<double>("offset");
+  const double delta_q = mimic_node->Get<double>("offset");
   return AddMimicCouplerConstraint(diagnostic, mimic_node, "drake:mimic",
-                                   joint_spec, joint_to_mimic, gear_ratio,
-                                   offset, model_instance, plant);
+                                   joint_spec, joint_to_mimic, MimicAxes{},
+                                   gear_ratio, delta_q, model_instance, plant);
 }
 
 // Helper method to load an SDF file and read the contents into an sdf::Root
