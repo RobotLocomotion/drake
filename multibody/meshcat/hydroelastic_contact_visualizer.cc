@@ -6,6 +6,7 @@
 #include <fmt/format.h>
 
 #include "drake/common/unused.h"
+#include "drake/geometry/meshcat_path_internal.h"
 #include "drake/math/rigid_transform.h"
 
 namespace drake {
@@ -49,7 +50,9 @@ void HydroelasticContactVisualizer::Update(
   for (const HydroelasticContactVisualizerItem& item : items) {
     // Find our meshcat state for this contact pair.
     const std::string path =
-        fmt::format("{}/{}+{}", params_.prefix, item.body_A, item.body_B);
+        geometry::internal::DrakeMeshcatPath::FromMeshcatPath(params_.prefix)
+            .AppendName(fmt::format("{}+{}", item.body_A, item.body_B))
+            .ToString();
 
     VisibilityStatus& status = FindOrAdd(path);
 

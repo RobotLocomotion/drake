@@ -590,6 +590,7 @@ drake_cc_library(
         "meshcat.cc",
         "meshcat_file_storage_internal.cc",
         "meshcat_internal.cc",
+        "meshcat_path_internal.cc",
         "meshcat_recording_internal.cc",
         "meshcat_types_internal.cc",
     ],
@@ -598,6 +599,7 @@ drake_cc_library(
         "meshcat_file_storage_internal.h",
         "meshcat_internal.h",
         "meshcat_params.h",
+        "meshcat_path_internal.h",
         "meshcat_recording_internal.h",
         "meshcat_types_internal.h",
     ],
@@ -608,11 +610,10 @@ drake_cc_library(
         "meshcat_types_internal.h",
     ],
     deps = [
-        ":geometry_ids",
+        ":mesh_source",
         ":meshcat_animation",
         ":meshcat_zip_factory_internal",
         ":rgba",
-        ":scene_graph_inspector",
         ":shape_specification",
         "//common:essential",
         "//common:memory_file",
@@ -728,16 +729,19 @@ drake_cc_googletest(
 )
 
 drake_cc_googletest(
+    name = "meshcat_path_internal_test",
+    deps = [
+        ":meshcat",
+    ],
+)
+
+drake_cc_googletest(
     name = "meshcat_internal_test",
     data = [
         "//geometry/render:test_models",
     ],
     deps = [
-        ":geometry_instance",
         ":meshcat",
-        ":scene_graph",
-        ":shape_specification",
-        "//math:geometric_transform",
         "@nlohmann_json//:singleheader-json",
     ],
 )
