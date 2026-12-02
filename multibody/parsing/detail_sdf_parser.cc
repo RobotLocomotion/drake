@@ -1334,9 +1334,9 @@ bool AddMimicCouplerConstraint(
       plant->GetJointByName(joint_to_mimic, model_instance);
 
   if (joint0.num_velocities() != 1 || joint1.num_velocities() != 1) {
-    // Drake's coupler constraint only supports single-dof joints. Official
-    // SDFormat mimic allows multi-dof axes, but we warn and ignore them here.
-    // For drake:mimic (URDF-analog), multi-dof was never clearly specified.
+    // SDFormat allows mimicking an individual axis of a multi-dof joint, but
+    // Drake's coupler constraint only couples whole single-dof joints. Warn
+    // and ignore the tag, rather than fail, because the file is well-formed.
     diagnostic.Warning(
         mimic_node,
         fmt::format("Drake only supports the {} element for "
@@ -1366,6 +1366,8 @@ bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
     sdf::MimicConstraint constraint;
   };
   std::vector<OfficialMimic> official_mimics;
+  // A mimic on axis2 only occurs for a two-axis joint, which Drake can't
+  // couple, so it always ends in the multi-dof warning above.
   for (int axis_index = 0; axis_index < 2; ++axis_index) {
     const sdf::JointAxis* axis = joint_spec.Axis(axis_index);
     if (axis == nullptr) continue;
