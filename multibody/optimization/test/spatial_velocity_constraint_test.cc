@@ -12,6 +12,7 @@
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/multibody/inverse_kinematics/test/inverse_kinematics_test_utilities.h"
 #include "drake/multibody/parsing/parser.h"
+#include "drake/multibody/tree/fixed_offset_frame.h"
 
 namespace drake {
 namespace multibody {
@@ -157,6 +158,33 @@ TEST_F(TwoFreeBodiesConstraintTest, DoublePlantMatchesAutoDiffPlant) {
                                    "body2",
                                    ScaleQuaternions(x, floating_bodies, scale));
   }
+}
+
+// The double and AutoDiffXd evaluations use a frame's pose in the context,
+// not its default pose.
+GTEST_TEST(SpatialVelocityConstraintTest, FramePoseInContext) {
+  MultibodyPlant<double> plant(0.0);
+  const RigidBody<double>& body = plant.AddRigidBody(
+      "body", SpatialInertia<double>::SolidBoxWithMass(1.0, 0.1, 0.2, 0.3));
+  const auto& frame_F =
+      plant.AddFrame(std::make_unique<FixedOffsetFrame<double>>(
+          "F", body.body_frame(),
+          math::RigidTransformd(Vector3d(1.0, 0.0, 0.0))));
+  plant.Finalize();
+  auto context = plant.CreateDefaultContext();
+  const auto plant_ad = systems::System<double>::ToAutoDiffXd(plant);
+  auto context_ad = plant_ad->CreateDefaultContext();
+  const VectorXd x =
+      MakeStateWithUnitQuaternions(plant, context.get(), {&body});
+
+  const math::RigidTransformd X_BF(math::RollPitchYawd(0.3, -0.2, 0.1),
+                                   Vector3d(0.2, 0.5, -0.4));
+  frame_F.SetPoseInParentFrame(context.get(), X_BF);
+  dynamic_cast<const FixedOffsetFrame<AutoDiffXd>&>(
+      plant_ad->GetFrameByName("F"))
+      .SetPoseInParentFrame(context_ad.get(), X_BF.cast<AutoDiffXd>());
+  CompareDoubleAndAutoDiffPlants(plant, context.get(), *plant_ad,
+                                 context_ad.get(), "world", "F", x);
 }
 
 TEST_F(IiwaKinematicConstraintTest, SpatialVelocityConstraint) {
