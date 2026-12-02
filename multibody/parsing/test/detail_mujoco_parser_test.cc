@@ -1108,6 +1108,36 @@ TEST_F(MujocoParserTest, MeshFileRelativePathFromFile) {
   EXPECT_TRUE(CompareMatrices(mesh->scale3(), Vector3d::Constant(1.0)));
 }
 
+// A physically invalid inertia in an <inertial> tag is reported through the
+// diagnostic policy, in all build modes, and the parser continues with a
+// plausible placeholder.
+TEST_F(MujocoParserTest, InertialInvalidInertia) {
+  constexpr const char* kBase = R"""(
+<mujoco model="{}">
+  <worldbody>
+    <body name="body1">
+      <inertial mass="{}" {}/>
+    </body>
+  </worldbody>
+</mujoco>
+)""";
+
+  // Moments that violate the triangle inequality: 1 + 1 < 5.
+  EXPECT_NO_THROW(AddModelFromString(
+      fmt::format(kBase, "diag", 1, "diaginertia='1 1 5'"), "diag"));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*While parsing inertia matrix.*"));
+
+  EXPECT_NO_THROW(AddModelFromString(
+      fmt::format(kBase, "full", 1, "fullinertia='1 1 5 0 0 0'"), "full"));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*While parsing inertia matrix.*"));
+
+  // Negative mass is also invalid.
+  EXPECT_NO_THROW(AddModelFromString(
+      fmt::format(kBase, "negative_mass", -1, "diaginertia='1 1 1'"),
+      "negative_mass"));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*central inertia.*"));
+}
+
 TEST_F(MujocoParserTest, InertialFromGeometry) {
   std::string xml = fmt::format(R"""(
 <mujoco model="test">
