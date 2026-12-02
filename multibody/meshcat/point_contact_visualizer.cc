@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 
 #include "drake/common/unused.h"
+#include "drake/geometry/meshcat_internal.h"
 #include "drake/math/rigid_transform.h"
 
 namespace drake {
@@ -48,7 +49,9 @@ void PointContactVisualizer::Update(
   for (const PointContactVisualizerItem& item : items) {
     // Find our meshcat state for this contact pair.
     const std::string path =
-        fmt::format("{}/{}+{}", params_.prefix, item.body_A, item.body_B);
+        fmt::format("{}/{}", params_.prefix,
+                    geometry::internal::NameToMeshcatPathSegment(
+                        fmt::format("{}+{}", item.body_A, item.body_B)));
     VisibilityStatus& status = FindOrAdd(path);
 
     // Decide whether the contact should be shown.

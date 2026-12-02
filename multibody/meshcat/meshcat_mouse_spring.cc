@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "drake/common/drake_assert.h"
+#include "drake/geometry/meshcat_internal.h"
 #include "drake/geometry/scene_graph_inspector.h"
 #include "drake/multibody/math/spatial_algebra.h"
 #include "drake/multibody/plant/externally_applied_spatial_force.h"
@@ -70,18 +71,11 @@ void MeshcatMouseSpring::BuildPathToBodyMap(
     if (frame_id == inspector.world_frame_id()) continue;
     const RigidBody<double>* body = plant_.GetBodyFromFrameId(frame_id);
     if (body == nullptr) continue;  // Not a body frame of this plant.
-    // MeshcatVisualizer publishes each frame's geometry under a node named by
-    // the frame's name with "::" model-instance separators replaced by "/",
-    // e.g. "/drake/<prefix>/my_model/my_body/<geometry>". We read that frame
-    // name straight from SceneGraph (rather than reconstructing it from the
-    // plant) and key on it ("my_model/my_body"), matching it within the dragged
-    // path below.
-    std::string path = inspector.GetName(frame_id);
-    for (size_t pos = 0; (pos = path.find("::", pos)) != std::string::npos;) {
-      path.replace(pos, 2, "/");
-      pos += 1;  // Start searching after the newly inserted `/`.
-    }
-    path_to_body_[std::move(path)] = body->index();
+    // We use the same API to convert frame names to meshcat paths as
+    // MeshcatVisualizer so that we expect the path that will actually be
+    // broadcast.
+    path_to_body_[geometry::internal::ScopedNameToMeshcatPath(
+        inspector.GetName(frame_id))] = body->index();
   }
 }
 

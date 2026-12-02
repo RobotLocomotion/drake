@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include <common_robotics_utilities/base64_helpers.hpp>
@@ -224,15 +225,37 @@ std::vector<std::shared_ptr<const MemoryFile>> UnbundleGltfAssets(
   return assets;
 }
 
+std::string NameToMeshcatPathSegment(std::string_view name) {
+  // N.B. If this changes, make sure to update the _name_to_meshcat_path_segment
+  // function in _meldis.py to match.
+  std::string result;
+  result.reserve(name.size());
+  for (const char c : name) {
+    if (c == '/') {
+      result.append(kMeshcatSlashReplacement);
+    } else {
+      result.push_back(c);
+    }
+  }
+  return result;
+}
+
+std::string ScopedNameToMeshcatPath(std::string_view scoped_name) {
+  // N.B. If this changes, make sure to update the _scoped_name_to_meshcat_path
+  // function in _meldis.py to match.
+  std::string result = NameToMeshcatPathSegment(scoped_name);
+  size_t pos = 0;
+  while ((pos = result.find("::", pos)) != std::string::npos) {
+    result.replace(pos, 2, "/");
+    ++pos;
+  }
+  return result;
+}
+
 template <typename T>
 std::string TransformGeometryName(GeometryId geom_id,
                                   const SceneGraphInspector<T>& inspector) {
-  std::string geometry_name = inspector.GetName(geom_id);
-  size_t pos = 0;
-  while ((pos = geometry_name.find("::", pos)) != std::string::npos) {
-    geometry_name.replace(pos++, 2, "/");
-  }
-  return geometry_name;
+  return ScopedNameToMeshcatPath(inspector.GetName(geom_id));
 }
 
 DRAKE_DEFINE_FUNCTION_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_NONSYMBOLIC_SCALARS(
