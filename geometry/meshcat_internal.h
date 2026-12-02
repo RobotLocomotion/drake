@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "drake/common/drake_copyable.h"
@@ -76,8 +77,36 @@ original file has disappeared in the meantime.
     const MeshSource& mesh_source, std::string* gltf_contents,
     FileStorage* storage);
 
-/* Converts a geometry name into a meshcat path. So, a geometry named
-`my_scope::Mesh` becomes my_scope/Mesh.
+/* The character that replaces each "/" in a name when that name is used as
+(part of) a meshcat path: U+233F APL FUNCTIONAL SYMBOL SLASH BAR ("⌿"), encoded
+as UTF-8. Meshcat always interprets "/" as a path separator, so a "/" in, e.g.,
+a body name would otherwise nest that body inside of a spurious parent element
+(#25303). This character suggests a slash without being mistaken for one.
+
+We assume that names never contain this character, which makes the replacement
+invertible. Names that *do* contain it lead to unpredictable results.
+
+N.B. If this changes, make sure to update _MESHCAT_SLASH_REPLACEMENT in
+_meldis.py to match. */
+inline constexpr std::string_view kMeshcatSlashReplacement = "\xE2\x8C\xBF";
+
+/* Converts `name` so that it can be used as a single segment of a meshcat path:
+each "/" is replaced with kMeshcatSlashReplacement. For example, the name "a/b"
+becomes the segment "a⌿b", which meshcat treats as a single element of the
+scene tree (and not "b" nested inside of "a"). */
+std::string NameToMeshcatPathSegment(std::string_view name);
+
+/* Converts a SceneGraph name, scoped with "::" (e.g., "model::body/left"), into
+a relative meshcat path (e.g., "model/body⌿left"). Each "/" in the name is
+replaced (see NameToMeshcatPathSegment()) and then each "::" becomes "/".
+
+Note: This replaces all "::" pairs (found left to right), even if there are
+multiple instances in sequence, or it is at the beginning or end of a
+sequence. */
+std::string ScopedNameToMeshcatPath(std::string_view scoped_name);
+
+/* Converts a geometry name into a meshcat path using ScopedNameToMeshcatPath().
+So, a geometry named `my_scope::Mesh` becomes my_scope/Mesh.
 
 Note: This replaces all "::" pairs, even if there are multiple instances in
 sequence, or it is at the beginning or end of a sequence.

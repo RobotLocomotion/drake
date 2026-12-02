@@ -43,6 +43,11 @@ GeometryIds) but is stable during a simulation. The most common use of
 this system is to connect its input port to the contact results output
 port of a MultibodyPlant.
 
+Each contact pair is placed in Meshcat at a path named for the two
+bodies. As with geometry∷MeshcatVisualizer, any "/" within a body name
+is replaced with "⌿" (U+233F APL FUNCTIONAL SYMBOL SLASH BAR), and
+naming a body with "⌿" leads to unpredictable results.
+
 .. pydrake_system::
 
     name: ContactVisualizer

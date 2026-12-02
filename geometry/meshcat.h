@@ -66,6 +66,12 @@ default working directory.
 So any relative path "foo" will be treated as "/drake/foo".
 - Delete("/foo") will remove all objects, transforms, and properties in "/foo"
 and its children from the scene tree.
+- Every "/" in a path is a separator; a name cannot contain a "/". Drake's
+visualizers (e.g., MeshcatVisualizer) replace each "/" in the name of a model
+instance, body, frame, or geometry with "⌿" (U+233F APL FUNCTIONAL SYMBOL SLASH
+BAR). For example, a body named "a/b" appears in the scene tree as "a⌿b", and
+not the node b as child of node a. Including the "⌿" character in any of those
+elements' names will lead to unpredictable results.
 - Delete() is equivalent to Delete("") or Delete("/drake/").
 - SetObject("/foo", ...) places the object at "/foo/<object>", where "<object>"
 is a hard-coded suffix used for all objects.  You can use the

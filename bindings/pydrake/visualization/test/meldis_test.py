@@ -329,6 +329,20 @@ class TestMeldis(unittest.TestCase):
             # The link always exists after a DRAW.
             self.assertTrue(meshcat.HasPath(link_path))
 
+    def test_meshcat_path_conversion(self):
+        """Names are converted to meshcat paths the same way that
+        MeshcatVisualizer does: "::" becomes a path separator, and any "/"
+        within a name is replaced by "\u233f".
+        """
+        convert = mut._meldis._scoped_name_to_meshcat_path
+        self.assertEqual(convert("body"), "body")
+        self.assertEqual(convert("model::body"), "model/body")
+        self.assertEqual(convert("model::a/b"), "model/a\u233fb")
+        self.assertEqual(convert(r"a\b"), r"a\b")
+        self.assertEqual(convert("a:::b"), "a/:b")
+        segment = mut._meldis._name_to_meshcat_path_segment
+        self.assertEqual(segment("a::b/c"), "a::b\u233fc")
+
     def test_geometry_file_hasher(self):
         """Checks _GeometryFileHasher's detection of changes to files."""
 
