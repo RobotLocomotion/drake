@@ -330,21 +330,21 @@ TEST_P(DoublePendulum, Stats) {
   validate_empty_stats(integrator_->GetStatisticsSummary(), "reset");
 }
 
-/* Checks that solver parameter setting is effective. Since the methods tested
-here only forward to the ICF solver, only one field is checked. Detailed
-testing of parameter effects can be found in icf_solver_test. */
+/* Checks that setting parameters is effective: a changed ICF solver parameter
+(max_iterations here) takes hold on the next step. Only that one field is
+checked; detailed testing of the effects of individual solver parameters can be
+found in icf_solver_test. */
 TEST_P(DoublePendulum, Parameters) {
   Build();
   EXPECT_NO_THROW(simulator_->AdvanceTo(1e-2));
-  IcfSolverParameters params = integrator_->get_solver_parameters();
-  params.max_iterations = 1;  // Force solver failure.
-  integrator_->SetSolverParameters(params);
+  CenicIntegratorParameters params = integrator_->GetParameters();
+  params.icf_solver.max_iterations = 1;  // Force solver failure.
+  integrator_->SetParameters(params);
   DRAKE_EXPECT_THROWS_MESSAGE(simulator_->AdvanceTo(2e-2),
                               ".*optimization failed.*");
 }
 
-/* Checks that GetParameters() and SetParameters() round trip, and that the
-solver-only accessors are consistent with them. */
+/* Checks that GetParameters() and SetParameters() round trip. */
 TEST_P(DoublePendulum, CenicParameters) {
   Build();
   EXPECT_FALSE(integrator_->GetParameters().explicit_external_inputs);
@@ -355,6 +355,19 @@ TEST_P(DoublePendulum, CenicParameters) {
   integrator_->SetParameters(params);
   EXPECT_TRUE(integrator_->GetParameters().explicit_external_inputs);
   EXPECT_EQ(integrator_->GetParameters().icf_solver.max_iterations, 7);
+}
+
+// Remove on 2027-03-01 per deprecation of the solver-only accessors.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+/* Checks that the deprecated solver-only accessors are consistent with
+GetParameters() and SetParameters(). */
+TEST_P(DoublePendulum, DeprecatedSolverParameters) {
+  Build();
+  CenicIntegratorParameters params;
+  params.explicit_external_inputs = true;
+  params.icf_solver.max_iterations = 7;
+  integrator_->SetParameters(params);
   EXPECT_EQ(integrator_->get_solver_parameters().max_iterations, 7);
 
   // Setting only the solver parameters leaves the CENIC parameters alone.
@@ -364,6 +377,7 @@ TEST_P(DoublePendulum, CenicParameters) {
   EXPECT_TRUE(integrator_->GetParameters().explicit_external_inputs);
   EXPECT_EQ(integrator_->GetParameters().icf_solver.max_iterations, 9);
 }
+#pragma GCC diagnostic pop
 
 /* Checks that a double pendulum simulation in fixed-step mode matches the
 discrete solver. Simulation time and stepping are carefully chosen to
@@ -880,9 +894,9 @@ GTEST_TEST(CenicIntegrator, IslandsWithJointLocking) {
     auto& integrator = simulator.reset_integrator<CenicIntegrator<double>>();
     integrator.set_maximum_step_size(0.01);
     integrator.set_fixed_step_mode(true);
-    IcfSolverParameters params = integrator.get_solver_parameters();
-    params.use_islands = use_islands;
-    integrator.SetSolverParameters(params);
+    CenicIntegratorParameters params = integrator.GetParameters();
+    params.icf_solver.use_islands = use_islands;
+    integrator.SetParameters(params);
     simulator.AdvanceTo(0.5);
 
     Result result{.x = plant.GetPositionsAndVelocities(plant_context)};
@@ -975,9 +989,9 @@ GTEST_TEST(CenicIntegrator, SampledPortsWithIslands) {
     auto& integrator = simulator.reset_integrator<CenicIntegrator<double>>();
     integrator.set_maximum_step_size(0.01);
     integrator.set_fixed_step_mode(true);
-    IcfSolverParameters params = integrator.get_solver_parameters();
-    params.use_islands = use_islands;
-    integrator.SetSolverParameters(params);
+    CenicIntegratorParameters params = integrator.GetParameters();
+    params.icf_solver.use_islands = use_islands;
+    integrator.SetParameters(params);
     simulator.AdvanceTo(0.5);
 
     Result result;
@@ -1424,6 +1438,84 @@ GTEST_TEST(CenicIntegrator, ExplicitExternalInputsWithErrorControl) {
   // treatments coincide exactly.
   EXPECT_TRUE(CompareMatrices(simulate(true), simulate(false), 1e-9,
                               MatrixCompareType::relative));
+}
+
+/* Makes a plant with a body spinning on a pin joint named "pin", driven by an
+actuator with PD gains Kp and Kd. The body's moment of inertia about the pin is
+I = 0.004 kg⋅m², and the pin is vertical, so gravity exerts no torque about it.
+*/
+std::unique_ptr<MultibodyPlant<double>> MakeServoedPin(double Kp, double Kd) {
+  auto plant = std::make_unique<MultibodyPlant<double>>(0.0);
+  const RigidBody<double>& body = plant->AddRigidBody(
+      "body", SpatialInertia<double>::SolidSphereWithMass(1.0, 0.1));
+  const auto& pin =
+      plant->AddJoint<RevoluteJoint>("pin", plant->world_body(), std::nullopt,
+                                     body, std::nullopt, Vector3d::UnitZ());
+  plant
+      ->get_mutable_joint_actuator(
+          plant->AddJointActuator("motor", pin).index())
+      .set_controller_gains({.p = Kp, .d = Kd});
+  plant->SetUseSampledOutputPorts(true);
+  plant->Finalize();
+  return plant;
+}
+
+/* Checks that an actuator's PD controller drives its joint to the desired
+velocity (#25289). A pure velocity servo (Kp = 0) with a constant feedforward
+torque u settles where the two balance, at vd + u/Kd. That holds whether the
+external inputs are treated implicitly or explicitly; the feedforward torque
+makes the two treatments take different paths there. */
+GTEST_TEST(CenicIntegrator, DesiredVelocity) {
+  const double Kd = 1.0;
+  const double vd = 1.0;
+  const double u = 0.5;
+  for (const bool explicit_inputs : {false, true}) {
+    SCOPED_TRACE(fmt::format("explicit_inputs = {}", explicit_inputs));
+    const std::unique_ptr<MultibodyPlant<double>> plant =
+        MakeServoedPin(0.0, Kd);
+    const auto& pin = plant->GetJointByName<RevoluteJoint>("pin");
+    Simulator<double> simulator(*plant);
+    Context<double>& context = simulator.get_mutable_context();
+    plant->get_desired_state_input_port(default_model_instance())
+        .FixValue(&context, Vector2d(0.0, vd));
+    plant->get_actuation_input_port().FixValue(&context, Vector1d(u));
+    auto& integrator = simulator.reset_integrator<CenicIntegrator<double>>();
+    integrator.set_maximum_step_size(0.01);
+    CenicIntegratorParameters params = integrator.GetParameters();
+    params.explicit_external_inputs = explicit_inputs;
+    integrator.SetParameters(params);
+
+    // The servo's time constant is I/Kd = 0.004 s, so it has settled by
+    // t = 1 s. (The measured residual is 4e-6.)
+    simulator.AdvanceTo(1.0);
+    EXPECT_NEAR(pin.get_angular_rate(context), vd + u / Kd, 1e-4);
+  }
+}
+
+/* Checks that an actuator's PD controller drives its joint to the desired
+position: a position servo settles at qd. The fixed step is longer than the
+servo's natural period, so it settles only because CENIC's linearization treats
+the servo's stiffness implicitly (the h⋅Kp in Kᵤ); treated explicitly, the
+servo would oscillate with growing amplitude. */
+GTEST_TEST(CenicIntegrator, DesiredPosition) {
+  // The natural period is 2π⋅√(I/Kp) ≈ 0.04 s, and the damping ratio is
+  // Kd/(2⋅√(Kp⋅I)) ≈ 0.8.
+  const double Kp = 100.0;
+  const double Kd = 1.0;
+  const double qd = 0.5;
+  const std::unique_ptr<MultibodyPlant<double>> plant = MakeServoedPin(Kp, Kd);
+  const auto& pin = plant->GetJointByName<RevoluteJoint>("pin");
+  Simulator<double> simulator(*plant);
+  Context<double>& context = simulator.get_mutable_context();
+  plant->get_desired_state_input_port(default_model_instance())
+      .FixValue(&context, Vector2d(qd, 0.0));
+  auto& integrator = simulator.reset_integrator<CenicIntegrator<double>>();
+  integrator.set_maximum_step_size(0.05);
+  integrator.set_fixed_step_mode(true);
+
+  simulator.AdvanceTo(1.0);
+  EXPECT_NEAR(pin.get_angle(context), qd, 1e-6);
+  EXPECT_NEAR(pin.get_angular_rate(context), 0.0, 1e-6);
 }
 
 INSTANTIATE_TEST_SUITE_P(

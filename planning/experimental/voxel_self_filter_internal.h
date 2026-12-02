@@ -30,11 +30,10 @@ namespace internal {
 /// @param sphere Sphere in the body frame of the voxelized environment.
 /// @param padding Padding to inflate the sphere. @pre >= 0.0.
 /// @param cell_value Value to set corresponding cells.
-template <typename T, typename BackingStore = std::vector<T>>
-void SetSphereCells(
-    common_robotics_utilities::voxel_grid::VoxelGridBase<T, BackingStore>* const
-        environment,
-    const SphereSpecification& sphere, double padding, const T& cell_value) {
+template <typename T, typename VoxelGridType>
+void SetSphereCells(VoxelGridType* const environment,
+                    const SphereSpecification& sphere, double padding,
+                    const T& cell_value) {
   DRAKE_THROW_UNLESS(environment != nullptr);
   DRAKE_THROW_UNLESS(environment->IsInitialized());
   DRAKE_THROW_UNLESS(environment->HasUniformVoxelSize());
@@ -92,15 +91,13 @@ void SetSphereCells(
 /// @param empty_cell_value Value for empty cells.
 /// @param parallelism Parallelism to use.
 /// @param context_number Optional context number for use in parallel contexts.
-template <typename T, typename BackingStore = std::vector<T>>
-void SelfFilter(
-    const SphereRobotModelCollisionChecker& collision_checker,
-    const Eigen::VectorXd& q, double padding,
-    multibody::BodyIndex grid_body_index,
-    common_robotics_utilities::voxel_grid::VoxelGridBase<T, BackingStore>* const
-        environment,
-    const T& empty_cell_value, Parallelism parallelism,
-    std::optional<int> context_number = std::nullopt) {
+template <typename T, typename VoxelGridType>
+void SelfFilter(const SphereRobotModelCollisionChecker& collision_checker,
+                const Eigen::VectorXd& q, double padding,
+                multibody::BodyIndex grid_body_index,
+                VoxelGridType* const environment, const T& empty_cell_value,
+                Parallelism parallelism,
+                std::optional<int> context_number = std::nullopt) {
   DRAKE_THROW_UNLESS(padding >= 0.0);
   DRAKE_THROW_UNLESS(environment != nullptr);
   DRAKE_THROW_UNLESS(environment->IsInitialized());

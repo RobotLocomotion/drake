@@ -686,6 +686,93 @@ TEST_P(WeldConstraintsPoolParamTestD, Reduce) {
   check_reduced(all_locked);
 }
 
+/* With every body in one clique, each body's Jacobian is nonzero in only six
+of the clique's 18 columns, and the pool forms its Hessian blocks over only
+those columns. Weld 1 connects bodies 2 and 3, whose columns don't overlap.
+Checks that the Hessian still matches the derivative of the gradient. */
+GTEST_TEST(WeldConstraintsPool, SingleCliqueHessianSparsity) {
+  IcfModel<AutoDiffXd> model;
+  MakeUnconstrainedModel(&model, /* single_clique = */ true);
+  AddWeldConstraints(&model);
+  model.SetSparsityPattern();
+  ASSERT_EQ(model.num_cliques(), 1);
+  ASSERT_EQ(model.clique_size(0), 18);
+
+  IcfData<AutoDiffXd> data;
+  model.ResizeData(&data);
+  const int nv = model.num_velocities();
+  VectorX<AutoDiffXd> v(nv);
+  math::InitializeAutoDiff(VectorXd::LinSpaced(nv, -10, 10.0), &v);
+  model.CalcAllData(v, &data);
+
+  std::vector<IcfHessian<AutoDiffXd>> island_hessians;
+  for (int i = 0; i < model.partition().num_islands(); ++i) {
+    island_hessians.emplace_back(*model.MakeHessian(i, data));
+  }
+  const MatrixXd hessian =
+      math::ExtractValue(CombineSubHessians(model.sparsity_pattern(),
+                                            model.partition(), island_hessians)
+                             ->MakeDenseMatrix());
+  const MatrixXd gradient_derivatives = math::ExtractGradient(data.gradient());
+  EXPECT_TRUE(CompareMatrices(hessian, gradient_derivatives, 10 * kEpsilon,
+                              MatrixCompareType::relative));
+
+  // Weld 1 couples bodies 2 and 3.
+  EXPECT_GT((hessian.block<6, 6>(12, 6).norm()), 0.0);
+}
+
+/* Differentiates a model parameter, rather than the decision velocity. At
+x = 0, the second column of J = [e0, x*e0] has zero values but nonzero
+derivatives. Its Hessian cross term is x/R, whose derivative is 1/R. */
+GTEST_TEST(WeldConstraintsPool, HessianPreservesZeroValueColumnDerivatives) {
+  const auto calc_hessian = [](const AutoDiffXd& x) {
+    IcfModel<AutoDiffXd> model;
+    auto params = model.ReleaseParameters();
+    params->time_step = 0.01;
+    params->v0 = VectorX<AutoDiffXd>::Zero(2);
+    params->M0 = MatrixX<AutoDiffXd>::Identity(2, 2);
+    params->D0 = VectorX<AutoDiffXd>::Zero(2);
+    params->k0 = VectorX<AutoDiffXd>::Zero(2);
+    params->clique_sizes = {2};
+    params->body_is_floating = {0, 0};
+    params->body_mass = {1.0e20, 1.0};
+    params->body_to_clique = {-1, 0};
+    params->J_WB.Resize(2, 6, 2);
+    params->J_WB[0].setZero();
+    params->J_WB[1].setZero();
+    params->J_WB[1](0, 0) = 1.0;
+    params->J_WB[1](0, 1) = x;
+    params->reduction.unlocked_dofs = {0, 1};
+    params->reduction.per_clique_unlocked_dofs = {{0, 1}};
+    model.ResetParameters(std::move(params));
+
+    auto& welds = model.weld_constraints_pool();
+    welds.Resize(1);
+    const Vector3<AutoDiffXd> zero = Vector3<AutoDiffXd>::Zero();
+    welds.Set(0, 0, 1, zero, zero, zero, zero);
+    model.SetSparsityPattern();
+    IcfData<AutoDiffXd> data;
+    model.ResizeData(&data);
+    model.CalcAllData(VectorX<AutoDiffXd>::Zero(2), &data);
+    return model.MakeHessian(0, data)->MakeDenseMatrix();
+  };
+
+  const AutoDiffXd x(0.0, VectorXd::Ones(1));
+  const MatrixX<AutoDiffXd> hessian = calc_hessian(x);
+  const MatrixXd hessian_gradient = math::ExtractGradient(hessian, 1);
+  const double step = 1.0e-6;
+  const MatrixXd finite_difference =
+      (math::ExtractValue(calc_hessian(AutoDiffXd(step))) -
+       math::ExtractValue(calc_hessian(AutoDiffXd(-step)))) /
+      (2.0 * step);
+  const double inverse_regularization = hessian(0, 0).value() - 1.0;
+  EXPECT_GT(inverse_regularization, 0.0);
+  EXPECT_NEAR(finite_difference(0, 1), inverse_regularization, 1.0e-9);
+  EXPECT_NEAR(finite_difference(1, 0), inverse_regularization, 1.0e-9);
+  EXPECT_NEAR(hessian_gradient(2, 0), finite_difference(0, 1), 1.0e-9);
+  EXPECT_NEAR(hessian_gradient(1, 0), finite_difference(1, 0), 1.0e-9);
+}
+
 INSTANTIATE_TEST_SUITE_P(FlipIslandsD, WeldConstraintsPoolParamTestD,
                          ::testing::Bool());
 INSTANTIATE_TEST_SUITE_P(FlipIslandsAd, WeldConstraintsPoolParamTestAd,

@@ -33,6 +33,7 @@ drake_cc_library(
     hdrs = ["cenic_integrator.h"],
     deps = [
         ":cenic_integrator_parameters",
+        "//common:essential",
         "//multibody/contact_solvers/icf:icf_builder",
         "//multibody/contact_solvers/icf:icf_external_systems_linearizer",
         "//multibody/contact_solvers/icf:icf_solver",
@@ -71,6 +72,20 @@ drake_cc_googletest(
         "//systems/analysis:simulator_config_functions",
         "//systems/analysis/test_utilities",
         "//systems/primitives:gain",
+    ],
+)
+
+# Remove on 2027-03-01 along with deprecation of CenicIntegrator with a plant
+# that lacks sampled output ports.
+# The deprecation warning fires once per process per scalar type (and, at
+# "error" severity, throws on every attempt), so this test needs its own process.
+drake_cc_googletest(
+    name = "cenic_unsampled_deprecation_test",
+    env = {"DRAKE_DEPRECATION_RUNTIME_SEVERITY": "error"},
+    deps = [
+        ":cenic_integrator",
+        "//common/test_utilities:expect_throws_message",
+        "//systems/analysis:simulator",
     ],
 )
 

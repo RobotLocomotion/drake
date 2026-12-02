@@ -3386,8 +3386,8 @@ SpatialAcceleration<T> MultibodyTree<T>::CalcSpatialAccelerationHelper(
   // Shift spatial acceleration from body_B's origin to point Fp of frame_F.
   const PositionKinematicsCache<T>& pc = EvalPositionKinematics(context);
   const VelocityKinematicsCache<T>& vc = EvalVelocityKinematics(context);
-  const SpatialAcceleration<T> A_WFp_W =
-      ShiftSpatialAccelerationInWorld(frame_F, p_FoFp_F, A_WB_W, pc, vc);
+  const SpatialAcceleration<T> A_WFp_W = ShiftSpatialAccelerationInWorld(
+      context, frame_F, p_FoFp_F, A_WB_W, pc, vc);
 
   // Calculations are simpler if body_A (the "measured-in" frame) is the world
   // frame W.  Otherwise, extra calculations are needed.
@@ -3410,8 +3410,8 @@ SpatialAcceleration<T> MultibodyTree<T>::CalcSpatialAccelerationHelper(
     // Reminder: p_AoAp is an "instantaneous" position vector, so
     // differentation of p_AoAp or a_WAp may produce a result different than
     // you might expect.
-    const SpatialAcceleration<T> A_WAp_W =
-        ShiftSpatialAccelerationInWorld(frame_A, p_AoAp_A, A_WA_W, pc, vc);
+    const SpatialAcceleration<T> A_WAp_W = ShiftSpatialAccelerationInWorld(
+        context, frame_A, p_AoAp_A, A_WA_W, pc, vc);
 
     // Implement part of the formula from equations (5) and (6) above.
     // TODO(Mitiguy) Investigate whether it is more accurate and/or efficient
@@ -3464,7 +3464,8 @@ SpatialAcceleration<T> MultibodyTree<T>::CalcSpatialAccelerationHelper(
 
 template <typename T>
 SpatialAcceleration<T> MultibodyTree<T>::ShiftSpatialAccelerationInWorld(
-    const Frame<T>& frame_B, const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
+    const systems::Context<T>& context, const Frame<T>& frame_B,
+    const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
     const SpatialAcceleration<T>& A_WA_W, const PositionKinematicsCache<T>& pc,
     const VelocityKinematicsCache<T>& vc) const {
   // frame_B is fixed/welded to body_A.
@@ -3476,7 +3477,7 @@ SpatialAcceleration<T> MultibodyTree<T>::ShiftSpatialAccelerationInWorld(
     p_AoBp_A = p_BoBp_B;
   } else {
     // Form the position from Ao (body_A's origin) to Bp, expressed in body_A.
-    const RigidTransform<T> X_AB = frame_B.GetFixedPoseInBodyFrame();
+    const RigidTransform<T>& X_AB = frame_B.EvalPoseInBodyFrame(context);
     p_AoBp_A = X_AB * p_BoBp_B;
   }
 

@@ -1227,8 +1227,15 @@ GTEST_TEST(ClosedTopologyTest, ShadowFrameKeepsItsModelInstanceWhenCloned) {
                                 {}, axis);
   plant.AddJoint<RevoluteJoint>("driver_coupler", driver, {}, coupler, {},
                                 axis);
-  plant.AddJoint<RevoluteJoint>("coupler_rocker", coupler, {}, rocker, {},
-                                axis);
+  // The loop joint's parent frame is flagged as an implementation detail, to
+  // check that the shadow frame that replaces it carries the flag.
+  auto loop_frame = std::make_unique<FixedOffsetFrame<double>>(
+      "loop_frame", coupler.body_frame(), math::RigidTransformd::Identity(),
+      linkage_instance);
+  loop_frame->set_is_implementation_detail(true);
+  const Frame<double>& frame_on_coupler = plant.AddFrame(std::move(loop_frame));
+  plant.AddJoint(std::make_unique<RevoluteJoint<double>>(
+      "coupler_rocker", frame_on_coupler, rocker.body_frame(), axis));
   plant.Finalize();
 
   const Link<double>& shadow = GetSoleShadowLink(plant);
@@ -1246,6 +1253,7 @@ GTEST_TEST(ClosedTopologyTest, ShadowFrameKeepsItsModelInstanceWhenCloned) {
   const Frame<double>& shadow_frame = loop_joint.effective_frame_on_parent();
   ASSERT_EQ(shadow_frame.body().index(), shadow.index());
   EXPECT_EQ(shadow_frame.model_instance(), rocker_instance);
+  EXPECT_TRUE(shadow_frame.is_implementation_detail());
 
   // A shallow clone keeps the frame's properties, including the model instance.
   const std::unique_ptr<Frame<double>> shallow_clone =
@@ -1253,6 +1261,7 @@ GTEST_TEST(ClosedTopologyTest, ShadowFrameKeepsItsModelInstanceWhenCloned) {
   EXPECT_EQ(shallow_clone->name(), shadow_frame.name());
   EXPECT_EQ(shallow_clone->model_instance(), rocker_instance);
   EXPECT_TRUE(shallow_clone->is_ephemeral());
+  EXPECT_TRUE(shallow_clone->is_implementation_detail());
 
   // Scalar conversion also clones the shadow frame, and the clone must be
   // reachable by the same instance-scoped name lookup as the original.
@@ -1264,6 +1273,7 @@ GTEST_TEST(ClosedTopologyTest, ShadowFrameKeepsItsModelInstanceWhenCloned) {
       loop_joint_ad.effective_frame_on_parent();
   ASSERT_NE(&shadow_frame_ad, &loop_joint_ad.frame_on_parent());
   EXPECT_EQ(shadow_frame_ad.model_instance(), rocker_instance);
+  EXPECT_TRUE(shadow_frame_ad.is_implementation_detail());
   EXPECT_EQ(
       plant_ad->GetFrameByName(shadow_frame.name(), rocker_instance).index(),
       shadow_frame.index());
@@ -1473,6 +1483,7 @@ GTEST_TEST(ClosedTopologyTest, CenicEnforcesTheLoopConstraint) {
     FourBar four_bar;  // Continuous.
     MultibodyPlant<double>& plant = four_bar.plant();
     plant.mutable_gravity_field().set_gravity_vector({5.0, 0.0, -9.81});
+    plant.SetUseSampledOutputPorts(true);
     plant.Finalize();
     std::unique_ptr<systems::Diagram<double>> diagram = four_bar.Build();
     systems::Simulator<double> simulator(*diagram);

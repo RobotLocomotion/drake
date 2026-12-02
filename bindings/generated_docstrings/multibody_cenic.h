@@ -107,6 +107,14 @@ the Simulator never asks the integrator to step, so nothing could ever
 be sampled. Initialize() throws in that case when the plant has
 sampled output ports.
 
+*Deprecation.** Using CenicIntegrator with a plant that does not have
+sampled output ports is deprecated, with removal on or after
+2027-03-01: Initialize() logs a deprecation warning (once per process
+for each scalar type), and a future version of Drake will refuse such
+a plant, as it does a plant with the wrong time step. Set the
+``DRAKE_DEPRECATION_RUNTIME_SEVERITY=error`` environment variable to
+see that behavior now.
+
 Initialize() replaces the plant's sample with an empty one, so the
 sampled ports report zeros until the first step; this includes
 re-initializing a Context that CENIC has already stepped. The sample
@@ -257,9 +265,12 @@ CenicIntegratorParameters for the meaning of each setting.)""";
         // Symbol: drake::multibody::CenicIntegrator::SetSolverParameters
         struct /* SetSolverParameters */ {
           // Source: drake/multibody/cenic/cenic_integrator.h
-          const char* doc =
-R"""(Sets the convex solver tolerances and iteration limits, leaving the
-other CENIC parameters unchanged.)""";
+          const char* doc_deprecated =
+R"""((Deprecated.)
+
+Deprecated:
+    Use GetParameters() and SetParameters() instead. This will be
+    removed from Drake on or after 2027-03-01.)""";
         } SetSolverParameters;
         // Symbol: drake::multibody::CenicIntegrator::get_error_estimate_order
         struct /* get_error_estimate_order */ {
@@ -269,9 +280,12 @@ other CENIC parameters unchanged.)""";
         // Symbol: drake::multibody::CenicIntegrator::get_solver_parameters
         struct /* get_solver_parameters */ {
           // Source: drake/multibody/cenic/cenic_integrator.h
-          const char* doc =
-R"""(Gets the current convex solver tolerances and iteration limits. This
-is a shortcut for ``GetParameters().icf_solver``.)""";
+          const char* doc_deprecated =
+R"""((Deprecated.)
+
+Deprecated:
+    Use GetParameters().icf_solver instead. This will be removed from
+    Drake on or after 2027-03-01.)""";
         } get_solver_parameters;
         // Symbol: drake::multibody::CenicIntegrator::plant
         struct /* plant */ {

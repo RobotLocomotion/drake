@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "drake/common/drake_deprecated.h"
 #include "drake/multibody/cenic/cenic_integrator_parameters.h"
 #include "drake/multibody/contact_solvers/icf/icf_builder.h"
 #include "drake/multibody/contact_solvers/icf/icf_external_systems_linearizer.h"
@@ -115,6 +116,13 @@ Sampling requires steps. If the whole system has no continuous state (e.g.,
 every body is welded to the world and nothing else has state), the Simulator
 never asks the integrator to step, so nothing could ever be sampled.
 Initialize() throws in that case when the plant has sampled output ports.
+
+**Deprecation.** Using CenicIntegrator with a plant that does not have sampled
+output ports is deprecated, with removal on or after 2027-03-01: Initialize()
+logs a deprecation warning (once per process for each scalar type), and a future
+version of Drake will refuse such a plant, as it does a plant with the wrong
+time step. Set the `DRAKE_DEPRECATION_RUNTIME_SEVERITY=error` environment
+variable to see that behavior now.
 
 Initialize() replaces the plant's sample with an empty one, so the sampled ports
 report zeros until the first step; this includes re-initializing a Context that
@@ -264,15 +272,14 @@ class CenicIntegrator final : public systems::IntegratorBase<T> {
   CenicIntegratorParameters for the meaning of each setting. */
   void SetParameters(const CenicIntegratorParameters& parameters);
 
-  /** Gets the current convex solver tolerances and iteration limits. This is
-  a shortcut for `GetParameters().icf_solver`. */
+  DRAKE_DEPRECATED("2027-03-01", "Use GetParameters().icf_solver instead.")
   const contact_solvers::icf::IcfSolverParameters& get_solver_parameters()
       const {
     return solver_.get_parameters();
   }
 
-  /** Sets the convex solver tolerances and iteration limits, leaving the other
-  CENIC parameters unchanged. */
+  DRAKE_DEPRECATED("2027-03-01",
+                   "Use GetParameters() and SetParameters() instead.")
   void SetSolverParameters(
       const contact_solvers::icf::IcfSolverParameters& parameters);
 

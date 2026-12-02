@@ -3,6 +3,7 @@
 #include <utility>
 #include <vector>
 
+#include "drake/common/drake_deprecated.h"
 #include "drake/common/text_logging.h"
 #include "drake/multibody/plant/discrete_step_memory.h"
 #include "drake/multibody/plant/multibody_plant_icf_attorney.h"
@@ -196,16 +197,18 @@ template <typename T>
 void CenicIntegrator<T>::SetParameters(
     const CenicIntegratorParameters& parameters) {
   explicit_external_inputs_ = parameters.explicit_external_inputs;
-  SetSolverParameters(parameters.icf_solver);
+  solver_.SetParameters(parameters.icf_solver);
+  if (builder_ != nullptr) {
+    builder_->SetSolverParameters(parameters.icf_solver);
+  }
 }
 
 template <typename T>
 void CenicIntegrator<T>::SetSolverParameters(
     const IcfSolverParameters& parameters) {
-  solver_.SetParameters(parameters);
-  if (builder_ != nullptr) {
-    builder_->SetSolverParameters(parameters);
-  }
+  CenicIntegratorParameters all = GetParameters();
+  all.icf_solver = parameters;
+  SetParameters(all);
 }
 
 template <typename T>
@@ -297,10 +300,28 @@ void CenicIntegrator<T>::DoInitialize() {
         "output ports (the default for a continuous-time plant) instead.");
   }
 
+  // CENIC doesn't integrate the plant's own contact model, so the plant's live
+  // dynamics output ports disagree with the simulated trajectory. We will
+  // require sampled output ports; for now, warn (once).
+  if (!plant().has_sampled_output_ports()) {
+    static const drake::internal::WarnDeprecated warn_once(
+        "2027-03-01",
+        "CenicIntegrator used with a plant whose output ports are not sampled. "
+        "Call plant.SetUseSampledOutputPorts(true) before Finalize() (or set "
+        "`use_sampled_output_ports: true` in MultibodyPlantConfig) so that the "
+        "plant's dynamics output ports report CENIC's solution. See "
+        "https://drake.mit.edu/doxygen_cxx/"
+        "classdrake_1_1multibody_1_1_multibody_plant.html"
+        "#output_port_sampling for details. A future version of Drake will "
+        "refuse to initialize CenicIntegrator with a plant that doesn't have "
+        "sampled output ports (set DRAKE_DEPRECATION_RUNTIME_SEVERITY=error to "
+        "see that behavior now)");
+  }
+
   // Create the ICF builder, which will manage the construction of the convex
   // ICF optimization problem.
   builder_ = std::make_unique<IcfBuilder<T>>(&plant());
-  builder_->SetSolverParameters(get_solver_parameters());
+  builder_->SetSolverParameters(solver_.get_parameters());
 
   // The builder is new (it holds no model or geometry data) and the context may
   // be new, so nothing from earlier steps can be reused. In particular, the
@@ -525,7 +546,7 @@ void CenicIntegrator<T>::ComputeNextContinuousState(
   // TODO(vincekurtz): consider exposing kappa as a user-settable parameter.
   const double kappa = 0.001;
   const double tolerance = this->get_fixed_step_mode()
-                               ? get_solver_parameters().min_tolerance
+                               ? solver_.get_parameters().min_tolerance
                                : kappa * this->get_accuracy_in_use();
 
   // Solve the optimization problem for next-step velocities,
