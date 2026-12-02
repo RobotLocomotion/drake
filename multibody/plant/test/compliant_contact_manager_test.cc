@@ -1,6 +1,7 @@
 #include "drake/multibody/plant/compliant_contact_manager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -13,6 +14,8 @@
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/geometry/proximity/volume_mesh_field.h"
 #include "drake/geometry/proximity_properties.h"
+#include "drake/math/autodiff.h"
+#include "drake/math/autodiff_gradient.h"
 #include "drake/multibody/contact_solvers/contact_solver_results.h"
 #include "drake/multibody/contact_solvers/contact_solver_utils.h"
 #include "drake/multibody/contact_solvers/sap/sap_contact_problem.h"
@@ -24,6 +27,7 @@
 #include "drake/multibody/plant/test/compliant_contact_manager_tester.h"
 #include "drake/multibody/plant/test/spheres_stack.h"
 #include "drake/multibody/plant/test_utilities/rigid_body_on_compliant_ground.h"
+#include "drake/multibody/tree/prismatic_joint.h"
 #include "drake/multibody/tree/revolute_joint.h"
 
 using drake::geometry::GeometryId;
@@ -527,6 +531,141 @@ GTEST_TEST(CompliantContactManagerTest, HydroelasticContactJacobians) {
   EXPECT_GT(num_same_tree, 0);
   EXPECT_GT(num_two_trees, 0);
   EXPECT_GT(num_with_world, 0);
+}
+
+// Verifies the hydroelastic contact Jacobian and normal velocity, and their
+// derivatives, for a discrete AutoDiffXd plant with a free body in contact with
+// the world.
+GTEST_TEST(CompliantContactManagerTest, HydroelasticContactJacobiansAutoDiff) {
+  systems::DiagramBuilder<AutoDiffXd> builder;
+  auto [plant, scene_graph] = AddMultibodyPlantSceneGraph(&builder, 0.01);
+  plant.set_contact_model(ContactModel::kHydroelastic);
+
+  ProximityProperties rigid;
+  ProximityProperties compliant;
+  for (auto* properties : {&rigid, &compliant}) {
+    geometry::AddContactMaterial({}, {}, CoulombFriction<double>(0.5, 0.5),
+                                 properties);
+  }
+  geometry::AddRigidHydroelasticProperties(0.1, &rigid);
+  geometry::AddCompliantHydroelasticProperties(0.1, 1.0e5, &compliant);
+
+  constexpr double kRadius = 0.2;
+  const auto& sphere = plant.AddRigidBody(
+      "sphere", SpatialInertia<double>::SolidSphereWithMass(1.0, kRadius));
+  plant.RegisterCollisionGeometry(
+      plant.world_body(), RigidTransformd(Vector3d(0.0, 0.0, -0.1)),
+      geometry::Box(1.0, 1.0, 0.2), "ground", rigid);
+  plant.RegisterCollisionGeometry(sphere, RigidTransformd{}, Sphere(kRadius),
+                                  "sphere", compliant);
+  plant.Finalize();
+  auto owned_manager = std::make_unique<CompliantContactManager<AutoDiffXd>>();
+  const auto& manager = *owned_manager;
+  plant.SetDiscreteUpdateManager(std::move(owned_manager));
+  const auto diagram = builder.Build();
+  auto diagram_context = diagram->CreateDefaultContext();
+  auto& context = plant.GetMyMutableContextFromRoot(diagram_context.get());
+
+  const int nv = plant.num_velocities();
+  const Vector3<AutoDiffXd> p_WB(0.0, 0.0, AutoDiffXd(0.17, nv + 1, 0));
+  plant.SetFreeBodyPose(&context, sphere,
+                        math::RigidTransform<AutoDiffXd>(p_WB));
+  const VectorXd v_value = VectorXd::LinSpaced(nv, -1.0, 2.0);
+  const VectorX<AutoDiffXd> v = math::InitializeAutoDiff(v_value, nv + 1, 1);
+  plant.SetVelocities(&context, v);
+
+  const auto& pairs = manager.EvalDiscreteContactPairs(context);
+  ASSERT_GT(pairs.size(), 0);
+  const auto& world = plant.world_frame();
+  MatrixX<AutoDiffXd> J_W(3, nv);
+  const auto& X_WB = plant.EvalBodyPoseInWorld(context, sphere);
+  for (int i = 0; i < pairs.size(); ++i) {
+    const auto& pair = pairs[i];
+    ASSERT_TRUE(pair.surface_index.has_value());
+    ASSERT_EQ(pair.jacobian.size(), 1u);
+    plant.CalcJacobianTranslationalVelocity(
+        context, JacobianWrtVariable::kV, sphere.body_frame(),
+        X_WB.inverse() * pair.p_WC, world, world, &J_W);
+    const double sign = BodyIndex(pair.object_B) == sphere.index() ? 1.0 : -1.0;
+    const MatrixX<AutoDiffXd> J_C = sign * pair.R_WC.matrix().transpose() * J_W;
+    const MatrixX<AutoDiffXd> J_actual = pair.jacobian[0].J.MakeDenseMatrix();
+    const AutoDiffXd vn_expected = J_C.row(2).dot(v);
+    const MatrixXd dJ_expected = math::ExtractGradient(J_C, nv + 1);
+    EXPECT_GT(dJ_expected.col(0).norm(), 1.0);
+    EXPECT_TRUE(CompareMatrices(math::ExtractValue(J_actual),
+                                math::ExtractValue(J_C), 32 * kEps));
+    EXPECT_TRUE(CompareMatrices(math::ExtractGradient(J_actual, nv + 1),
+                                dJ_expected, 32 * kEps));
+    EXPECT_NEAR(pair.vn0.value(), vn_expected.value(), 32 * kEps);
+    EXPECT_TRUE(CompareMatrices(pair.vn0.derivatives(),
+                                vn_expected.derivatives(), 32 * kEps));
+  }
+}
+
+// Verifies that, for hydroelastic contact between two bodies of the same tree,
+// the normal velocity vn0 is consistent with the contact Jacobian even when a
+// joint common to both bodies moves much faster than the bodies relative to
+// each other.
+GTEST_TEST(CompliantContactManagerTest,
+           HydroelasticNormalVelocityIgnoresCommonTranslation) {
+  systems::DiagramBuilder<double> builder;
+  MultibodyPlantConfig plant_config;
+  plant_config.time_step = 0.01;
+  plant_config.contact_model = "hydroelastic";
+  auto [plant, scene_graph] = AddMultibodyPlant(plant_config, &builder);
+
+  const double kRadius = 0.1;
+  const auto inertia =
+      SpatialInertia<double>::SolidSphereWithMass(1.0, kRadius);
+  const auto& carriage = plant.AddRigidBody("carriage", inertia);
+  const auto& body_A = plant.AddRigidBody("body_A", inertia);
+  const auto& body_B = plant.AddRigidBody("body_B", inertia);
+  const auto& common =
+      plant.AddJoint<PrismaticJoint>("common", plant.world_body(), std::nullopt,
+                                     carriage, std::nullopt, Vector3d::UnitX());
+  plant.AddJoint<PrismaticJoint>("branch_A", carriage, std::nullopt, body_A,
+                                 std::nullopt, Vector3d::UnitX());
+  const auto& branch_B =
+      plant.AddJoint<PrismaticJoint>("branch_B", carriage, std::nullopt, body_B,
+                                     std::nullopt, Vector3d::UnitX());
+
+  ProximityProperties compliant;
+  geometry::AddContactMaterial({}, {}, CoulombFriction<double>(0.5, 0.5),
+                               &compliant);
+  geometry::AddCompliantHydroelasticProperties(0.05, 1.0e5, &compliant);
+  plant.RegisterCollisionGeometry(body_A, RigidTransformd::Identity(),
+                                  Sphere(kRadius), "sphere_A", compliant);
+  plant.RegisterCollisionGeometry(body_B, RigidTransformd::Identity(),
+                                  Sphere(kRadius), "sphere_B", compliant);
+
+  plant.Finalize();
+  auto owned_manager = std::make_unique<CompliantContactManager<double>>();
+  const auto& manager = *owned_manager;
+  plant.SetDiscreteUpdateManager(std::move(owned_manager));
+  const auto diagram = builder.Build();
+  auto diagram_context = diagram->CreateDefaultContext();
+  Context<double>& context =
+      plant.GetMyMutableContextFromRoot(diagram_context.get());
+  branch_B.set_translation(&context, 0.15);
+
+  // The two point velocities differ by the small outboard velocity, but
+  // forming each point velocity first rounds away that difference.
+  const double kRelativeSpeed = 1.0e-12;
+  common.set_translation_rate(&context, 32768.0);
+  branch_B.set_translation_rate(&context, kRelativeSpeed);
+  const auto& pairs = manager.EvalDiscreteContactPairs(context);
+  ASSERT_GT(pairs.size(), 0);
+  double max_abs_expected = 0;
+  for (int i = 0; i < pairs.size(); ++i) {
+    const auto& pair = pairs[i];
+    ASSERT_TRUE(pair.surface_index.has_value());
+    ASSERT_EQ(pair.jacobian.size(), 1u);
+    const double expected = pair.jacobian[0].J.MakeDenseMatrix().row(2).dot(
+        plant.GetVelocities(context));
+    max_abs_expected = std::max(max_abs_expected, std::abs(expected));
+    EXPECT_NEAR(pair.vn0, expected, 1.0e-15);
+  }
+  EXPECT_GT(max_abs_expected, kRelativeSpeed / 2);
 }
 
 // Unit test to verify discrete contact pairs computed by the manager for
