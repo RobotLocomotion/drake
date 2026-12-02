@@ -54,7 +54,14 @@ struct pydrake_numpy_dtype_object_type_caster {
     // TODO(jwnimmer-tri) This implementation is probably terribly inefficient.
     // Using the NumPy C API (like pybind11 does) would probably be faster.
 
-    auto array = numpy.attr("asarray")(src, arg("dtype") = "object");
+    // NumPy can reject the input (e.g., a ragged list); that means "no match",
+    // not an error. We must not let the exception escape a noexcept function.
+    object array;
+    try {
+      array = numpy.attr("asarray")(src, arg("dtype") = "object");
+    } catch (const python_error&) {
+      return false;
+    }
     auto shape = cast<nanobind::tuple>(array.attr("shape"));
 
     int rows{};

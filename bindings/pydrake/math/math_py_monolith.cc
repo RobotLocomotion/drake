@@ -614,6 +614,22 @@ void DoScalarIndependentDefinitions(py::module_ m) {
           py::arg("matrix"), py::arg("indices"),
           doc.ExtractPrincipalSubmatrix.doc);
 
+#ifdef PYDRAKE_USE_NANOBIND
+  // Variable is not one of the scalar types we loop over (CommonScalarPack
+  // below), so this overload can't live in a scalar-dependent function. Only
+  // this one function is bound for it, so it goes next to the double overload.
+  //
+  // This overload is not available with pybind11, which would convert every
+  // numeric matrix through an object array before choosing the double overload.
+  m.def(
+      "ExtractPrincipalSubmatrix",
+      [](const Eigen::Ref<const MatrixX<Variable>>& matrix,
+          const std::set<int>& indices) {
+        return ExtractPrincipalSubmatrix(matrix, indices);
+      },
+      py::arg("matrix"), py::arg("indices"), doc.ExtractPrincipalSubmatrix.doc);
+#endif  // PYDRAKE_USE_NANOBIND
+
   // Quadratic Form.
   m  // BR
       .def("DecomposePSDmatrixIntoXtransposeTimesX",
