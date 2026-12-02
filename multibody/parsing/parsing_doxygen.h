@@ -244,6 +244,21 @@ For Drake extensions to URDF format files, see
 The `/robot/joint/dynamics/@friction` attribute sets the dry friction of a
 joint, with the same rules as for SDFormat; see @ref sdf_joint_dry_friction.
 
+@subsection urdf_optional_inertial Optional link inertial properties
+
+The ROS URDF documentation lists `/robot/link/inertial` as optional, with zero
+mass and zero inertia when it is omitted. The upstream `urdfdom` parser also
+requires the `mass` and `inertia` elements whenever `inertial` is present.
+Drake allows either of them to be omitted, without a warning. A missing `mass`
+element means zero mass, and a missing `inertia` element means zero rotational
+inertia about the center of mass. (A missing `origin` element means the
+identity transform, as usual.)
+
+Zero mass combined with a non-zero inertia is not physically valid. Drake
+warns and substitutes plausible mass properties: a solid sphere of 1 kg with
+the density of water, centered at the `origin`. With strict parsing, the
+warning is an error.
+
 @subsection multibody_parsing_urdf_unsupported URDF not supported by Drake
 
 Drake's parser does not implement all of the features of URDF. Here is a list
