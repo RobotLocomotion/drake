@@ -2689,6 +2689,7 @@ class MultibodyTree {
 
   // For a frame Bp fixed/welded to both a frame_B and a body_A, this method
   // shifts spatial acceleration in the world frame W from body_A to frame_Bp.
+  // @param[in] context The state of the multibody system.
   // @param[in] frame_B A frame that is fixed/welded to body_A.
   //            frame_Bp is fixed to frame_B, shifted by p_BoBp_B.
   // @param[in] p_BoBp_B Position vector from Bo (frame_B's origin) to the
@@ -2702,7 +2703,8 @@ class MultibodyTree {
   // respect to speeds 𝑠 (𝑠 = q̇ or 𝑠 = v)). It then returns A𝑠Bias_WBp_W (point
   // Bp's bias spatial acceleration in W, expressed in W with respect to 𝑠).
   SpatialAcceleration<T> ShiftSpatialAccelerationInWorld(
-      const Frame<T>& frame_B, const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
+      const systems::Context<T>& context, const Frame<T>& frame_B,
+      const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
       const SpatialAcceleration<T>& A_WA_W,
       const PositionKinematicsCache<T>& pc,
       const VelocityKinematicsCache<T>& vc) const;
