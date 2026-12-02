@@ -1,20 +1,9 @@
 /* @file
-A Strandbeest demo demonstrating MultibodyPlant's automatic modeling of closed
-kinematic loops, applied to a mechanism described in an SDFormat file as
-unassembled parts. Each leg, described in model/JansenParts.xacro, is Theo
-Jansen's linkage built from straight bars and rigid triangles joined by pins,
-each part laid out from a pin along a coordinate axis, so that describing it
-takes no trigonometry. Each leg's pins form three kinematic loops, which
-MultibodyPlant breaks by splitting links and closing each loop with a weld
-constraint. The default model, model/TwelveLegs.sdf.xacro, has twelve legs.
-
-The legs are then assembled by optimization: AssembleWelds(), in
-examples/multibody/four_bar/assemble_welds.h, finds the configuration nearest
-the unassembled one that satisfies every weld. That function is not specific to
-either example; you can adapt it for your own models. Next, each leg's crank is
-turned to its phase on the crankshaft by a motor that the program adds for the
-purpose, in a simulation, and locked there. Finally, the crankshaft turns and
-the legs walk the machine along the ground. */
+A Strandbeest demo of MultibodyPlant's automatic modeling of closed kinematic
+loops, for model files that specify the legs as unassembled parts. The program
+assembles the legs, turns each leg's crank to its phase, and walks the machine
+along the ground. See README.md in this directory for how to run it and what it
+shows; Run() tells the same story in code. */
 
 #include <algorithm>
 #include <chrono>
@@ -87,10 +76,10 @@ DEFINE_double(time_step, 5e-2,
               "would need the CENIC integrator, which is far too slow for the "
               "larger models; see Drake issue #25293.)");
 
-DEFINE_string(model, "TwelveLegs",
-              "Which model in this example's model directory to run: "
-              "JansenLeg (one leg), TwoLegs, FourLegs, EightLegs, "
-              "TwelveLegs, SixteenLegs, or TwentyLegs.");
+DEFINE_int32(num_legs, 12,
+             "How many legs the Strandbeest has: 1, 2, 4, 8, 12, 16, or 20. "
+             "Each number chooses one of the predefined models in this "
+             "example's model directory.");
 
 DEFINE_double(crank_speed, 2.0,
               "Angular velocity, in rad/s, at which the crankshaft's velocity "
@@ -98,7 +87,7 @@ DEFINE_double(crank_speed, 2.0,
               "counterclockwise when viewed with x to the right and z up.");
 
 DEFINE_double(assembly_playback_time, 3.0,
-              "Seconds to spend showing the legs move from their drawn "
+              "Seconds to spend showing the legs move from their specified "
               "configuration to their first assembled one, so that it can be "
               "watched rather than being over within a single frame. Set to 0 "
               "to skip it. This is wall clock time and is unrelated to "
@@ -106,13 +95,22 @@ DEFINE_double(assembly_playback_time, 3.0,
 
 DEFINE_bool(interactive, true,
             "Stop three times, waiting for you to press Enter before going on: "
-            "with the legs as defined, unassembled; once they are assembled "
+            "with the legs as specified, unassembled; once they are assembled "
             "with their cranks lined up; and once the cranks are turned to "
             "their phases. Set --nointeractive to run start to finish without "
             "stopping.");
 
 constexpr char kModelDirectory[] =
     "package://drake/examples/multibody/strandbeest_unassembled/model/";
+// The predefined models in kModelDirectory, by how many legs they have.
+struct PredefinedModel {
+  int num_legs;
+  const char* name;
+};
+constexpr PredefinedModel kModels[] = {{1, "JansenLeg"},   {2, "TwoLegs"},
+                                       {4, "FourLegs"},    {8, "EightLegs"},
+                                       {12, "TwelveLegs"}, {16, "SixteenLegs"},
+                                       {20, "TwentyLegs"}};
 constexpr char kCrankshaftJointName[] = "chassis_crankshaft";
 // Each leg's crank joint is named "<prefix>crankshaft_crank".
 constexpr char kCrankJointSuffix[] = "crankshaft_crank";
@@ -149,8 +147,7 @@ class StrandbeestUnassembledDemo final {
     // Load the closed-topology mechanism, unassembled, along with the geometry
     // that illustrates it. See model/TwoLegs.sdf.xacro, for example.
     const std::vector<ModelInstanceIndex> models =
-        Parser(&builder_).AddModelsFromUrl(
-            fmt::format("{}{}.sdf", kModelDirectory, FLAGS_model));
+        Parser(&builder_).AddModelsFromUrl(GetModelUrl(FLAGS_num_legs));
     model_instance_ = models.at(0);
 
     // CENIC does not integrate the plant's own contact model, so ask for
@@ -176,7 +173,7 @@ class StrandbeestUnassembledDemo final {
 
     // Command the servos: the crankshaft's and the cranks' motors. Until we
     // say otherwise, the crankshaft's velocity servo holds it still, and each
-    // crank's motor holds it at zero, as the leg is drawn.
+    // crank's motor holds it at zero, as the leg is specified.
     AddServoCommands();
 
     visualization::AddDefaultVisualization(&builder_);
@@ -197,23 +194,19 @@ class StrandbeestUnassembledDemo final {
           "Expected an unassembled model, but its loop closure error is {} m.",
           initial_error));
     }
-    std::cout << fmt::format("Loop closure error as defined: {:.4f} m\n",
+    std::cout << fmt::format("Loop closure error as specified: {:.4f} m\n",
                              initial_error);
     ShowAndWait(
-        "The legs are unassembled. Drake broke each kinematic loop by\n"
-        "splitting one of its parts into two links, the part and an undrawn\n"
-        "shadow, and moving one of the part's pins onto the shadow. A weld\n"
-        "constraint joins each shadow to its part, but it is not satisfied\n"
-        "yet: the shadow lies away from its part, so the part's hole for the\n"
-        "moved pin lies away from that pin.",
+        "The legs are unassembled. Drake modeled each kinematic loop with a\n"
+        "weld constraint, but the welds are not satisfied yet, so some parts'\n"
+        "holes lie away from the pins they belong on.",
         "assemble the legs");
 
-    // Assemble the legs, with their cranks lined up as the legs are drawn.
+    // Assemble the legs, with their cranks lined up as the legs are specified.
     Assemble();
     ShowAndWait(
-        "The legs are assembled, each as it is drawn, with all the cranks\n"
-        "lined up. Each shadow now coincides with the part it was split\n"
-        "from, so every hole is on its pin.",
+        "The legs are assembled, with all the cranks lined up as specified.\n"
+        "Every weld constraint is now satisfied, so every hole is on its pin.",
         "turn the cranks to their phases");
 
     // Turn each leg's crank to its phase on the crankshaft and lock it there.
@@ -244,7 +237,7 @@ class StrandbeestUnassembledDemo final {
   struct Leg {
     std::string prefix;
     // The joint about which the leg's crank turns on the crankshaft; zero
-    // when the crank points away from the leg, as the leg is drawn.
+    // when the crank points away from the leg, as the leg is specified.
     const RevoluteJoint<double>* crank_joint{};
     // The crank joint angle at which the crank is to be locked.
     double phase{};
@@ -253,6 +246,7 @@ class StrandbeestUnassembledDemo final {
   };
 
   // Assembly.
+  static std::string GetModelUrl(int num_legs);
   const Context<double>& plant_context() const;
   Context<double>& mutable_plant_context();
   void AddCrankMotors();
@@ -285,6 +279,19 @@ class StrandbeestUnassembledDemo final {
   std::unique_ptr<Diagram<double>> diagram_;
   std::unique_ptr<Simulator<double>> simulator_;
 };
+
+/* Returns the URL of the predefined model that has `num_legs` legs, or throws
+if there is none. */
+std::string StrandbeestUnassembledDemo::GetModelUrl(int num_legs) {
+  std::string choices;
+  for (const auto& [legs, name] : kModels) {
+    if (legs == num_legs) return fmt::format("{}{}.sdf", kModelDirectory, name);
+    choices += fmt::format("{}{}", choices.empty() ? "" : ", ", legs);
+  }
+  throw std::runtime_error(
+      fmt::format("There is no model with --num_legs={}. Choose one of: {}.",
+                  num_legs, choices));
+}
 
 const Context<double>& StrandbeestUnassembledDemo::plant_context() const {
   return strandbeest_->GetMyContextFromRoot(simulator_->get_context());
@@ -443,27 +450,27 @@ void StrandbeestUnassembledDemo::AssembleOrThrow(const std::string& what) {
 }
 
 /* Assembles the legs, with the crankshaft and every crank locked at zero, and
-shows them moving there from their drawn configuration. Each leg is drawn as
-it looks when its crank points away from it, which is when its crank joint is
-at zero, so the nearest assembled configuration is the intended one for every
-leg at once. A floating chassis is locked too, where the model file put it,
-so that it waits in the air while the legs are assembled. The chassis,
-crankshaft, and cranks are left locked. */
+shows them moving there from their specified configuration. Each leg is
+specified as it looks when its crank points away from it, which is when its
+crank joint is at zero, so the nearest assembled configuration is the intended
+one for every leg at once. A floating chassis is locked too, where the model
+file put it, so that it waits in the air while the legs are assembled. The
+chassis, crankshaft, and cranks are left locked. */
 void StrandbeestUnassembledDemo::Assemble() {
   Context<double>& context = mutable_plant_context();
   const VectorXd q_unassembled = strandbeest_->GetPositions(context);
 
-  // Each leg's bar f is drawn pointing horizontally away from the crank, to
-  // make the assembly more dramatic, but in the assembled leg it hangs down,
-  // turned 133 degrees counterclockwise on its pin at U2 from where it is
-  // drawn. From that far away, the optimizer can fold the leg's lower
+  // Each leg's bar f is specified pointing horizontally away from the crank,
+  // to make the assembly more dramatic, but in the assembled leg it hangs
+  // down, turned 133 degrees counterclockwise on its pin at U2 from where it
+  // is specified. From that far away, the optimizer can fold the leg's lower
   // four-bar loop Y-U2-L2-L1 the wrong way, and which way it folds depends on
   // the solver and on small details of the problem. So before assembling,
   // turn f most of the way down, to start the optimizer near the intended
   // assembly. That changes only where the optimizer starts: the replay below
-  // still starts from the drawing, so f still swings all the way down. A
-  // part of your own model that is drawn far from where it belongs may need
-  // the same help.
+  // still starts from the specified configuration, so f still swings all the
+  // way down. A part of your own model that is specified far from where it
+  // belongs may need the same help.
   for (const Leg& leg : legs_) {
     strandbeest_->GetJointByName<RevoluteJoint>(leg.prefix + "bde_f")
         .set_angle(&context, kBarFStartAngle);
@@ -563,8 +570,8 @@ void StrandbeestUnassembledDemo::StartWalking() {
 
   // Changing the time requires reinitializing the simulator, but suppress the
   // initialization events: the visualizers' events would delete everything
-  // they've drawn and redraw it, making the screen flash. (The plant has no
-  // initialization events.)
+  // they show and add it all again, making the screen flash. (The plant has
+  // no initialization events.)
   simulator_->get_mutable_context().SetTime(0.0);
   simulator_->Initialize({.suppress_initialization_events = true});
 }
@@ -618,8 +625,8 @@ int main(int argc, char* argv[]) {
   gflags::SetUsageMessage(
       "A Strandbeest demo demonstrating MultibodyPlant's automatic modeling "
       "of closed kinematic loops, with assembly, for model files that "
-      "describe the legs as unassembled parts. Use --model to choose how many "
-      "legs. Open the indicated URL to see the Meshcat visualization.");
+      "describe the legs as unassembled parts. Use --num_legs to choose how "
+      "many legs. Open the indicated URL to see the Meshcat visualization.");
   // Changes the default realtime rate to 1X, so the visualization looks
   // realistic. Otherwise, it finishes too fast. Users can still change it on
   // command line, e.g., "--simulator_target_realtime_rate=0.5" to slow it down.

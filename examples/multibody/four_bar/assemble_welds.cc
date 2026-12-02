@@ -135,11 +135,10 @@ MathematicalProgramResult AssembleWelds(const MultibodyPlant<double>& plant,
     }
   }
 
-  // Solve with IPOPT, which Drake includes unless it is built without it.
-  // Left to choose, Solve() would use SNOPT instead in builds that have it.
-  // Each solver searches its own way from the starting configuration, and
-  // from one far from assembled, two solvers can find different assemblies.
-  // Always using the same solver gives the same assembly in every build.
+  // To get the same assembly in every build, force the use of a single solver:
+  // IPOPT. If we don't specify, Solve() makes its own build-dependent
+  // selection. In the rare case where Drake is built without IPOPT, this will
+  // simply throw.
   const MathematicalProgramResult result =
       solvers::IpoptSolver().Solve(prog, q_in_range);
   // The constraints were evaluated using `plant_context`, so it holds whatever

@@ -7,10 +7,10 @@ linkages full of kinematic loops. The model files describe the machine as
 each part laid out along a coordinate axis, so that describing it takes no
 trigonometry. Drake does the rest:
 
-* At `Finalize()`, MultibodyPlant finds the kinematic loops that the pins form,
-  three per leg, and breaks each one by splitting one of its parts into two
-  links, the part and a "shadow" of it, joined by a weld constraint. See
-  [Loops in the body-joint graph][loops] for more about how Drake models loops.
+* At `Finalize()`, MultibodyPlant automatically detects the kinematic loops
+  that the pins form, three per leg, and models each one with a weld
+  constraint. See [Loops in the body-joint graph][loops] for more about how
+  Drake models loops.
 * `AssembleWelds()`, from the [`four_bar_unassembled`][four_bar_unassembled]
   example, assembles the legs by optimization: it finds the configuration
   nearest the unassembled one that satisfies every weld. Nothing in it is
@@ -41,26 +41,27 @@ You'll see output like this:
 ```
 [console] [info] Meshcat listening for connections at http://localhost:7000
 Modeled 36 kinematic loop(s) with 36 constraint(s).
-Loop closure error as defined: 0.5984 m
+Loop closure error as specified: 0.5984 m
 
-The legs are unassembled. Drake broke each kinematic loop by
+The legs are unassembled. Drake modeled each kinematic loop with a
 ...
 Press Enter to assemble the legs . . .
 ```
 
-Open the URL it prints in a browser to watch. The program stops three times,
-waiting for you to press Enter each time:
+To see the assembly and walking, open the Meshcat URL that was printed to the
+console. The program stops three times, waiting for you to press Enter each
+time:
 
-1. With the legs as the model file describes them, unassembled: every leg is
-   drawn the same way (or as its mirror image), with its crank lined up with the
-   others, and some parts' holes are away from the pins they belong on. The
-   shadow links are not drawn.
+1. With the legs as the model file specifies them, unassembled: every leg is
+   specified the same way (or as its mirror image), with its crank lined up
+   with the others, and some parts' holes are away from the pins they belong
+   on.
 2. Once the legs are assembled, with all of their cranks lined up. This step
    is not simulated: `AssembleWelds()` solves a `MathematicalProgram` for the
    assembled configuration directly. The optimizer doesn't say how the legs got
-   there, so the program just interpolates their joint angles from where they
-   were drawn to where they are assembled, over three seconds, so that you can
-   watch.
+   there, so the program just interpolates their joint angles from their
+   specified configuration to their assembled one, over three seconds, so that
+   you can watch.
 3. Once each crank has been turned to its phase on the crankshaft and locked
    there. This step is simulated: motors turn the cranks while the weld
    constraints keep the legs assembled.
@@ -74,35 +75,35 @@ Loop closure error after simulating 10 s: 0.00346 m
 The strandbeest walked 3.38 m, and its axle is 0.920 m up.
 ```
 
-The loop closure error is how far the shadow links are from the parts they
-were split from, as the largest distance between where a part and its shadow
-put any of the part's holes. It is zero for a perfectly assembled machine.
+The loop closure error is the largest amount, in meters, by which any of the
+loops' weld constraints is not satisfied. It is zero for a perfectly assembled
+machine.
 
-## Choosing a model
+## Choosing how many legs
 
-The default model has twelve legs. `--model` picks another one from the
-`model` directory:
+The default model has twelve legs. `--num_legs` picks one of the predefined
+models, each in the file `model/<Model>.sdf.xacro`:
 
-| `--model=`             | Legs | Kinematic loops | Walks            |
-| ---------------------- | ---: | --------------: | ---------------- |
-| `JansenLeg`            |    1 |               3 | in the air       |
-| `TwoLegs`              |    2 |               6 | in the air       |
-| `FourLegs`             |    4 |              12 | in the air       |
-| `EightLegs`            |    8 |              24 | along the ground |
-| `TwelveLegs` (default) |   12 |              36 | along the ground |
-| `SixteenLegs`          |   16 |              48 | along the ground |
-| `TwentyLegs`           |   20 |              60 | along the ground |
+| `--num_legs=`  | Model         | Kinematic loops | Walks            |
+| -------------- | ------------- | --------------: | ---------------- |
+| `1`            | `JansenLeg`   |               3 | in the air       |
+| `2`            | `TwoLegs`     |               6 | in the air       |
+| `4`            | `FourLegs`    |              12 | in the air       |
+| `8`            | `EightLegs`   |              24 | along the ground |
+| `12` (default) | `TwelveLegs`  |              36 | along the ground |
+| `16`           | `SixteenLegs` |              48 | along the ground |
+| `20`           | `TwentyLegs`  |              60 | along the ground |
 
-From four legs up, the legs come in mirror-image pairs, as Jansen builds them.
-Models with fewer than eight legs can't hold the machine up, so the program
-keeps the chassis locked where it starts, with the feet just clear of the
-ground, and the legs walk in the air.
+From four legs up, the legs come in mirror-image pairs, as Jansen builds them,
+with their cranks spread around the crankshaft. The models that walk in the
+air keep the chassis locked where it starts, with the feet just clear of the
+ground.
 
 A single leg is the easiest way to see what the assembly does:
 
 ```
 bazel run //examples/multibody/strandbeest_unassembled:strandbeest_unassembled \
-    -- --model=JansenLeg
+    -- --num_legs=1
 ```
 
 ## Other options
@@ -163,13 +164,12 @@ bazel run //examples/multibody/strandbeest_unassembled:strandbeest_unassembled \
   machine from parts: `bar`, `triangle`, and `pin` for the parts and the joints
   between them, `jansen_leg` for one leg, `positioned_leg` and `leg_pair` for
   placing legs on the crankshaft, and `chassis_and_crankshaft` and `ground`.
-* Each `model/<Name>.sdf.xacro` is one model, `--model=<Name>`. Each is only a
-  few lines long, placing the legs along the crankshaft, each with its phase.
+* Each of the other files, `model/<Model>.sdf.xacro`, is one of the models that
+  `--num_legs` chooses. Each is only a few lines long, placing the legs along
+  the crankshaft, each with its phase.
 
-Bazel runs xacro to turn each `<Name>.sdf.xacro` into `<Name>.sdf` when it
-builds the example, so after you edit one, just run the example again. To make
-a model of your own, add a new `.sdf.xacro` file, add it to the `models` list
-in `BUILD.bazel`, and run with `--model` set to its name.
+Bazel runs xacro to turn each `<Model>.sdf.xacro` into `<Model>.sdf` when it
+builds the example, so after you edit one, just run the example again.
 
 Every pin is a revolute joint that uses Drake's `<drake:independent_frames/>`
 SDFormat extension to name the two holes it pins together, one on each part.
@@ -196,38 +196,33 @@ which forces a model to be described already assembled. See
 
 A linkage with loops can usually be assembled in more than one way, and
 `AssembleWelds()` finds the way nearest where it starts. So the model file
-draws each leg as it looks with its crank pointing straight away from it, and
-the program assembles every leg with its crank there, at zero. That puts every
-leg on the intended branch at once.
+specifies each leg as it looks with its crank pointing straight away from it,
+and the program assembles every leg with its crank there, at zero. That puts
+every leg on the intended branch at once.
 
-There is one exception. For drama, the model file draws bar f horizontally,
-far from where it hangs in the assembled leg, and from that far away the
-optimizer can fold the leg the wrong way. So the program turns f most of the
-way down before it assembles the legs. The replay of the assembly still starts
-from the drawing, so f still swings all the way down. A model of your own may
-need the same help for a part that is drawn far from where it belongs.
-`AssembleWelds()` always uses IPOPT, because from a start far from assembled,
-different solvers can find different assemblies.
+There is one exception: for drama, the model file specifies bar f horizontally,
+far from where it hangs in the assembled leg, so the program turns f most of
+the way down before it assembles the legs. `Assemble()` explains why.
 
-One drawing fits only one crank angle, though, and each leg's crank has its
-own phase, marked on the crankshaft by the frame `<prefix>crank_phase`. So the
-program next turns each crank to its phase with a motor, in a simulation in
-which the weld constraints keep the legs assembled, and locks it there as if it
-were bolted to the crankshaft. That is much faster than reassembling the legs
-over and over with the optimizer. Meanwhile, the chassis and the crankshaft
-stay locked.
+A leg can be specified for only one crank angle, though, and each leg's crank
+has its own phase, marked on the crankshaft by the frame `<prefix>crank_phase`.
+So the program next turns each crank to its phase with a motor, in a simulation
+in which the weld constraints keep the legs assembled, and locks it there as if
+it were bolted to the crankshaft. That is much faster than reassembling the
+legs over and over with the optimizer. Meanwhile, the chassis and the
+crankshaft stay locked.
 
 `Run()`, at the top of `strandbeest_unassembled.cc`, tells this story in
 order. `AssembleWelds()` is in `../four_bar/assemble_welds.h` and `.cc`.
 
 `test/jansen_leg_assembly_test.cc` checks that the one-leg model assembles the
 way Jansen designed it, rather than in one of the other ways its parts can fit
-together. Every leg is drawn and assembled the same way (some mirrored), so
+together. Every leg is specified and assembled the same way (some mirrored), so
 that covers them all.
 
-To see the shadow links that Drake adds, and the welds that join them to their
-parts, run the simpler [`four_bar_unassembled`][four_bar_unassembled]
-example, which draws them.
+The simpler [`four_bar_unassembled`][four_bar_unassembled] example also
+provides insight into the mechanisms that Drake uses to close the loops
+(so-called "shadow" links).
 
 [four_bar_unassembled]:
   ../four_bar/README.md#watching-a-loop-be-modeled-four_bar_unassembled

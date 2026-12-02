@@ -70,7 +70,7 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
   <xacro:property name="blue" value="0.2 0.3 0.8 1"/>
   <xacro:property name="red" value="0.8 0 0 1"/>
 
-  <!-- A pin hole, drawn as a short cylinder along y, the revolute axis. -->
+  <!-- A pin hole, shown as a short cylinder along y, the revolute axis. -->
   <xacro:macro name="pin_visual" params="name x z color">
     <visual name="${name}">
       <pose>${x} 0 ${z} ${0.5*pi} 0 0</pose>
@@ -242,7 +242,7 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
   named n01, n02, and n12, and are l01, l02, and l12 long, by the corners they
   join. Like a bar, it is laid out from p0, with p1 along the coordinate axis
   (ux, 0, uz). Then p2 is on the `side` of that: 1 for counterclockwise of it
-  (in a drawing with x to the right and z up), -1 for clockwise. Its position
+  (viewed with x to the right and z up), -1 for clockwise. Its position
   follows from the side lengths by the law of cosines. If `foot` names one of
   the corners, the triangle has a foot there, rather than a pin.
 
@@ -316,7 +316,7 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
 
   <!-- A pin joint, a revolute joint whose independent frames are the holes
   `parent` and `child`. All pin axes point in -y, so positive angles are
-  counterclockwise in a drawing with x to the right and z up. Pins are not
+  counterclockwise viewed with x to the right and z up. Pins are not
   actuated. -->
   <xacro:macro name="pin" params="name parent child">
     <joint name="${name}" type="revolute">
@@ -430,7 +430,7 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
   to span the legs. Nothing holds the chassis up but its legs, so that they
   can walk it along the ground. The crankshaft is driven by a velocity servo:
   the program sets its desired velocity, and a proportional gain of zero
-  leaves its angle free. The chassis is drawn as a crossbar, Jansen's length l
+  leaves its angle free. The chassis is shown as a crossbar, Jansen's length l
   below the axle, where the legs' fixed pivots are. -->
   <xacro:macro name="chassis_and_crankshaft" params="width">
     <link name="chassis">
@@ -516,23 +516,23 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
   be turned `phase` radians counterclockwise (viewed with x to the right and z
   up) from pointing away from the leg. Besides the leg, this adds two parts:
     - a bracket, welded to the chassis, that holds the leg's fixed pivot Y
-      Jansen's lengths a to the left of and l below the axle. It is drawn as
+      Jansen's lengths a to the left of and l below the axle. It is shown as
       the two bars l and a.
     - a crank, running Jansen's length m from the axle to the leg's crank pin
       X. It turns on the crankshaft at the joint ${prefix}crankshaft_crank,
       which is zero with the crank pointing away from the leg.
-  Every leg is drawn the same way, as it looks with its crank pointing away
-  from it, so the legs can all be assembled together with their crankshaft_crank
-  joints at zero. Then each crank is to be turned to its phase and locked
-  there, as if bolted to the crankshaft. The frame ${prefix}crank_phase on the
-  crankshaft marks where.
+  Every leg is specified the same way, as it looks with its crank pointing
+  away from it, so the legs can all be assembled together with their
+  crankshaft_crank joints at zero. Then each crank is to be turned to its
+  phase and locked there, as if bolted to the crankshaft. The frame
+  ${prefix}crank_phase on the crankshaft marks where.
 
   With mirror:=true, the leg is the mirror image of one without, reaching out
   to the right (+x) instead of the left. Turning the frames that hold it, on
   the chassis and the crankshaft, half a turn about z does that: x becomes -x,
   and the pins' axes, which are -y, become +y, so that their sense of rotation
   reverses too. That includes `phase`, which is counterclockwise as the leg
-  sees it, and so clockwise as drawn. -->
+  sees it, and so clockwise viewed with x to the right and z up. -->
   <xacro:macro name="positioned_leg" params="prefix y phase mirror:=false">
     <xacro:property name="yaw" value="${pi if mirror else 0}"/>
     <link name="${prefix}bracket">
@@ -589,8 +589,8 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
     </frame>
     <xacro:pin name="${prefix}crankshaft_crank"
         parent="${prefix}crankshaft_mount" child="${prefix}crank_O"/>
-    <!-- A pose's pitch turns about +y, which is clockwise in the drawing, so
-    the counterclockwise phase is negated. -->
+    <!-- A pose's pitch turns about +y, which is clockwise viewed with x to
+    the right and z up, so the counterclockwise phase is negated. -->
     <frame name="${prefix}crank_phase" attached_to="crankshaft">
       <pose relative_to="${prefix}crankshaft_mount">0 0 0 0 ${-phase} 0</pose>
     </frame>

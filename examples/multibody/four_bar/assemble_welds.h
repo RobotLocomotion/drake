@@ -48,7 +48,8 @@ that it uses MultibodyPlant::get_weld_constraint_specs() and
 MultibodyPlant::graph(), which are marked "(Internal use only)" and so can
 change without deprecation.
 
-@throws std::exception unless `tolerance` is positive. */
+@throws std::exception unless `tolerance` is positive.
+@throws std::exception if Drake was built without IPOPT. */
 solvers::MathematicalProgramResult AssembleWelds(
     const drake::multibody::MultibodyPlant<double>& plant,
     systems::Context<double>* plant_context, double tolerance = 1.0e-6);
