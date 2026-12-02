@@ -27,7 +27,9 @@ their limits, and quaternions kept unit length.
 
 A mechanism with kinematic loops can usually be assembled in more than one way.
 This function finds the way nearest the starting configuration, so describe
-your model so that it starts near the configuration you intend.
+your model so that it starts near the configuration you intend. It searches
+from there with IPOPT, always, because from a start far from assembled,
+different solvers can find different assemblies.
 
 Each weld is imposed by holding three points fixed to one of its frames within
 `tolerance` meters, in each coordinate, of where they belong on the other
@@ -46,7 +48,8 @@ that it uses MultibodyPlant::get_weld_constraint_specs() and
 MultibodyPlant::graph(), which are marked "(Internal use only)" and so can
 change without deprecation.
 
-@throws std::exception unless `tolerance` is positive. */
+@throws std::exception unless `tolerance` is positive.
+@throws std::exception if Drake was built without IPOPT. */
 solvers::MathematicalProgramResult AssembleWelds(
     const drake::multibody::MultibodyPlant<double>& plant,
     systems::Context<double>* plant_context, double tolerance = 1.0e-6);

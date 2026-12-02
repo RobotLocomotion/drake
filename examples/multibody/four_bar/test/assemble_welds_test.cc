@@ -19,6 +19,7 @@
 #include "drake/multibody/plant/multibody_plant.h"
 #include "drake/multibody/tree/quaternion_floating_joint.h"
 #include "drake/multibody/tree/revolute_joint.h"
+#include "drake/solvers/ipopt_solver.h"
 
 namespace drake {
 namespace examples {
@@ -103,6 +104,15 @@ TEST_F(AssembleWeldsTest, WarnsAboutIgnoredConstraints) {
 
   EXPECT_THAT(warned, testing::HasSubstr("ignored 1 active constraint"));
   EXPECT_EQ(not_warned, "");
+}
+
+/* The solver is always IPOPT, even in a build that has SNOPT too, so that every
+build finds the same assembly. */
+TEST_F(AssembleWeldsTest, AlwaysSolvesWithIpopt) {
+  const MathematicalProgramResult result =
+      AssembleWelds(plant_, context_.get());
+  ASSERT_TRUE(result.is_success());
+  EXPECT_EQ(result.get_solver_id(), solvers::IpoptSolver::id());
 }
 
 /* A locked joint stays where it is when that is within its limits, and is
