@@ -7,8 +7,8 @@ def drake_models_repository(
         name = name,
         repository = "RobotLocomotion/models",
         upgrade_type = "commit",
-        commit = "a7ba22fa4f5488b494727e7a015acefd84befa9f",
-        sha256 = "ee41750598eb5540ac6560846f35bc0131875440199623915c460150fcd7a782",  # noqa
+        commit = "a81a3ea3d1c0ba9f8812c88a325de27e120b91c6",
+        sha256 = "b4171ade57eed07f0d946ac15b235a6c08c5bafdbc70cec7e5dcd2b5b4aae76d",  # noqa
         build_file = ":package.BUILD.bazel",
         mirrors = mirrors,
     )
