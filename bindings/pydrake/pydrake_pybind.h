@@ -4,6 +4,8 @@
 #include <type_traits>
 #include <utility>
 
+// TODO(#21572) Simplify this header to nanobind-only once pybind11 support is
+// removed from Drake.
 // Here we include a lot of the pybind11 (or nanobind) API, to ensure that all
 // code in pydrake sees the same definitions ("One Definition Rule") for
 // template types intended for specialization. Any headers with `type_caster<>`
