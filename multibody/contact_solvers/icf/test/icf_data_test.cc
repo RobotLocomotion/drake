@@ -42,6 +42,7 @@ GTEST_TEST(IcfData, ResizeAndAccessors) {
   const int num_couplers = 2;
   const int num_distance_constraints = 5;
   const int num_welds = 3;
+  const int num_joint_frictions = 6;
   const std::vector<int> gain_sizes = {3, 2};
   const std::vector<int> limit_sizes = {5, 4, 3};
   const std::vector<int> patch_sizes = {8, 6, 4, 2};
@@ -54,6 +55,7 @@ GTEST_TEST(IcfData, ResizeAndAccessors) {
                .num_couplers = num_couplers,
                .num_distance_constraints = num_distance_constraints,
                .num_welds = num_welds,
+               .num_joint_frictions = num_joint_frictions,
                .gain_sizes = gain_sizes,
                .limit_sizes = limit_sizes,
                .patch_sizes = patch_sizes,
@@ -83,6 +85,8 @@ GTEST_TEST(IcfData, ResizeAndAccessors) {
             num_distance_constraints);
   EXPECT_EQ(data.scratch().gain_constraints_data.num_constraints(),
             ssize(gain_sizes));
+  EXPECT_EQ(data.scratch().joint_friction_constraints_data.size(),
+            num_joint_frictions);
   EXPECT_EQ(data.scratch().limit_constraints_data.num_constraints(),
             ssize(limit_sizes));
   EXPECT_EQ(data.scratch().patch_constraints_data.num_constraints(),
@@ -113,6 +117,7 @@ GTEST_TEST(IcfData, LimitMallocOnResize) {
   const int num_couplers = 2;
   const int num_distance_constraints = 3;
   const int num_welds = 1;
+  const int num_joint_frictions = 2;
   const std::vector<int> gain_sizes = {3};
   const std::vector<int> limit_sizes = {4};
   const std::vector<int> patch_sizes = {5};
@@ -125,6 +130,7 @@ GTEST_TEST(IcfData, LimitMallocOnResize) {
                .num_couplers = num_couplers,
                .num_distance_constraints = num_distance_constraints,
                .num_welds = num_welds,
+               .num_joint_frictions = num_joint_frictions,
                .gain_sizes = gain_sizes,
                .limit_sizes = limit_sizes,
                .patch_sizes = patch_sizes,
@@ -149,6 +155,7 @@ GTEST_TEST(IcfData, LimitMallocOnResize) {
                  .num_couplers = num_couplers,
                  .num_distance_constraints = num_distance_constraints,
                  .num_welds = num_welds,
+                 .num_joint_frictions = num_joint_frictions,
                  .gain_sizes = gain_sizes,
                  .limit_sizes = limit_sizes,
                  .patch_sizes = patch_sizes,
@@ -174,6 +181,7 @@ GTEST_TEST(IcfData, AllocationsIndependentOfNumIslands) {
                  .num_couplers = 2,
                  .num_distance_constraints = 3,
                  .num_welds = 1,
+                 .num_joint_frictions = 2,
                  .gain_sizes = gain_sizes,
                  .limit_sizes = limit_sizes,
                  .patch_sizes = patch_sizes,
