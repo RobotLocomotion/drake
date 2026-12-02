@@ -13,8 +13,8 @@ def common_robotics_utilities_internal_repository(
         ToyotaResearchInstitute/common_robotics_utilities/CMakeLists.txt.ros2
         """,
         upgrade_type = "commit",
-        commit = "431c4b51e1d729ac90fe1110414d8d7c61873fb9",
-        sha256 = "f541db62c185fe20446bda240efd38cb729a2c34727a7eae23a174a297f06935",  # noqa
+        commit = "24852c82b25a8ecd8cca3b8ac79ab09eb7887b0e",
+        sha256 = "c2797d5edf39c59c0681cb190f1893f9a303e6729ea674368fcfae89ef0b50a2",  # noqa
         build_file = ":package.BUILD.bazel",
         patches = [
             ":patches/vendor.patch",
