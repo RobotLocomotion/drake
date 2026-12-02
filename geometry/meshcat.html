@@ -27,6 +27,122 @@
     // it is the last element in the stats.dom.children list
     stats.showPanel(stats.dom.children.length - 1)
     var viewer = new MeshCat.Viewer(document.getElementById("meshcat-pane"));
+
+    // Escaped names in paths (a Drake extension to upstream meshcat).
+    //
+    // We should consider upstreaming this to meshcat; it would make sense for
+    // meshcat to have the ability to handle slashes in node names.
+    //
+    // Drake escapes "/" and "\" within the names that make up a meshcat path,
+    // as "\/" and "\\" (see "Meshcat paths" in meshcat.h). The upstream viewer,
+    // however, splits a path on *every* "/" and uses each resulting name both
+    // as the key of a node in its scene tree and as the label of that node's
+    // folder in the controls. So we separate the two:
+    //
+    //  - Key: before the viewer sees a path, drakePathToMeshcat() rewrites each
+    //    escaped "/" as a look-alike character (and a literal look-alike as
+    //    "\" + look-alike); everything else, including "\\", is unchanged.
+    //    meshcatNameToDrake() inverts this exactly, so that paths reported back
+    //    to Drake (e.g., for mouse dragging) match the paths Drake sent.
+    //  - Label: SceneNode.add_child() (patched below) labels the folder with
+    //    the original, unescaped name (e.g., "a/b" or "back\slash").
+    //
+    // TODO(SeanCurtis-TRI): Remove this if the upstream viewer learns to
+    // respect escaped path separators itself.
+    const kSlashLookAlike = "∕";  // DIVISION SLASH.
+
+    // Converts a path from Drake into the form given to the upstream viewer.
+    function drakePathToMeshcat(path) {
+      let result = "";
+      for (let i = 0; i < path.length; ++i) {
+        const c = path[i];
+        if (c === "\\" && i + 1 < path.length) {
+          // An escaped character; only an escaped "/" changes.
+          const escaped = path[++i];
+          result += escaped === "/" ? kSlashLookAlike : "\\" + escaped;
+        } else if (c === kSlashLookAlike) {
+          result += "\\" + kSlashLookAlike;
+        } else {
+          result += c;
+        }
+      }
+      return result;
+    }
+
+    // Converts the name of a node in the upstream viewer's scene tree back into
+    // the escaped path segment that Drake used for it (inverts
+    // drakePathToMeshcat()).
+    function meshcatNameToDrake(name) {
+      let result = "";
+      for (let i = 0; i < name.length; ++i) {
+        const c = name[i];
+        if (c === "\\" && i + 1 < name.length) {
+          const escaped = name[++i];
+          result += escaped === kSlashLookAlike ? escaped : "\\" + escaped;
+        } else if (c === kSlashLookAlike) {
+          result += "\\/";
+        } else {
+          result += c;
+        }
+      }
+      return result;
+    }
+
+    // Converts the name of a node in the upstream viewer's scene tree into the
+    // original, unescaped name, for display.
+    function meshcatNameToLabel(name) {
+      let result = "";
+      for (let i = 0; i < name.length; ++i) {
+        const c = name[i];
+        if (c === "\\" && i + 1 < name.length) {
+          result += name[++i];
+        } else if (c === kSlashLookAlike) {
+          result += "/";
+        } else {
+          result += c;
+        }
+      }
+      return result;
+    }
+
+    // Label each node's folder with its unescaped name; this mirrors the
+    // upstream SceneNode.add_child() except for the folder's label. The folder
+    // labels of siblings must be unique. Names escaped by Drake always have
+    // distinct labels, but a hand-written path with a needless escape can
+    // produce a duplicate (e.g., "a\b" and "ab" both have the label "ab"); in
+    // that case, we append a numeric suffix (e.g., "ab (2)").
+    const SceneNode = viewer.scene_tree.constructor;
+    SceneNode.prototype.add_child = function(object) {
+      const base = meshcatNameToLabel(object.name);
+      let label = base;
+      for (let n = 2; this.folder.__folders[label] !== undefined; ++n) {
+        label = `${base} (${n})`;
+      }
+      const folder = this.folder.addFolder(label);
+      const child = new SceneNode(object, folder, this.on_update);
+      this.children[object.name] = child;
+      return child;
+    };
+
+    // Every command that carries a scene tree path (whether it arrives over the
+    // websocket, from a static html file, or from this page) goes through
+    // handle_command(); rewrite its paths on the way in. Note: this does not
+    // handle calling the APIs directly with paths with escaped slashes.
+    const meshcatHandleCommand = viewer.handle_command.bind(viewer);
+    viewer.handle_command = function(cmd) {
+      if (typeof cmd.path === "string") {
+        cmd.path = drakePathToMeshcat(cmd.path);
+      }
+      if (cmd.type === "set_animation" && Array.isArray(cmd.animations)) {
+        for (const animation of cmd.animations) {
+          if (typeof animation.path === "string") {
+            animation.path = drakePathToMeshcat(animation.path);
+          }
+        }
+      }
+      meshcatHandleCommand(cmd);
+    };
+
     viewer.animate = function() {
       viewer.animator.update();
       if (viewer.needs_render) {
@@ -136,13 +252,14 @@
       }
 
       // Reconstructs the absolute, meshcat, "/"-delimited path of `obj` (e.g.,
-      // /drake/visualizer/model/foo).
+      // /drake/visualizer/model/foo), with names escaped as Drake escapes them
+      // (see drakePathToMeshcat()).
       objectPath(obj) {
         const names = [];
         let node = obj;
         while (node && node !== this.viewer.scene) {
           if (node.name) {
-            names.push(node.name);
+            names.push(meshcatNameToDrake(node.name));
           }
           node = node.parent;
         }

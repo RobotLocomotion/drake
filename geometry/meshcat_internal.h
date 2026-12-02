@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "drake/common/drake_copyable.h"
@@ -76,8 +77,32 @@ original file has disappeared in the meantime.
     const MeshSource& mesh_source, std::string* gltf_contents,
     FileStorage* storage);
 
-/* Converts a geometry name into a meshcat path. So, a geometry named
-`my_scope::Mesh` becomes my_scope/Mesh.
+/* Escapes `name` so that it can be used as a single segment of a meshcat path:
+each "\" becomes "\\" and each "/" becomes "\/". For example, the name "a/b"
+becomes the segment "a\/b", which meshcat treats as a single element of the
+scene tree (and not "b" nested inside of "a"). See @ref meshcat_path. */
+std::string EscapeMeshcatPathSegment(std::string_view name);
+
+/* Reports if the character at `path[index]` is escaped, i.e., it is preceded
+by an odd number of consecutive "\" characters.
+@pre index < path.size(). */
+bool IsEscapedInMeshcatPath(std::string_view path, size_t index);
+
+/* Returns the index of the first "/" in `path` that is a path separator (i.e.,
+not escaped as "\/"), or std::string_view::npos if there is none. */
+size_t FindMeshcatPathSeparator(std::string_view path);
+
+/* Converts a SceneGraph name, scoped with "::" (e.g., "model\1::body/left"),
+into a relative meshcat path (e.g., "model\\1/body\/left") (note the escaped
+slashes).
+
+Note: This replaces all "::" pairs (found left to right), even if there are
+multiple instances in sequence, or it is at the beginning or end of a
+sequence. */
+std::string ScopedNameToMeshcatPath(std::string_view scoped_name);
+
+/* Converts a geometry name into a meshcat path using ScopedNameToMeshcatPath().
+So, a geometry named `my_scope::Mesh` becomes my_scope/Mesh.
 
 Note: This replaces all "::" pairs, even if there are multiple instances in
 sequence, or it is at the beginning or end of a sequence.

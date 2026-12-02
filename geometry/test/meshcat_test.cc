@@ -728,6 +728,39 @@ GTEST_TEST(MeshcatTest, SetTransformWithMatrix) {
   EXPECT_TRUE(CompareMatrices(actual_value, matrix));
 }
 
+// A "/" escaped as "\/" is part of a name, not a path separator.
+GTEST_TEST(MeshcatTest, EscapedSlashInPath) {
+  Meshcat meshcat;
+  meshcat.SetTransform(R"(test/a\/b)", RigidTransformd{});
+  EXPECT_TRUE(meshcat.HasPath(R"(test/a\/b)"));
+  EXPECT_TRUE(meshcat.HasPath(R"(/drake/test/a\/b)"));
+  // There is no element "a" with a child "b".
+  EXPECT_FALSE(meshcat.HasPath("test/a"));
+  EXPECT_FALSE(meshcat.HasPath("test/a/b"));
+  EXPECT_FALSE(meshcat.GetPackedTransform(R"(test/a\/b)").empty());
+
+  // Deleting a sibling whose name is a prefix doesn't affect the escaped name.
+  meshcat.SetTransform("test/a", RigidTransformd{});
+  meshcat.Delete("test/a");
+  EXPECT_TRUE(meshcat.HasPath(R"(test/a\/b)"));
+
+  // An escaped backslash does not escape a following slash.
+  meshcat.SetTransform(R"(test/c\\/d)", RigidTransformd{});
+  EXPECT_TRUE(meshcat.HasPath(R"(test/c\\)"));
+  EXPECT_TRUE(meshcat.HasPath(R"(test/c\\/d)"));
+
+  // A trailing escaped slash is part of the name and is not trimmed.
+  meshcat.SetTransform(R"(test/e\/)", RigidTransformd{});
+  EXPECT_TRUE(meshcat.HasPath(R"(test/e\/)"));
+  EXPECT_FALSE(meshcat.HasPath("test/e"));
+  // But an (unescaped) trailing separator is still trimmed.
+  EXPECT_TRUE(meshcat.HasPath(R"(test/a\/b/)"));
+
+  meshcat.Delete(R"(test/a\/b)");
+  EXPECT_FALSE(meshcat.HasPath(R"(test/a\/b)"));
+  EXPECT_TRUE(meshcat.HasPath(R"(test/e\/)"));
+}
+
 GTEST_TEST(MeshcatTest, Delete) {
   Meshcat meshcat;
   // Ok to delete an empty tree.

@@ -153,7 +153,7 @@ class SceneTreeElement {
     if (path.empty()) {
       return *this;
     }
-    auto loc = path.find_first_of("/");
+    auto loc = internal::FindMeshcatPathSeparator(path);
     std::string name(path.substr(0, loc));
     auto child = children_.find(name);
     // Create the child if it doesn't exist.
@@ -177,7 +177,7 @@ class SceneTreeElement {
     if (path.empty()) {
       return this;
     }
-    auto loc = path.find_first_of("/");
+    auto loc = internal::FindMeshcatPathSeparator(path);
     std::string name(path.substr(0, loc));
     auto child = children_.find(name);
     if (child == children_.end()) {
@@ -200,7 +200,7 @@ class SceneTreeElement {
       return;
     }
 
-    auto loc = path.find_first_of("/");
+    auto loc = internal::FindMeshcatPathSeparator(path);
     auto child = children_.find(std::string(path.substr(0, loc)));
     if (child == children_.end()) {
       return;
@@ -2561,7 +2561,9 @@ class Meshcat::Impl {
   // This function is a private utility for use within this class.
   std::string FullPath(std::string_view path) const {
     DRAKE_DEMAND(IsThread(main_thread_id_));
-    while (path.size() > 1 && path.back() == '/') {
+    // Remove trailing separators (but not a trailing escaped "\/").
+    while (path.size() > 1 && path.back() == '/' &&
+           !internal::IsEscapedInMeshcatPath(path, path.size() - 1)) {
       path.remove_suffix(1);
     }
     if (path.empty()) {

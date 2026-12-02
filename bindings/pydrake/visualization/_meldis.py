@@ -74,6 +74,26 @@ def _to_pose(position, quaternion):
     return RigidTransform(Quaternion(wxyz=quaternion), p=position)
 
 
+def _escape_meshcat_path_segment(name):
+    """Escapes `name` for use as a single segment of a meshcat path: each
+    backslash becomes two backslashes and each "/" becomes a backslash-escaped
+    "/". This matches how MeshcatVisualizer names elements of the scene tree.
+    """
+    # This should match the C++ logic in meshcat_internal.h (e.g.,
+    # EscapeMeshcatPathSegment() and related functions).
+    return name.replace("\\", "\\\\").replace("/", "\\/")
+
+
+def _scoped_name_to_meshcat_path(scoped_name):
+    """Converts a "::"-scoped name (e.g., "model::body") into a relative meshcat
+    path (e.g., "model/body"): the name is escaped and then each "::" becomes
+    "/".
+    """
+    # This should match the C++ logic in meshcat_internal.h (e.g.,
+    # ScopedNameToMeshcatPath() and related functions).
+    return _escape_meshcat_path_segment(scoped_name).replace("::", "/")
+
+
 class _Slider:
     """A slider with range [small-positive-value to 1.0]."""
 
@@ -352,7 +372,7 @@ class _ViewerApplet:
             if not self._should_accept_link(link.name):
                 continue
             robot_num = link.robot_num
-            link_name = link.name.replace("::", "/")
+            link_name = _scoped_name_to_meshcat_path(link.name)
             link_path = f"{self._path}/{robot_num}/{link_name}"
             for j, geom in enumerate(link.geom):
                 geom_path = f"{link_path}/{j}"
@@ -373,7 +393,7 @@ class _ViewerApplet:
         for i in range(message.num_links):
             if not self._should_accept_link(message.link_name[i]):
                 continue
-            link_name = message.link_name[i].replace("::", "/")
+            link_name = _scoped_name_to_meshcat_path(message.link_name[i])
             robot_num = message.robot_num[i]
             link_path = f"{self._path}/{robot_num}/{link_name}"
             pose = _to_pose(message.position[i], message.quaternion[i])
@@ -410,11 +430,11 @@ class _ViewerApplet:
 
     def on_viewer_draw_deformable(self, message):
         """Handler for lcmt_viewer_link_data."""
-        link_name = message.name
+        link_name = _escape_meshcat_path_segment(message.name)
         robot = message.robot_num
         link_path = f"{self._path}/{robot}/{link_name}"
         for i, geom in enumerate(message.geom):
-            geom_name = geom.string_data
+            geom_name = _escape_meshcat_path_segment(geom.string_data)
             geom_path = f"{link_path}/{geom_name}"
             vertices, faces, rgba, pose = self._convert_deformable_geom(geom)
             self._meshcat.SetTriangleMesh(
@@ -788,7 +808,7 @@ class _DrawFrameApplet:
         self._channel_link_map[channel] = link_names
 
         for i in range(message.num_links):
-            link_name = message.link_name[i].replace("::", "/")
+            link_name = _scoped_name_to_meshcat_path(message.link_name[i])
             link_path = f"{channel_path}/{link_name}"
             self._add_meshcat_triad(
                 path=link_path,

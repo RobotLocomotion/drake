@@ -3668,12 +3668,22 @@ working directory. - The "working directory" is fixed to be "/drake"
 in the current implementation. So any relative path "foo" will be
 treated as "/drake/foo". - Delete("/foo") will remove all objects,
 transforms, and properties in "/foo" and its children from the scene
-tree. - Delete() is equivalent to Delete("") or Delete("/drake/"). -
-SetObject("/foo", ...) places the object at "/foo/<object>", where
-"<object>" is a hard-coded suffix used for all objects. You can use
-the Delete("/foo/<object>") to delete the object only (and not the
-children of "/foo") and must use SetProperty("/foo/<object>", ...) to
-change object-specific properties.
+tree. - A "/" preceded by a backslash (i.e., ``\/``) is part of an
+element's name and is *not* a path separator. A literal backslash in a
+name is written as two backslashes. For example, the path
+``/foo/a\/b`` refers to an element named ``a/b`` that is a child of
+"/foo"; it is *not* the element "b" nested inside of "/foo/a".
+MeshcatVisualizer uses this escaping for the names of frames and
+geometries that contain "/" or backslash characters. In the browser's
+scene tree, such a name is displayed as it was originally written,
+without the escaping backslashes (e.g., the path ``/foo/a\/b`` is
+displayed as "a/b" within "foo"). - Delete() is equivalent to
+Delete("") or Delete("/drake/"). - SetObject("/foo", ...) places the
+object at "/foo/<object>", where "<object>" is a hard-coded suffix
+used for all objects. You can use the Delete("/foo/<object>") to
+delete the object only (and not the children of "/foo") and must use
+SetProperty("/foo/<object>", ...) to change object-specific
+properties.
 
 The root directory contains a number of elements that are set up
 automatically in the browser. These include "/Background", "/Lights",
