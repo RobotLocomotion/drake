@@ -329,6 +329,43 @@ class TestMeldis(unittest.TestCase):
             # The link always exists after a DRAW.
             self.assertTrue(meshcat.HasPath(link_path))
 
+    def test_viewer_applet_slash_in_name(self):
+        """Meldis places a link whose name contains "/" at the same path that
+        MeshcatVisualizer would: the "/" is replaced by "\u233f" so that the
+        link is a single node in the scene tree.
+        """
+        dut = mut.Meldis()
+        meshcat = dut.meshcat
+        lcm = dut._lcm
+        builder = DiagramBuilder()
+        plant, scene_graph = AddMultibodyPlantSceneGraph(builder, 0.0)
+        Parser(plant=plant).AddModelsFromString(
+            """<?xml version="1.0"?>
+            <sdf version="1.7">
+              <model name="m">
+                <link name="a/b">
+                  <visual name="v">
+                    <geometry><box><size>1 1 1</size></box></geometry>
+                  </visual>
+                </link>
+              </model>
+            </sdf>""",
+            "sdf",
+        )
+        plant.Finalize()
+        DrakeVisualizer.AddToBuilder(
+            builder=builder,
+            scene_graph=scene_graph,
+            params=DrakeVisualizerParams(),
+            lcm=lcm,
+        )
+        diagram = builder.Build()
+        diagram.ForcedPublish(diagram.CreateDefaultContext())
+        lcm.HandleSubscriptions(timeout_millis=0)
+        dut._invoke_subscriptions()
+        self.assertTrue(meshcat.HasPath("/DRAKE_VIEWER/2/plant/m/a\u233fb/0"))
+        self.assertFalse(meshcat.HasPath("/DRAKE_VIEWER/2/plant/m/a/b"))
+
     def test_geometry_file_hasher(self):
         """Checks _GeometryFileHasher's detection of changes to files."""
 
@@ -822,7 +859,8 @@ Kd 1 1 0
         q_wxyz = [1.0, 0.0, 0.0, 0.0]
         geom0.quaternion = q_wxyz
         geom0.color = [0.9, 0.9, 0.9, 1.0]
-        geom0.string_data = "tetrahedron"
+        # A scoped geometry name, with a "/" in it, to check its meshcat path.
+        geom0.string_data = "model::tetra/hedron"
         geom0.float_data = [
             # 4 vertices and 4 triangles
             4.0, 4.0,
@@ -876,6 +914,12 @@ Kd 1 1 0
         self.assertEqual(dut.meshcat.HasPath(meshcat_default), True)
         self.assertEqual(dut.meshcat.HasPath(meshcat_proximity), True)
         self.assertEqual(dut.meshcat.HasPath(meshcat_illustration), True)
+
+        # The geometry is placed the same way MeshcatVisualizer places it:
+        # "::" becomes "/", and a "/" within a name becomes "\u233f".
+        self.assertTrue(
+            dut.meshcat.HasPath(f"{meshcat_default}/model/tetra\u233fhedron")
+        )
 
     def test_point_cloud(self):
         """Checks that _PointCloudApplet doesn't crash when receiving point

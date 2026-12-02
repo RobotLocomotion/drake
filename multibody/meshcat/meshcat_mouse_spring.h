@@ -38,6 +38,13 @@ There are three ways to enable mouse dragging in a simulation:
 If mouse dragging is enabled, the plant's applied-spatial-force input port must
 be otherwise unused.
 
+A body can be dragged only if its path in Meshcat is unique. Because each "/" in
+a name is replaced with "⌿" in Meshcat paths (see geometry::MeshcatVisualizer),
+bodies whose names differ only by "/" versus "⌿" (e.g., "finger/left" and
+"finger⌿left" in the same model instance) collide on the same path. None of the
+colliding bodies can be dragged, and a warning is logged when this system is
+constructed.
+
 This system reads the drag state from Meshcat (see
 geometry::Meshcat::GetVirtualSpringKinematics()) and outputs a corresponding
 ExternallyAppliedSpatialForce on the dragged body. Connecting that
@@ -168,7 +175,9 @@ class MeshcatMouseSpring final : public systems::LeafSystem<double> {
  private:
   friend class MeshcatMouseSpringTester;
 
-  // Builds the map from each body's scoped Meshcat-path segment to its index.
+  // Builds the map from each body's Meshcat scene-tree node names to its index.
+  // Bodies whose names produce the same path are omitted (with a warning),
+  // because a drag on that path can't identify which body was meant.
   void BuildPathToBodyMap(const geometry::SceneGraph<double>& scene_graph);
 
   // Returns the spring force produced by the given drag state, or an empty
@@ -190,12 +199,13 @@ class MeshcatMouseSpring final : public systems::LeafSystem<double> {
   const double stiffness_;
   const double max_displacement_;
 
-  // Maps each (non-world) body's scoped frame name as it appears in the Meshcat
-  // scene tree (e.g. "my_model/my_body", or just "my_body" for the default
-  // model instance) to that body's index. The leading "/drake/<prefix>/" and
-  // any trailing geometry path are matched separately, so this is independent
-  // of the visualizer prefix.
-  std::map<std::string, BodyIndex> path_to_body_;
+  // Maps each (non-world) body's scoped frame name, as the sequence of Meshcat
+  // scene-tree node names that MeshcatVisualizer uses for it (e.g.,
+  // {"my_model", "my_body"}, or just {"my_body"} for the default model
+  // instance), to that body's index. The leading "/drake/<prefix>" and any
+  // trailing geometry path are matched separately, so this is independent of
+  // the visualizer prefix. Paths shared by multiple bodies are omitted.
+  std::map<std::vector<std::string>, BodyIndex> path_to_body_;
 
   systems::InputPortIndex body_poses_input_port_;
   systems::InputPortIndex body_spatial_velocities_input_port_;
@@ -204,13 +214,14 @@ class MeshcatMouseSpring final : public systems::LeafSystem<double> {
 
 namespace internal {
 
-/* Returns the index of the MultibodyPlant body whose stored Meshcat scene-tree
-path segment matches `path`, or std::nullopt if none matches. `path_to_body`
-maps each body's scoped path segment (e.g. "model/body", or just "body" for the
-default and world model instances) to its index. Exposed for testing; see the
-.cc for the exact matching rules. */
+/* Returns the index of the MultibodyPlant body whose Meshcat scene-tree node
+names appear (contiguously) in the Meshcat `path`, or std::nullopt if none
+match. `path_to_body` maps each body's node names (e.g., {"model", "body"}, or
+just {"body"} for the default and world model instances) to its index. When
+more than one body matches, the one with the most node names wins. Exposed for
+testing; see the .cc for details. */
 std::optional<BodyIndex> FindBodyForPath(
-    const std::map<std::string, BodyIndex>& path_to_body,
+    const std::map<std::vector<std::string>, BodyIndex>& path_to_body,
     const std::string& path);
 
 }  // namespace internal

@@ -20,6 +20,7 @@
 #include "drake/geometry/drake_visualizer.h"
 #include "drake/geometry/meshcat.h"
 #include "drake/geometry/meshcat_animation.h"
+#include "drake/geometry/meshcat_path_internal.h"
 #include "drake/geometry/meshcat_point_cloud_visualizer.h"
 #include "drake/geometry/meshcat_visualizer.h"
 
@@ -571,6 +572,25 @@ void DefineMeshcatVisualizerSurfaceData(py::module_ m) {
   DefCopyAndDeepCopy(&cls);
 }
 
+void DefineDrakeMeshcatPath(py::module_ m) {
+  // Internal class bound privately so meldis can share path functionality.
+  using Class = geometry::internal::DrakeMeshcatPath;
+  constexpr char doc_internal[] = "(internal use only)";
+  class_<Class> cls(m, "_DrakeMeshcatPath", doc_internal);
+  cls  // BR
+      .def(py::init<>(), doc_internal)
+      .def_static("FromMeshcatPath", &Class::FromMeshcatPath,
+          py::arg("meshcat_path"), doc_internal)
+      .def_static("FromScopedName", &Class::FromScopedName,
+          py::arg("scoped_name"), doc_internal)
+      .def("AppendName", &Class::AppendName, py::arg("name"),
+          py::rv_policy::reference_internal, doc_internal)
+      .def("AppendScopedName", &Class::AppendScopedName, py::arg("scoped_name"),
+          py::rv_policy::reference_internal, doc_internal)
+      .def("ToString", &Class::ToString, doc_internal);
+  DefCopyAndDeepCopy(&cls);
+}
+
 }  // namespace
 
 void DefineGeometryVisualizers(py::module_ m) {
@@ -583,6 +603,7 @@ void DefineGeometryVisualizers(py::module_ m) {
   DefineMeshcatVisualizerParams(m);
   DefineMeshcatVisualizerSurfaceData(m);
   DefineMeshcatAnimation(m);
+  DefineDrakeMeshcatPath(m);
   DefineMeshcat(m);
   type_visit(
       [m](auto dummy) {

@@ -43,6 +43,12 @@ GeometryIds) but is stable during a simulation. The most common use of
 this system is to connect its input port to the contact results output
 port of a MultibodyPlant.
 
+Each contact pair is placed in Meshcat at a path named for the two
+bodies. As with geometry∷MeshcatVisualizer, any "/" *within* a body
+name is replaced with "⌿" (U+233F APL FUNCTIONAL SYMBOL SLASH BAR).
+Users should avoid using the "⌿" character in the names of model
+instances, bodies, frames, or geometries.
+
 .. pydrake_system::
 
     name: ContactVisualizer
@@ -413,6 +419,13 @@ connect its ports by hand.
 
 If mouse dragging is enabled, the plant's applied-spatial-force input
 port must be otherwise unused.
+
+A body can be dragged only if its path in Meshcat is unique. Because
+each "/" in a name is replaced with "⌿" in Meshcat paths (see
+geometry∷MeshcatVisualizer), bodies whose names differ only by "/"
+versus "⌿" (e.g., "finger/left" and "finger⌿left" in the same model
+instance) collide on the same path. None of the colliding bodies can
+be dragged, and a warning is logged when this system is constructed.
 
 This system reads the drag state from Meshcat (see
 geometry∷Meshcat∷GetVirtualSpringKinematics()) and outputs a
