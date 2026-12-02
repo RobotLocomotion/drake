@@ -296,7 +296,7 @@ bazel_dep(
 
 bazel_dep(
     name = "ruff_prebuilt",
-    version = "0.16.0.1",
+    version = "0.17.6.1",
     dev_dependency = True,
     repo_name = "ruff",
 )
