@@ -149,10 +149,10 @@ TEST_F(MeshcatMouseSpringTest, DragBall) {
 }
 
 // Body identification: a dragged Meshcat path resolves to the plant body whose
-// scoped scene-tree name it contains, delimited by '/' (or the end of the path)
-// on both sides. This exercises the full pipeline (SceneGraph frame names ->
-// path map -> matching) via CalcForces, covering prefix independence, the
-// longest-match preference, a trailing slash, and a variety of non-matches.
+// scoped scene-tree node names appear, as whole node names, in the path. This
+// exercises the full pipeline (SceneGraph frame names -> path map -> matching)
+// via CalcForces, covering prefix independence, the longest-match preference,
+// a trailing slash, and a variety of non-matches.
 TEST_F(MeshcatMouseSpringTest, DragScopedBodyAnyPrefix) {
   struct Case {
     std::string path;
@@ -171,19 +171,18 @@ TEST_F(MeshcatMouseSpringTest, DragScopedBodyAnyPrefix) {
       // The prefix is irrelevant, even one that no Drake code would produce.
       {"/some/external/viewer/robot/link", link_->index()},
 
-      // A trailing '/' still delimits the segment (not a path we expect to
-      // receive, but the match should succeed).
+      // A trailing '/' is ignored (not a path we expect to receive, but the
+      // match should succeed).
       {"/drake/foo/ball/", ball_->index()},
 
       // Longest-match preference: "/robot/ball" contains both "ball" and the
-      // more-specific "robot/ball"; the longer segment wins.
+      // more-specific "robot/ball"; the match with more node names wins.
       {"/drake/foo/robot/ball", robot_ball_->index()},
       // A different model instance ("robot2") doesn't match "robot/ball", so
       // only the default-instance "ball" matches.
       {"/drake/foo/robot2/ball", ball_->index()},
 
-      // No substring matching: the stored segment must be bounded by '/' (or
-      // the end of the path) on both sides.
+      // No substring matching: node names must match in their entirety.
       {"/drake/foo/robot/link2", std::nullopt},      // "link2" != "link".
       {"/drake/foo/some_robot/link", std::nullopt},  // "some_robot" != "robot".
       {"/drake/foo/not_a_body", std::nullopt},
@@ -347,9 +346,59 @@ GTEST_TEST(MeshcatMouseSpringLoopTest, DragShadowBody) {
       primary.default_mass() * kStiffness * (target - anchor), 1e-12));
 }
 
-// When a shorter segment ("body") and a longer, more-specific one ("m1/body")
-// both match a path, the longest wins.
-GTEST_TEST(FindBodyForPathTest, PrefersLongestSegment) {
+// A "/" in a body name is replaced by "⌿" (U+233F) in its Meshcat path (as
+// MeshcatVisualizer does), so body "a/b" is identified by the single node name
+// "a⌿b", and is not confused with body "a".
+GTEST_TEST(MeshcatMouseSpringLoopTest, DragBodyWithSlashInName) {
+  SceneGraph<double> scene_graph;
+  MultibodyPlant<double> plant(0.0);
+  plant.RegisterAsSourceForSceneGraph(&scene_graph);
+  const RigidBody<double>& body_a = plant.AddRigidBody(
+      "a", SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1));
+  const RigidBody<double>& body_ab = plant.AddRigidBody(
+      "a/b", SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1));
+  plant.Finalize();
+
+  MeshcatMouseSpring spring(geometry::GetTestEnvironmentMeshcat(), &plant,
+                            scene_graph);
+  const std::vector<RigidTransformd> poses(plant.num_bodies(),
+                                           RigidTransformd::Identity());
+  const std::vector<SpatialVelocity<double>> velocities(
+      plant.num_bodies(), SpatialVelocity<double>::Zero());
+
+  struct Case {
+    std::string path;
+    std::optional<BodyIndex> expected;
+  };
+  const std::vector<Case> cases = {
+      {"/drake/illustration/a⌿b/box", body_ab.index()},
+      {"/drake/illustration/a/box⌿1", body_a.index()},
+      // The path with a literal "/" doesn't refer to "a/b"; it is a geometry
+      // "b" of body "a".
+      {"/drake/illustration/a/b", body_a.index()},
+      // A replaced "/" never separates node names, so "x⌿a" is not "a".
+      {"/drake/illustration/x⌿a/box", std::nullopt},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.path);
+    const Meshcat::VirtualSpringKinematics drag{
+        .path = c.path,
+        .body_point_in_world = Vector3d::Zero(),
+        .target_point_in_world = Vector3d::UnitZ()};
+    const auto forces = MeshcatMouseSpringTester::CalcAppliedSpatialForce(
+        spring, drag, poses, velocities);
+    if (c.expected.has_value()) {
+      ASSERT_EQ(forces.size(), 1);
+      EXPECT_EQ(forces[0].body_index, *c.expected);
+    } else {
+      EXPECT_TRUE(forces.empty());
+    }
+  }
+}
+
+// When a body with fewer node names ("body") and a more-specific one with more
+// node names ("m1/body") both match a path, the one with more node names wins.
+GTEST_TEST(FindBodyForPathTest, PrefersMostNodeNames) {
   const BodyIndex unscoped(1);
   const BodyIndex scoped(2);
   const std::map<std::string, BodyIndex> path_to_body = {
@@ -360,10 +409,10 @@ GTEST_TEST(FindBodyForPathTest, PrefersLongestSegment) {
   // Both "body" and "m1/body" match here; the longer one is chosen.
   EXPECT_EQ(internal::FindBodyForPath(path_to_body, "/drake/foo/m1/body"),
             scoped);
-  // Only the shorter segment is present here.
+  // Only "body" is present here.
   EXPECT_EQ(internal::FindBodyForPath(path_to_body, "/drake/foo/body"),
             unscoped);
-  // Neither segment matches here.
+  // Neither body matches here.
   EXPECT_EQ(internal::FindBodyForPath(path_to_body, "/drake/foo/m1"),
             std::nullopt);
 }

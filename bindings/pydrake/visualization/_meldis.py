@@ -40,6 +40,7 @@ from pydrake.geometry import (
     Sphere,
     SurfaceTriangle,
     TriangleSurfaceMesh,
+    _DrakeMeshcatPath,
 )
 from pydrake.lcm import (
     DrakeLcm,
@@ -351,11 +352,13 @@ class _ViewerApplet:
         for link in message.link:
             if not self._should_accept_link(link.name):
                 continue
-            robot_num = link.robot_num
-            link_name = link.name.replace("::", "/")
-            link_path = f"{self._path}/{robot_num}/{link_name}"
+            link_path = self._link_path(link.robot_num, link.name)
             for j, geom in enumerate(link.geom):
-                geom_path = f"{link_path}/{j}"
+                geom_path = (
+                    _DrakeMeshcatPath.FromMeshcatPath(link_path)
+                    .AppendName(str(j))
+                    .ToString()
+                )
                 shape, rgba, pose = self._convert_geom(geom)
                 if shape is None:
                     continue
@@ -373,9 +376,9 @@ class _ViewerApplet:
         for i in range(message.num_links):
             if not self._should_accept_link(message.link_name[i]):
                 continue
-            link_name = message.link_name[i].replace("::", "/")
-            robot_num = message.robot_num[i]
-            link_path = f"{self._path}/{robot_num}/{link_name}"
+            link_path = self._link_path(
+                message.robot_num[i], message.link_name[i]
+            )
             pose = _to_pose(message.position[i], message.quaternion[i])
             self._meshcat.SetTransform(path=link_path, X_ParentPath=pose)
         self._meshcat.SetSimulationTime(sim_time=message.timestamp * 1e-3)
@@ -410,20 +413,41 @@ class _ViewerApplet:
 
     def on_viewer_draw_deformable(self, message):
         """Handler for lcmt_viewer_link_data."""
-        link_name = message.name
-        robot = message.robot_num
-        link_path = f"{self._path}/{robot}/{link_name}"
+        link_path = (
+            _DrakeMeshcatPath.FromMeshcatPath(self._path)
+            .AppendName(str(message.robot_num))
+            .AppendName(message.name)
+        )
         for i, geom in enumerate(message.geom):
-            geom_name = geom.string_data
-            geom_path = f"{link_path}/{geom_name}"
+            # The geometry name is a (possibly "::"-scoped) SceneGraph name;
+            # this matches how MeshcatVisualizer places deformable geometries.
+            geom_path = (
+                copy.copy(link_path)
+                .AppendScopedName(geom.string_data)
+                .ToString()
+            )
             vertices, faces, rgba, pose = self._convert_deformable_geom(geom)
             self._meshcat.SetTriangleMesh(
                 path=geom_path, vertices=vertices, faces=faces, rgba=rgba
             )
-            self._meshcat.SetTransform(path=link_path, X_ParentPath=pose)
+            self._meshcat.SetTransform(
+                path=link_path.ToString(), X_ParentPath=pose
+            )
         if self._waiting_for_first_draw_message:
             self._waiting_for_first_draw_message = False
             self._set_visible(True)
+
+    def _link_path(self, robot_num, scoped_link_name):
+        """Returns the meshcat path for the given rigid link. It matches the
+        path that MeshcatVisualizer would use for the link's frame (modulo the
+        prefix and robot_num).
+        """
+        return (
+            _DrakeMeshcatPath.FromMeshcatPath(self._path)
+            .AppendName(str(robot_num))
+            .AppendScopedName(scoped_link_name)
+            .ToString()
+        )
 
     def _set_visible(self, value):
         self._meshcat.SetProperty(self._path, property="visible", value=value)
@@ -788,8 +812,11 @@ class _DrawFrameApplet:
         self._channel_link_map[channel] = link_names
 
         for i in range(message.num_links):
-            link_name = message.link_name[i].replace("::", "/")
-            link_path = f"{channel_path}/{link_name}"
+            link_path = (
+                _DrakeMeshcatPath.FromMeshcatPath(channel_path)
+                .AppendScopedName(message.link_name[i])
+                .ToString()
+            )
             self._add_meshcat_triad(
                 path=link_path,
                 X_PT=_to_pose(message.position[i], message.quaternion[i]),

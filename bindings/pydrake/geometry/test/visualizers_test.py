@@ -506,6 +506,24 @@ class TestGeometryVisualizers(unittest.TestCase):
         meshcat = mut.Meshcat()
         meshcat.SetAnimation(animation)
 
+    def test_drake_meshcat_path(self):
+        """Smoke test of the private _DrakeMeshcatPath binding."""
+        dut_cls = mut._DrakeMeshcatPath
+        self.assertEqual(dut_cls().ToString(), "")
+        self.assertEqual(dut_cls().AppendName(name="a/b").ToString(), "a⌿b")
+        self.assertEqual(
+            dut_cls.FromScopedName(scoped_name="m::a/b").ToString(),
+            "m/a⌿b",
+        )
+        dut = dut_cls.FromMeshcatPath(meshcat_path="/drake//prefix/")
+        self.assertEqual(dut.ToString(), "/drake/prefix")
+        # The Append methods return the same object, to allow chaining.
+        self.assertIs(dut.AppendName(name="1"), dut)
+        self.assertIs(dut.AppendScopedName(scoped_name="m::b/c"), dut)
+        self.assertEqual(dut.ToString(), "/drake/prefix/1/m/b⌿c")
+        copy.copy(dut)
+        copy.deepcopy(dut)
+
     @numpy_compare.check_nonsymbolic_types
     def test_meshcat_visualizer(self, T):
         meshcat = mut.Meshcat()
