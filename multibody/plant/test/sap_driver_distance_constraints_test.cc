@@ -68,6 +68,9 @@ struct TestConfig {
   std::string description;
   bool bodyA_anchored{};
   bool hard_constraint{};
+  // If true, body A is the world body itself (rather than a body welded to
+  // it); bodyA_anchored is ignored.
+  bool bodyA_is_world{};
 };
 
 // This provides the suffix for each test parameter: the test config
@@ -84,10 +87,12 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
   // Makes the model described in the fixture's documentation.
   // @param[in] anchor_bodyA If true, body A will be anchored to the world.
   // Otherwise body A has 6 DOFs as body B does.
+  // @param[in] bodyA_is_world If true, body A is the world body itself.
   // @param[in] use_hard_constraint_defaults If true, it uses the
   // MultibodyPlant::AddDistanceConstraint() defaults for a hard constraint with
   // no dissipation.
-  void MakeModel(bool anchor_bodyA, bool use_hard_constraint_defaults) {
+  void MakeModel(bool anchor_bodyA, bool use_hard_constraint_defaults,
+                 bool bodyA_is_world = false) {
     plant_.set_discrete_contact_approximation(
         DiscreteContactApproximation::kSap);
 
@@ -98,9 +103,10 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
     const SpatialInertia<double> M_BBcm =
         SpatialInertia<double>::SolidSphereWithMass(mass, radius);
 
-    bodyA_ = &plant_.AddRigidBody("A", M_BBcm);
+    bodyA_ = bodyA_is_world ? &plant_.world_body()
+                            : &plant_.AddRigidBody("A", M_BBcm);
     bodyB_ = &plant_.AddRigidBody("B", M_BBcm);
-    if (anchor_bodyA) {
+    if (anchor_bodyA && !bodyA_is_world) {
       plant_.WeldFrames(plant_.world_frame(), bodyA_->body_frame());
     }
 
@@ -149,9 +155,12 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
 TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   const TestConfig& config = GetParam();
 
-  MakeModel(config.bodyA_anchored, config.hard_constraint);
+  MakeModel(config.bodyA_anchored, config.hard_constraint,
+            config.bodyA_is_world);
 
-  const int expected_num_velocities = config.bodyA_anchored ? 6 : 12;
+  // Body A has no DOFs if it is anchored to the world or is the world.
+  const bool bodyA_has_dofs = !config.bodyA_anchored && !config.bodyA_is_world;
+  const int expected_num_velocities = bodyA_has_dofs ? 12 : 6;
   EXPECT_EQ(plant_.num_velocities(), expected_num_velocities);
 
   // Place Bo at known distance from Ao; this does *not* satisfy the
@@ -176,11 +185,13 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   // Verify it is a SapHolonomicConstraint as expected.
   ASSERT_NE(constraint, nullptr);
 
-  // One clique if body A is anchored, two if not.
-  const int expected_num_cliques = config.bodyA_anchored ? 1 : 2;
+  // One clique if body A has no DOFs, two if it does.
+  const int expected_num_cliques = bodyA_has_dofs ? 2 : 1;
   EXPECT_EQ(constraint->num_cliques(), expected_num_cliques);
   if (expected_num_cliques == 1) {
-    EXPECT_EQ(constraint->first_clique(), 1);  // i.e. body B's tree
+    // Body B's tree. An anchored body A forms tree 0 (with no DOFs), while
+    // the world body is in no tree.
+    EXPECT_EQ(constraint->first_clique(), config.bodyA_is_world ? 0 : 1);
     EXPECT_THROW(constraint->second_clique(), std::exception);
   } else {
     EXPECT_EQ(constraint->first_clique(), 0);
@@ -249,6 +260,9 @@ std::vector<TestConfig> MakeTestCases() {
       {.description = "TwoCliquesWithDefaultValues",
        .bodyA_anchored = false,
        .hard_constraint = true},
+      {.description = "WorldBodyA",
+       .hard_constraint = false,
+       .bodyA_is_world = true},
   };
 }
 
