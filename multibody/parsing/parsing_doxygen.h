@@ -1628,7 +1628,8 @@ This tag has equivalent semantics to those of the native URDF <mimic> tag. If
 specified by the `joint` attribute, the two joints are constrained to enforce
 the relation: `q0 = multiplier * q1 + offset`. The units of `multiplier` and
 `offset` depend on the type of joints specified. This tag only supports single
-degree of freedom joints that exist in the same model instance.
+degree of freedom joints that exist in the same model instance. It is an error
+for either joint to be a weld.
 
 Drake also parses the official SDFormat 1.11+ `//joint/axis/mimic` and
 `//joint/axis2/mimic` elements (see

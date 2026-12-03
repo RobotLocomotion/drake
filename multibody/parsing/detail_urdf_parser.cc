@@ -854,6 +854,14 @@ void UrdfParser::ParseMimicTag(XMLElement* node) {
     return;
   }
 
+  if (joint0.num_velocities() == 0) {
+    Error(*mimic_node,
+          fmt::format("Joint '{}' is a weld with no dofs, so it cannot mimic "
+                      "joint '{}'.",
+                      name, joint_to_mimic));
+    return;
+  }
+
   if (joint0.num_velocities() != 1) {
     // The URDF documentation is ambiguous as to whether multi-dof joints
     // are supported by the mimic tag. So we only raise a warning, not an

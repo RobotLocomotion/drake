@@ -605,9 +605,9 @@ TEST_F(UrdfParserTest, MimicOnlyOneDOFJoint) {
     </robot>)""",
                                    ""),
             std::nullopt);
-  EXPECT_THAT(TakeWarning(),
-              MatchesRegex(".*Drake only supports the mimic element for "
-                           "single-dof joints.*"));
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*Joint 'joint1' is a weld with no dofs, so it "
+                           "cannot mimic joint 'joint0'.*"));
 }
 
 TEST_F(UrdfParserTest, MimicFloatingJoint) {

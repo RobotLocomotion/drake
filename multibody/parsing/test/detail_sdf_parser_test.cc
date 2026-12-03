@@ -2979,9 +2979,11 @@ TEST_F(SdfParserTest, MimicOnlyOneDOFJoint) {
         <drake:mimic joint='joint_AB' multiplier='1' offset='0.5' />
       </joint>
     </model>)""");
-  EXPECT_THAT(TakeWarning(),
-              MatchesRegex(".*Drake only supports the drake:mimic element for "
-                           "single-dof joints.*"));
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*Joint 'joint_AC' drake:mimic element names the "
+                           "axis of the follower joint 'joint_AC', but that "
+                           "joint has 0 dofs.*"));
+  EXPECT_EQ(plant_.num_coupler_constraints(), 0);
 }
 
 // Verify error when no model is found.

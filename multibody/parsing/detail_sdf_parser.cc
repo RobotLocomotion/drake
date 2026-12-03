@@ -1310,10 +1310,6 @@ struct MimicAxes {
   // can name a joint in a nested model (e.g., "inner::leader"). SDFormat
   // allows that; the custom drake:mimic tag does not.
   bool scoped_leader_name{false};
-  // Whether naming an axis that its joint does not have (e.g., the `axis2` of
-  // a revolute joint, or any axis of a weld) is an error. The SDFormat mimic
-  // elements are strict, but drake:mimic keeps its older, lenient behavior.
-  bool axes_must_exist{false};
 };
 
 // Helper method to add a coupler constraint from a mimic specification.
@@ -1349,25 +1345,23 @@ bool AddMimicCouplerConstraint(
 
   // A mimic must name an axis that its joint has. (libsdformat loads an axis2
   // on any joint type, so this can't be left to the XML schema.)
-  if (axes.axes_must_exist) {
-    const auto axis_exists = [&](const char* role, const Joint<double>& joint,
-                                 int axis_index) {
-      if (axis_index < joint.num_velocities()) {
-        return true;
-      }
-      diagnostic.Error(
-          mimic_node,
-          fmt::format("Joint '{}' {} element names the {} of the {} joint "
-                      "'{}', but that joint has {} dofs.",
-                      joint_spec.Name(), mimic_tag,
-                      axis_index == 0 ? "axis" : "axis2", role, joint.name(),
-                      joint.num_velocities()));
-      return false;
-    };
-    if (!axis_exists("follower", joint0, axes.follower) ||
-        !axis_exists("leader", joint1, axes.leader)) {
-      return false;
+  const auto axis_exists = [&](const char* role, const Joint<double>& joint,
+                               int axis_index) {
+    if (axis_index < joint.num_velocities()) {
+      return true;
     }
+    diagnostic.Error(
+        mimic_node,
+        fmt::format("Joint '{}' {} element names the {} of the {} joint "
+                    "'{}', but that joint has {} dofs.",
+                    joint_spec.Name(), mimic_tag,
+                    axis_index == 0 ? "axis" : "axis2", role, joint.name(),
+                    joint.num_velocities()));
+    return false;
+  };
+  if (!axis_exists("follower", joint0, axes.follower) ||
+      !axis_exists("leader", joint1, axes.leader)) {
+    return false;
   }
 
   // An axis can't mimic itself. (A universal joint's first axis can mimic its
@@ -1441,8 +1435,7 @@ bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
     const int leader_axis_index = item.constraint.Axis() == "axis2" ? 1 : 0;
     const MimicAxes axes{.follower = item.follower_axis_index,
                          .leader = leader_axis_index,
-                         .scoped_leader_name = true,
-                         .axes_must_exist = true};
+                         .scoped_leader_name = true};
     if (!AddMimicCouplerConstraint(diagnostic, item.node, "mimic", joint_spec,
                                    item.constraint.Joint(), axes, gear_ratio,
                                    delta_q, model_instance, plant)) {
