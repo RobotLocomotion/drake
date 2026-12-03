@@ -1,4 +1,4 @@
-load("@crates//:defs.bzl", _all_crate_deps = "all_crate_deps")
+load("@crates//clarabel_c:data.bzl", _all_crate_deps = "all_crate_deps")
 load("@rules_rust//rust/private:providers.bzl", "CrateInfo")
 load("//tools/install:install.bzl", "InstallInfo")
 

@@ -428,6 +428,8 @@ crate = use_extension("@rules_rs//rs:extensions.bzl", "crate")
 crate.from_cargo(
     cargo_lock = "@crate_licenses//:Cargo.lock",
     cargo_toml = "@crate_licenses//:Cargo.toml",
+    incompatible_no_root_alias_targets = True,
+    incompatible_no_root_crate_data = True,
     platform_triples = [
         "aarch64-apple-darwin",
         "aarch64-unknown-linux-gnu",
