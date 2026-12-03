@@ -666,6 +666,22 @@ drake_cc_binary(
     ],
 )
 
+drake_cc_binary(
+    name = "meshcat_path_names_manual_test",
+    testonly = True,
+    srcs = ["test/meshcat_path_names_manual_test.cc"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":meshcat",
+        ":meshcat_visualizer",
+        "//multibody/meshcat:contact_visualizer",
+        "//multibody/meshcat:meshcat_mouse_spring",
+        "//multibody/plant",
+        "//systems/analysis:simulator",
+        "@gflags",
+    ],
+)
+
 drake_py_binary(
     name = "meshcat_websocket_client",
     testonly = True,
