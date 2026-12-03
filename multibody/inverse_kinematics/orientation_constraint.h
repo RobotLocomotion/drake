@@ -28,6 +28,12 @@ namespace multibody {
  * where
  *   trace(R_AB) = 2cos(θ) + 1 ≥ 2cos(θ_bound) + 1
  *
+ * @note When θ_bound is zero this single equation has a zero gradient where
+ * it is satisfied, and when θ_bound is small its gradient there is small,
+ * which can make it hard for a solver to satisfy. OrientationVectorConstraint
+ * takes the same arguments but imposes three equations, and may be a better
+ * choice in that case.
+ *
  * @ingroup solver_evaluators
  */
 class OrientationConstraint : public solvers::Constraint {
