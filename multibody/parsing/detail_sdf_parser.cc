@@ -118,6 +118,29 @@ std::string GetInstanceScopeNameIgnoringWorld(
   }
 }
 
+// For a world-scope SDFormat source, maps the name of each top-level model as
+// written in the source to the name of the model instance that parsing added
+// for it. They differ when the Parser has a model name prefix, or when
+// auto-renaming picks a new name.
+using WorldModelNames = std::map<std::string, std::string>;
+
+// Returns `name`, a possibly scoped name written in a world, with the model
+// name that begins it replaced by the name of that model's instance in the
+// plant. A name that does not begin with a model in `world_model_names` is
+// returned unchanged.
+// TODO(#25128) URDF and MJCF models that come from an <include>, whether in
+// the world or nested in a model, are not in the map and keep the names that
+// libsdformat gives them.
+std::string ToPlantName(const std::string& name,
+                        const WorldModelNames* world_model_names) {
+  if (world_model_names == nullptr) return name;
+  const size_t delimiter = name.find(sdf::kScopeDelimiter);
+  const auto iter = world_model_names->find(name.substr(0, delimiter));
+  if (iter == world_model_names->end()) return name;
+  return delimiter == std::string::npos ? iter->second
+                                        : iter->second + name.substr(delimiter);
+}
+
 // Given a @p relative_nested_name to an object, this function returns the model
 // instance that is an immediate parent of the object and the local name of the
 // object. The local name of the object does not have any scoping delimiters.
@@ -131,11 +154,15 @@ std::string GetInstanceScopeNameIgnoringWorld(
 // @param[in] plant
 //   The MultibodyPlant object that contains the model instance identified by @p
 //   model_instance.
+// @param[in] world_model_names
+//   When `model_instance` is the world, the names of its models in the plant;
+//   otherwise ignored.
 // @returns A pair containing the resolved model instance and the local name of
 // the object referenced by @p relative_nested_name.
 std::pair<ModelInstanceIndex, std::string> GetResolvedModelInstanceAndLocalName(
     const std::string& relative_nested_name, ModelInstanceIndex model_instance,
-    const MultibodyPlant<double>& plant) {
+    const MultibodyPlant<double>& plant,
+    const WorldModelNames* world_model_names) {
   auto [parent_name, unscoped_local_name] =
       sdf::SplitName(relative_nested_name);
   ModelInstanceIndex resolved_model_instance = model_instance;
@@ -144,7 +171,8 @@ std::pair<ModelInstanceIndex, std::string> GetResolvedModelInstanceAndLocalName(
     // If the parent is in the world_model_instance, the name can be looked up
     // from the plant without creating an absolute name.
     if (world_model_instance() == model_instance) {
-      resolved_model_instance = plant.GetModelInstanceByName(parent_name);
+      resolved_model_instance = plant.GetModelInstanceByName(
+          ToPlantName(parent_name, world_model_names));
     } else {
       const std::string parent_model_absolute_name = sdf::JoinName(
           plant.GetModelInstanceName(model_instance), parent_name);
@@ -161,9 +189,8 @@ std::pair<ModelInstanceIndex, std::string> GetResolvedModelInstanceAndLocalName(
 // relative_to_model_instance. If the body is a direct child of the model,
 // this simply returns the local name of the body. However, if the body is
 // a child of a nested model, the local name of the body is prefixed with the
-// scoped name of the nested model. If the relative_to_model_instance is the
-// world_model_instance, the local name of the body is prefixed with the model
-// name.
+// scoped name of the nested model. The relative_to_model_instance must not be
+// the world_model_instance.
 //
 // Returns nullopt (and reports a diagnostic error) when @p body is not a
 // descendant of @p relative_to_model_instance. That can happen for malformed
@@ -172,16 +199,10 @@ std::optional<std::string> GetRelativeBodyName(
     const RigidBody<double>& body,
     ModelInstanceIndex relative_to_model_instance,
     const MultibodyPlant<double>& plant, const DiagnosticPolicy& diagnostic) {
+  DRAKE_DEMAND(relative_to_model_instance != world_model_instance());
   const std::string& relative_to_model_absolute_name =
       plant.GetModelInstanceName(relative_to_model_instance);
-  // If the relative_to_model instance is the world_model_instance, we need to
-  // prefix the body name with the model name
-  if (relative_to_model_instance == world_model_instance()) {
-    const std::string& model_absolute_name =
-        plant.GetModelInstanceName(body.model_instance());
-
-    return sdf::JoinName(model_absolute_name, body.name());
-  } else if (body.model_instance() != relative_to_model_instance) {
+  if (body.model_instance() != relative_to_model_instance) {
     // If the body is inside a nested model, we need to prefix the
     // name with the relative name of the nested model.
     const std::string& nested_model_absolute_name =
@@ -283,9 +304,11 @@ SpatialInertia<double> ExtractSpatialInertiaAboutBoExpressedInB(
 }
 
 // Helper method to retrieve a Body given the name of the link specification.
+// `world_model_names` is as for GetResolvedModelInstanceAndLocalName().
 const RigidBody<double>& GetBodyByLinkSpecificationName(
     const std::string& link_name, ModelInstanceIndex model_instance,
-    const MultibodyPlant<double>& plant) {
+    const MultibodyPlant<double>& plant,
+    const WorldModelNames* world_model_names) {
   // SDF's convention to indicate a joint is connected to the world is to either
   // name the corresponding link "world" or just leave it unnamed.
   // Thus this the "if" statement in the following line.
@@ -293,7 +316,8 @@ const RigidBody<double>& GetBodyByLinkSpecificationName(
     return plant.world_body();
   } else {
     const auto [parent_model_instance, local_name] =
-        GetResolvedModelInstanceAndLocalName(link_name, model_instance, plant);
+        GetResolvedModelInstanceAndLocalName(link_name, model_instance, plant,
+                                             world_model_names);
 
     return plant.GetBodyByName(local_name, parent_model_instance);
   }
@@ -733,6 +757,8 @@ struct FrameNameScope {
   // The __model__ frames, added while parsing this source, that Drake fixed to
   // the world rather than attach them to their models' canonical links.
   const std::set<FrameIndex>* misplaced_model_frames{};
+  // For the world scope, the names of its models in the plant; else null.
+  const WorldModelNames* world_model_names{};
 };
 
 // Returns the frame that `frame_name`, given by the <`element_name`> child of
@@ -742,7 +768,9 @@ struct FrameNameScope {
 // after reporting an error: if the name is empty or names a joint (see
 // `scope`), if there is no such frame, or if the frame, or one it is attached
 // to, is a model's __model__ frame that Drake fixed to the world rather than
-// to the model's canonical link.
+// to the model's canonical link. In the world scope, names that begin with a
+// model are translated to the plant's names for the models using
+// `scope.world_model_names`.
 const Frame<double>* FindFrame(const SDFormatDiagnostic& diagnostic,
                                const sdf::ElementPtr node,
                                const char* element_name,
@@ -799,7 +827,7 @@ const Frame<double>* FindFrame(const SDFormatDiagnostic& diagnostic,
   // See http://sdformat.org/tutorials?tut=composition#composition
   const ScopedName absolute_scoped_name =
       ScopedName::Join(GetInstanceScopeNameIgnoringWorld(plant, model_instance),
-                       normalized_name);
+                       ToPlantName(normalized_name, scope.world_model_names));
 
   auto find_model_instance = [&](const std::string& name) {
     return FindSourceModelInstance(plant, name, scope.model_instances_begin);
@@ -999,8 +1027,9 @@ bool CheckJointNamesLink(const SDFormatDiagnostic& diagnostic,
 // hence M = W. Reports an error and returns nullopt if that can't be done.
 std::optional<JointFrames> ResolveJointFramesAtJ(
     const SDFormatDiagnostic& diagnostic, const RigidTransformd& X_WM,
-    const sdf::Joint& joint_spec, ModelInstanceIndex model_instance,
-    const MultibodyPlant<double>& plant, bool is_model_joint) {
+    const sdf::Joint& joint_spec, const FrameNameScope& scope,
+    ModelInstanceIndex model_instance, const MultibodyPlant<double>& plant,
+    bool is_model_joint) {
   const std::string parent_link_name =
       ResolveJointParentLinkName(diagnostic, joint_spec);
   const std::string child_link_name =
@@ -1015,31 +1044,16 @@ std::optional<JointFrames> ResolveJointFramesAtJ(
   if (!parent_ok || !child_ok) {
     return std::nullopt;
   }
-  const RigidBody<double>& parent_body =
-      GetBodyByLinkSpecificationName(parent_link_name, model_instance, plant);
-  const RigidBody<double>& child_body =
-      GetBodyByLinkSpecificationName(child_link_name, model_instance, plant);
-
-  const DiagnosticPolicy policy =
-      diagnostic.MakePolicyForNode(*joint_spec.Element());
-
-  // Neither call to GetRelativeBodyName() below can fail today, so no test
-  // reaches their error returns. For a joint in a model, that function needs a
-  // link in the model or one nested in it, which every link the joint names
-  // is, except the world. The parent world is handled separately, and
-  // libsdformat rejects a child that is, or resolves to, the world when it
-  // loads the file. For a world joint, the function accepts any link.
+  const RigidBody<double>& parent_body = GetBodyByLinkSpecificationName(
+      parent_link_name, model_instance, plant, scope.world_model_names);
+  const RigidBody<double>& child_body = GetBodyByLinkSpecificationName(
+      child_link_name, model_instance, plant, scope.world_model_names);
 
   // Get the pose of frame J in the frame of the child link C, as specified in
   // <joint> <pose> ... </pose></joint>. The default `relative_to` pose of a
   // joint will be the child link.
-  const std::optional<std::string> child_relative_name =
-      GetRelativeBodyName(child_body, model_instance, plant, policy);
-  if (!child_relative_name.has_value()) {
-    return std::nullopt;
-  }
   const RigidTransformd X_CJ = ResolveRigidTransform(
-      diagnostic, joint_spec.SemanticPose(), *child_relative_name);
+      diagnostic, joint_spec.SemanticPose(), child_link_name);
 
   // Pose of the frame J in the parent body frame P.
   std::optional<RigidTransformd> X_PJ;
@@ -1052,13 +1066,8 @@ std::optional<JointFrames> ResolveJointFramesAtJ(
         diagnostic, joint_spec.SemanticPose(), relative_to);
     X_PJ = X_WM * X_MJ;  // Since P == W.
   } else {
-    const std::optional<std::string> parent_relative_name =
-        GetRelativeBodyName(parent_body, model_instance, plant, policy);
-    if (!parent_relative_name.has_value()) {
-      return std::nullopt;
-    }
     X_PJ = ResolveRigidTransform(diagnostic, joint_spec.SemanticPose(),
-                                 *parent_relative_name);
+                                 parent_link_name);
   }
 
   // If P and J are coincident, we won't create a new frame for J, but use frame
@@ -1161,8 +1170,8 @@ bool AddJointFromSpecification(
       joint_spec.Element()->HasElement("drake:independent_frames")
           ? FindIndependentJointFrames(diagnostic, joint_spec, scope,
                                        model_instance, *plant)
-          : ResolveJointFramesAtJ(diagnostic, X_WM, joint_spec, model_instance,
-                                  *plant, is_model_joint);
+          : ResolveJointFramesAtJ(diagnostic, X_WM, joint_spec, scope,
+                                  model_instance, *plant, is_model_joint);
   if (!frames.has_value()) {
     return false;
   }
@@ -1375,7 +1384,9 @@ bool AddMimicCouplerConstraint(
   // before we get here.)
   auto [leader_instance, leader_name] =
       axes.scoped_leader_name ? GetResolvedModelInstanceAndLocalName(
-                                    joint_to_mimic, model_instance, *plant)
+                                    joint_to_mimic, model_instance, *plant,
+                                    /* world_model_names = */
+                                    nullptr)
                               : std::pair{model_instance, joint_to_mimic};
   if (!plant->HasJointNamed(leader_name, leader_instance)) {
     diagnostic.Error(
@@ -2127,12 +2138,11 @@ std::optional<LinkInfo> AddRigidLinkFromSpecification(
 }
 
 // Adds the frame that `frame_spec` describes to `model_instance`. A frame with
-// no attached_to is attached to `default_frame`. `model_instances_begin` is as
-// for FindSourceModelInstance().
+// no attached_to is attached to `default_frame`. `scope` is as for FindFrame().
 const Frame<double>& AddFrameFromSpecification(
     const SDFormatDiagnostic& diagnostic, const sdf::Frame& frame_spec,
     ModelInstanceIndex model_instance, const Frame<double>& default_frame,
-    ModelInstanceIndex model_instances_begin, MultibodyPlant<double>* plant) {
+    const FrameNameScope& scope, MultibodyPlant<double>* plant) {
   const Frame<double>* parent_frame{};
   std::string resolve_to = frame_spec.AttachedTo();
   if (frame_spec.AttachedTo().empty()) {
@@ -2141,20 +2151,21 @@ const Frame<double>& AddFrameFromSpecification(
     const std::string attached_to_absolute_name =
         ScopedName::Join(
             GetInstanceScopeNameIgnoringWorld(*plant, model_instance),
-            frame_spec.AttachedTo())
+            ToPlantName(frame_spec.AttachedTo(), scope.world_model_names))
             .to_string();
 
     // If the attached_to refers to a model, we use the `__model__` frame
     // associated with the model.
     if (const std::optional<ModelInstanceIndex> attached_to_model_instance =
             FindSourceModelInstance(*plant, attached_to_absolute_name,
-                                    model_instances_begin)) {
+                                    scope.model_instances_begin)) {
       parent_frame =
           &plant->GetFrameByName("__model__", *attached_to_model_instance);
     } else {
       const auto [parent_model_instance, local_name] =
           GetResolvedModelInstanceAndLocalName(frame_spec.AttachedTo(),
-                                               model_instance, *plant);
+                                               model_instance, *plant,
+                                               scope.world_model_names);
       if (plant->HasFrameNamed(local_name, parent_model_instance)) {
         parent_frame =
             &plant->GetFrameByName(local_name, parent_model_instance);
@@ -2173,7 +2184,8 @@ const Frame<double>& AddFrameFromSpecification(
         const std::string resolved_attached_to_body_absolute_name =
             ScopedName::Join(
                 GetInstanceScopeNameIgnoringWorld(*plant, model_instance),
-                resolved_attached_to_body_name)
+                ToPlantName(resolved_attached_to_body_name,
+                            scope.world_model_names))
                 .to_string();
         parent_frame = parsing::GetScopedFrameByNameMaybe(
             *plant, resolved_attached_to_body_absolute_name);
@@ -3038,8 +3050,9 @@ std::vector<ModelInstanceIndex> AddModelsFromSpecification(
 
     if (canonical_link != nullptr && !IsDeformableLink(*canonical_link)) {
       const auto [parent_model_instance, local_name] =
-          GetResolvedModelInstanceAndLocalName(canonical_link_name,
-                                               model_instance, *plant);
+          GetResolvedModelInstanceAndLocalName(
+              canonical_link_name, model_instance, *plant,
+              /* world_model_names = */ nullptr);
       const Frame<double>& canonical_link_frame =
           plant->GetFrameByName(local_name, parent_model_instance);
       const RigidTransformd X_LcM = ResolveRigidTransform(
@@ -3071,19 +3084,6 @@ std::vector<ModelInstanceIndex> AddModelsFromSpecification(
   const ModelInstanceIndex model_instances_begin =
       reusable_model_instance_range.first;
 
-  drake::log()->trace("sdf_parser: Add explicit frames");
-  // Add frames at root-level of <model>. Joints with
-  // <drake:independent_frames/> use them, so they must be added first.
-  for (uint64_t frame_index = 0; frame_index < model.FrameCount();
-       ++frame_index) {
-    const sdf::Frame& frame = *model.FrameByIndex(frame_index);
-    AddFrameFromSpecification(diagnostic, frame, model_instance, model_frame,
-                              model_instances_begin, plant);
-  }
-
-  drake::log()->trace("sdf_parser: Add joints");
-  // Add all the joints
-  std::set<sdf::JointType> joint_types;
   const FrameNameScope frame_name_scope{
       .is_joint_name =
           [&](const std::string& name) {
@@ -3093,6 +3093,20 @@ std::vector<ModelInstanceIndex> AddModelsFromSpecification(
           },
       .model_instances_begin = model_instances_begin,
       .misplaced_model_frames = misplaced_model_frames};
+
+  drake::log()->trace("sdf_parser: Add explicit frames");
+  // Add frames at root-level of <model>. Joints with
+  // <drake:independent_frames/> use them, so they must be added first.
+  for (uint64_t frame_index = 0; frame_index < model.FrameCount();
+       ++frame_index) {
+    const sdf::Frame& frame = *model.FrameByIndex(frame_index);
+    AddFrameFromSpecification(diagnostic, frame, model_instance, model_frame,
+                              frame_name_scope, plant);
+  }
+
+  drake::log()->trace("sdf_parser: Add joints");
+  // Add all the joints
+  std::set<sdf::JointType> joint_types;
   // TODO(eric.cousineau): Register frames from SDF once we have a pose graph.
   for (uint64_t joint_index = 0; joint_index < model.JointCount();
        ++joint_index) {
@@ -3833,6 +3847,9 @@ std::vector<ModelInstanceIndex> AddModelsFromSdf(
     // TODO(eric.cousineau): Either support or explicitly prevent adding joints
     // via `//world/joint`, per this Bitbucket comment: https://bit.ly/2udQxhp
 
+    // The models' names in the plant, which may differ from the names the world
+    // gives them. World-scope references use these names.
+    WorldModelNames world_model_names;
     for (uint64_t model_index = 0; model_index < world.ModelCount();
          ++model_index) {
       // Get the model.
@@ -3841,6 +3858,7 @@ std::vector<ModelInstanceIndex> AddModelsFromSdf(
 
       std::string model_name =
           MakeModelName(model_ptr->Name(), parent_model_name, workspace);
+      world_model_names[model_ptr->Name()] = model_name;
 
       std::vector<ModelInstanceIndex> added_model_instances =
           AddModelsFromSpecification(
@@ -3858,16 +3876,6 @@ std::vector<ModelInstanceIndex> AddModelsFromSdf(
     const ModelInstanceIndex model_instances_begin =
         reusable_model_instance_range.first;
 
-    for (uint64_t frame_index = 0; frame_index < world.FrameCount();
-         ++frame_index) {
-      const sdf::Frame& frame = *world.FrameByIndex(frame_index);
-      AddFrameFromSpecification(diagnostic, frame, world_model_instance(),
-                                workspace.plant->world_frame(),
-                                model_instances_begin, workspace.plant);
-    }
-
-    // Add all the joints
-    std::set<sdf::JointType> joint_types;
     const FrameNameScope frame_name_scope{
         .is_joint_name =
             [&](const std::string& name) {
@@ -3875,7 +3883,19 @@ std::vector<ModelInstanceIndex> AddModelsFromSdf(
                      imported_joint_names.contains(name);
             },
         .model_instances_begin = model_instances_begin,
-        .misplaced_model_frames = &misplaced_model_frames};
+        .misplaced_model_frames = &misplaced_model_frames,
+        .world_model_names = &world_model_names};
+
+    for (uint64_t frame_index = 0; frame_index < world.FrameCount();
+         ++frame_index) {
+      const sdf::Frame& frame = *world.FrameByIndex(frame_index);
+      AddFrameFromSpecification(diagnostic, frame, world_model_instance(),
+                                workspace.plant->world_frame(),
+                                frame_name_scope, workspace.plant);
+    }
+
+    // Add all the joints
+    std::set<sdf::JointType> joint_types;
     for (uint64_t joint_index = 0; joint_index < world.JointCount();
          ++joint_index) {
       const sdf::Joint& joint = *world.JointByIndex(joint_index);
