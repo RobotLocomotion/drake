@@ -1118,6 +1118,50 @@ class TestConstraints(unittest.TestCase):
         self.assertIsInstance(constraint, mp.Constraint)
 
     @check_type_variables
+    def test_weld_constraint(self, variables):
+        X_AP = RigidTransform(
+            RotationMatrix.MakeXRotation(0.1), [0.1, 0.2, 0.3]
+        )
+        X_BQ = RigidTransform([0.3, -0.2, 0.1])
+        constraint = ik.WeldConstraint(
+            plant=variables.plant,
+            frameA=variables.body1_frame,
+            X_AP=X_AP,
+            frameB=variables.body2_frame,
+            X_BQ=X_BQ,
+            plant_context=variables.plant_context,
+        )
+        self.assertIsInstance(constraint, mp.Constraint)
+        self.assertEqual(constraint.num_constraints(), 6)
+        np.testing.assert_array_equal(constraint.upper_bound(), np.zeros(6))
+        constraint = ik.WeldConstraint(
+            plant=variables.plant,
+            frameA=variables.body1_frame,
+            X_AP=X_AP,
+            frameB=variables.body2_frame,
+            X_BQ=X_BQ,
+            plant_context=variables.plant_context,
+            position_tolerance=0.01,
+            angle_tolerance=0.02,
+        )
+        np.testing.assert_array_equal(
+            constraint.upper_bound(), [0.02, 0.02, 0.02, 0.01, 0.01, 0.01]
+        )
+        # The angle tolerance defaults to the position tolerance.
+        constraint = ik.WeldConstraint(
+            plant=variables.plant,
+            frameA=variables.body1_frame,
+            X_AP=X_AP,
+            frameB=variables.body2_frame,
+            X_BQ=X_BQ,
+            plant_context=variables.plant_context,
+            position_tolerance=0.01,
+        )
+        np.testing.assert_array_equal(
+            constraint.upper_bound(), np.full(6, 0.01)
+        )
+
+    @check_type_variables
     def test_unit_quaternion_constraint(self, variables):
         constraint = ik.UnitQuaternionConstraint()
         self.assertIsInstance(constraint, mp.Constraint)

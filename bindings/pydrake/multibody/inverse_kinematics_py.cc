@@ -33,6 +33,7 @@
 #include "drake/multibody/inverse_kinematics/position_constraint.h"
 #include "drake/multibody/inverse_kinematics/position_cost.h"
 #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
+#include "drake/multibody/inverse_kinematics/weld_constraint.h"
 
 namespace drake {
 namespace pydrake {
@@ -832,6 +833,38 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
             py::keep_alive<1, 2>(),
             // Keep alive, reference: `self` keeps `plant_context` alive.
             py::keep_alive<1, 8>(), cls_doc.ctor.doc_autodiff);
+  }
+
+  {
+    using Class = WeldConstraint;
+    constexpr auto& cls_doc = doc.WeldConstraint;
+    using Ptr = std::shared_ptr<Class>;
+    class_<Class, Constraint, Ptr>(m, "WeldConstraint", cls_doc.doc)
+        .def(py::init<const MultibodyPlant<double>*, const Frame<double>&,
+                 const math::RigidTransformd&, const Frame<double>&,
+                 const math::RigidTransformd&, systems::Context<double>*,
+                 double, std::optional<double>>(),
+            py::arg("plant"), py::arg("frameA"), py::arg("X_AP"),
+            py::arg("frameB"), py::arg("X_BQ"), py::arg("plant_context"),
+            py::arg("position_tolerance") = 0.0,
+            py::arg("angle_tolerance") = std::nullopt,
+            // Keep alive, reference: `self` keeps `plant` alive.
+            py::keep_alive<1, 2>(),
+            // Keep alive, reference: `self` keeps `plant_context` alive.
+            py::keep_alive<1, 7>(), cls_doc.ctor.doc_double)
+        .def(
+            py::init<const MultibodyPlant<AutoDiffXd>*,
+                const Frame<AutoDiffXd>&, const math::RigidTransformd&,
+                const Frame<AutoDiffXd>&, const math::RigidTransformd&,
+                systems::Context<AutoDiffXd>*, double, std::optional<double>>(),
+            py::arg("plant"), py::arg("frameA"), py::arg("X_AP"),
+            py::arg("frameB"), py::arg("X_BQ"), py::arg("plant_context"),
+            py::arg("position_tolerance") = 0.0,
+            py::arg("angle_tolerance") = std::nullopt,
+            // Keep alive, reference: `self` keeps `plant` alive.
+            py::keep_alive<1, 2>(),
+            // Keep alive, reference: `self` keeps `plant_context` alive.
+            py::keep_alive<1, 7>(), cls_doc.ctor.doc_autodiff);
   }
 
   {

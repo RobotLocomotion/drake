@@ -39,6 +39,7 @@
 // #include "drake/multibody/inverse_kinematics/position_constraint.h"
 // #include "drake/multibody/inverse_kinematics/position_cost.h"
 // #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
+// #include "drake/multibody/inverse_kinematics/weld_constraint.h"
 
 // Symbol: pydrake_doc_multibody_inverse_kinematics
 constexpr struct /* pydrake_doc_multibody_inverse_kinematics */ {
@@ -4241,6 +4242,103 @@ Note:
           const char* doc = R"""()""";
         } ctor;
       } UnitQuaternionConstraint;
+      // Symbol: drake::multibody::WeldConstraint
+      struct /* WeldConstraint */ {
+        // Source: drake/multibody/inverse_kinematics/weld_constraint.h
+        const char* doc =
+R"""(Constrains a frame P fixed to a frame A to coincide with a frame Q
+fixed to a frame B, as a weld joint between them would. This imposes
+six equations,
+
+g(q) = [a_PQ; p_PoQo_P] = 0 ∈ ℝ⁶,
+
+where a_PQ = θ⋅k̂ is the Euler vector (the axis-angle vector) of the
+rotation R_PQ, with unit axis k̂ and angle θ ∈ [0, π], and p_PoQo_P is
+the position of Q's origin relative to P's origin, expressed in P.
+Because ‖a_PQ‖ = θ, g = 0 only when the two frames coincide. a_PQ has
+the same components whether it is expressed in P or in Q. This is the
+formulation that MultibodyPlant uses to simulate a weld constraint
+(see MultibodyPlant∷AddWeldConstraint()).
+
+Unlike OrientationConstraint with ``theta_bound`` = 0, which imposes
+the single equation tr(R_PQ) = 3, these equations have a nonzero
+gradient where they are satisfied. That makes them suitable for
+assembling a mechanism whose constraints are initially far from
+satisfied, as well as for keeping satisfied constraints that way.
+
+Optional tolerances relax the equations into bounds on each component,
+
+−angle_tolerance ≤ a_PQ(i) ≤ angle_tolerance, −position_tolerance ≤
+p_PoQo_P(i) ≤ position_tolerance, i = 0, 1, 2.
+
+The position_tolerance is in meters and the angle_tolerance is in
+radians. Setting them to the same numerical value is roughly
+equivalent to saying that a meter is a characteristic length of the
+model, so that an angle error of ε radians moves a point a meter away
+by about ε meters. That is reasonable for robot-scale mechanisms, so
+we make that the default if only the position tolerance is specified.
+
+With nonzero tolerances the rows are inequalities rather than
+equalities, which some solvers handle better when the equations are
+redundant. Note that a 3D weld constraint used to close a planar (2D)
+kinematic loop will always have some redundant constraints.
+
+The constraint is evaluated on the vector x = q.)""";
+        // Symbol: drake::multibody::WeldConstraint::WeldConstraint
+        struct /* ctor */ {
+          // Source: drake/multibody/inverse_kinematics/weld_constraint.h
+          const char* doc_double =
+R"""(Constructs a WeldConstraint object.
+
+Parameter ``plant``:
+    The MultibodyPlant on which the constraint is imposed. ``plant``
+    should be alive during the lifetime of this constraint.
+
+Parameter ``frameA``:
+    The frame to which frame P is fixed.
+
+Parameter ``X_AP``:
+    The pose of frame P in frame A.
+
+Parameter ``frameB``:
+    The frame to which frame Q is fixed.
+
+Parameter ``X_BQ``:
+    The pose of frame Q in frame B.
+
+Parameter ``plant_context``:
+    The Context that has been allocated for this ``plant``. We will
+    update the context when evaluating the constraint.
+    ``plant_context`` should be alive during the lifetime of this
+    constraint.
+
+Parameter ``position_tolerance``:
+    The bound on the magnitude of each component of p_PoQo_P, in
+    meters.
+
+Parameter ``angle_tolerance``:
+    The bound on the magnitude of each component of a_PQ, in radians.
+    If not given, it is set to ``position_tolerance``.
+
+Precondition:
+    ``frameA`` and ``frameB`` must belong to ``plant``.
+
+Raises:
+    RuntimeError if ``plant`` is nullptr.
+
+Raises:
+    RuntimeError if ``plant_context`` is nullptr.
+
+Raises:
+    RuntimeError if ``position_tolerance`` or ``angle_tolerance`` is
+    negative or NaN.)""";
+          // Source: drake/multibody/inverse_kinematics/weld_constraint.h
+          const char* doc_autodiff =
+R"""(Overloaded constructor. Same as the constructor with the double
+version (using MultibodyPlant<double> and Context<double>), except
+that the gradient of the constraint is computed from autodiff.)""";
+        } ctor;
+      } WeldConstraint;
       // Symbol: drake::multibody::to_string
       struct /* to_string */ {
         // Source: drake/multibody/inverse_kinematics/differential_inverse_kinematics.h
