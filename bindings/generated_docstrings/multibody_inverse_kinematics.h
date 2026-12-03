@@ -3738,7 +3738,10 @@ Note:
     where it is satisfied, and when θ_bound is small its gradient
     there is small, which can make it hard for a solver to satisfy.
     OrientationVectorConstraint takes the same arguments but imposes
-    three equations, and may be a better choice in that case.)""";
+    three equations, and may be a better choice in that case.
+
+See also:
+    OrientationVectorConstraint for a more stable alternative.)""";
         // Symbol: drake::multibody::OrientationConstraint::OrientationConstraint
         struct /* ctor */ {
           // Source: drake/multibody/inverse_kinematics/orientation_constraint.h
@@ -3848,7 +3851,7 @@ gradient of the cost is computed from autodiff.)""";
         // Source: drake/multibody/inverse_kinematics/orientation_vector_constraint.h
         const char* doc =
 R"""(Constrains the orientation of a frame B relative to a frame A through
-its Euler vector a_AB = θ⋅k̂, with three equations,
+its Euler vector a_AB = θ⋅k̂. It imposes three equations,
 
 −angle_tolerance ≤ a_AB(i) ≤ angle_tolerance, i = 0, 1, 2.
 
@@ -3860,15 +3863,10 @@ same orientation. A nonzero one bounds each component separately,
 which allows θ up to √3⋅angle_tolerance.
 
 This constraint takes the same constructor arguments as
-OrientationConstraint, except for the tolerance. OrientationConstraint
-imposes the single equation tr(R_AB) ≥ 2cos(θ_bound) + 1, which bounds
-θ itself. When θ_bound is zero that equation has a zero gradient where
-it is satisfied, and when θ_bound is small its gradient there is
-small. The gradient of these three equations with respect to the
-angular velocity of B in A is well conditioned everywhere, including
-where they are satisfied, so they are the better choice when A and B
-must have the same or nearly the same orientation, and for finding a
-configuration that satisfies them from far away.
+OrientationConstraint, except for the tolerance.
+OrientationConstraint's single equation can make solvers converge
+poorly when A and B must have the same or nearly the same orientation.
+These three equations converge much better, even from far away.
 
 Together with a PositionConstraint that puts B's origin at A's origin,
 this constraint imposes a weld between frames A and B with the same

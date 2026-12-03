@@ -34,6 +34,8 @@ namespace multibody {
  * takes the same arguments but imposes three equations, and may be a better
  * choice in that case.
  *
+ * @see OrientationVectorConstraint for a more stable alternative.
+ *
  * @ingroup solver_evaluators
  */
 class OrientationConstraint : public solvers::Constraint {

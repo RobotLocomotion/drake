@@ -22,42 +22,50 @@ Eigen::Vector3d MakeUpperBound(double angle_tolerance) {
   return Eigen::Vector3d::Constant(angle_tolerance);
 }
 
-// Calculates the Euler vector a = θk̂ of R_AB, with θ ∈ [0, π]. If `N` is not
-// null, also calculates the matrix N(a) that maps ω_AB_A, the angular velocity
+// Calculates the Euler vector a = θk̂ of R_AB, with θ ∈ [0, π]. If `G` is not
+// null, also calculates the matrix G(a) that maps ω_AB_A, the angular velocity
 // of B in A expressed in A, to the time derivative of a:
 //
-//   ȧ = N(a) ω_AB_A,
-//   N(a) = I − (θ/2)[k̂]× + (1 − (θ/2)cot(θ/2))[k̂]×²,
+//   ȧ = G(a) ω_AB_A,
+//   G(a) = I − (θ/2)[k̂]× + (1 − (θ/2)cot(θ/2))[k̂]×²,
 //
-// where [k̂]× is the skew-symmetric matrix for which [k̂]× v = k̂ × v. N(a) is
+// where [k̂]× is the skew-symmetric matrix for which [k̂]× v = k̂ × v. G(a) is
 // the inverse of what Lie group texts call the left Jacobian of SO(3); see
 // e.g. J. Solà, J. Deray, and D. Atchuthan, "A micro Lie theory for state
 // estimation in robotics," arXiv:1812.01537, 2018. Its singular values are 1
 // (along k̂) and (θ/2)/sin(θ/2) (twice, perpendicular to k̂), which lie in
 // [1, π/2] on [0, π], so it is well conditioned there.
 //
-// Written with the unit axis k̂, N(a) has no 1/θ² and needs no small-angle
+// Written with the unit axis k̂, G(a) has no 1/θ² and needs no small-angle
 // approximation. The only special case is θ = 0 exactly, where (θ/2)cot(θ/2)
-// is 0/0; its limit there is 1, so N = I. We compute (θ/2)cot(θ/2) as
+// is 0/0; its limit there is 1, so G = I. We compute (θ/2)cot(θ/2) as
 // (θ/2)/tan(θ/2), because forming cot(θ/2) = 1/tan(θ/2) first would overflow
 // for a subnormal θ.
+//
+// Near θ = 0, c = 1 − (θ/2)cot(θ/2) ≈ θ²/12 loses its relative accuracy to
+// cancellation, but its absolute error stays at roundoff. Since c multiplies
+// [k̂]×², whose norm is at most 1, G(a) is still accurate to roundoff. Likewise,
+// k̂ itself is accurate only to about ε/θ, but apart from that term it enters
+// G(a) only as (θ/2)[k̂]× = [a]×/2, and a = θk̂ is accurate to roundoff. In terms
+// of a, the last term would be (c/θ²)[a]×² instead, whose coefficient is 0/0
+// once θ² underflows, so that form would need a Taylor series near θ = 0.
 //
 // We can't get ȧ by differentiating through ToAngleAxis() with autodiff. At the
 // identity, Eigen sets the angle and axis to constants, so that derivative is
 // zero exactly where the constraint is satisfied.
 Eigen::Vector3d CalcEulerVector(const RotationMatrixd& R_AB,
-                                Eigen::Matrix3d* N = nullptr) {
+                                Eigen::Matrix3d* G = nullptr) {
   const Eigen::AngleAxisd theta_k = R_AB.ToAngleAxis();
   const double theta = theta_k.angle();
   const Eigen::Vector3d& k = theta_k.axis();
-  if (N != nullptr) {
+  if (G != nullptr) {
     if (theta == 0) {
-      N->setIdentity();
+      G->setIdentity();
     } else {
       const double half_theta = theta / 2;
       const double c = 1 - half_theta / std::tan(half_theta);
       const Eigen::Matrix3d K = math::VectorToSkewSymmetric(k);
-      *N = Eigen::Matrix3d::Identity() - half_theta * K + c * K * K;
+      *G = Eigen::Matrix3d::Identity() - half_theta * K + c * K * K;
     }
   }
   return theta * k;
@@ -66,7 +74,7 @@ Eigen::Vector3d CalcEulerVector(const RotationMatrixd& R_AB,
 // Calculates a_AB and its gradient for a double plant and an autodiff x. Since
 // A is fixed in A̅ and B is fixed in B̅, ω_AB = ω_AbarBbar, so
 //
-//   ∂a/∂q = N(a) R_AAbar Jq_w_AbarBbar_Abar,
+//   ∂a/∂q = G(a) R_AAbar Jq_w_AbarBbar_Abar,
 //
 // where Jq_w_AbarBbar_Abar is the Jacobian of B̅'s angular velocity in A̅,
 // expressed in A̅, with respect to q̇.
@@ -78,26 +86,26 @@ void CalcEulerVectorAndGradient(const systems::Context<double>& context,
                                 const RotationMatrixd& R_AB,
                                 const Eigen::Ref<const AutoDiffVecXd>& x,
                                 AutoDiffVecXd* y) {
-  Eigen::Matrix3d N;
-  const Eigen::Vector3d a_AB = CalcEulerVector(R_AB, &N);
+  Eigen::Matrix3d G;
+  const Eigen::Vector3d a_AB = CalcEulerVector(R_AB, &G);
   Eigen::Matrix3Xd Jq_w_AbarBbar(3, plant.num_positions());
   plant.CalcJacobianAngularVelocity(context, JacobianWrtVariable::kQDot,
                                     frameBbar, frameAbar, frameAbar,
                                     &Jq_w_AbarBbar);
-  const Eigen::Matrix3Xd dadq = N * R_AAbar.matrix() * Jq_w_AbarBbar;
+  const Eigen::Matrix3Xd dadq = G * R_AAbar.matrix() * Jq_w_AbarBbar;
   *y = math::InitializeAutoDiff(a_AB, dadq * math::ExtractGradient(x));
 }
 
 // Calculates a_AB and its gradient from an autodiff R_AB. Each column of the
 // gradient of R_AB, ∂R_AB/∂zⱼ, gives ∂ω_AB_A/∂zⱼ as the vector of the
-// skew-symmetric matrix (∂R_AB/∂zⱼ) R_ABᵀ, and ∂a/∂zⱼ = N(a) ∂ω_AB_A/∂zⱼ.
+// skew-symmetric matrix (∂R_AB/∂zⱼ) R_ABᵀ, and ∂a/∂zⱼ = G(a) ∂ω_AB_A/∂zⱼ.
 void CalcEulerVectorAndGradient(const RotationMatrix<AutoDiffXd>& R_AB_ad,
                                 AutoDiffVecXd* y) {
   const Eigen::Matrix3d R_AB = math::ExtractValue(R_AB_ad.matrix());
   const Eigen::MatrixXd dR_AB = math::ExtractGradient(R_AB_ad.matrix());
-  Eigen::Matrix3d N;
+  Eigen::Matrix3d G;
   const Eigen::Vector3d a_AB =
-      CalcEulerVector(RotationMatrixd::MakeUnchecked(R_AB), &N);
+      CalcEulerVector(RotationMatrixd::MakeUnchecked(R_AB), &G);
   Eigen::Matrix3Xd dw_AB_A(3, dR_AB.cols());
   for (int j = 0; j < dR_AB.cols(); ++j) {
     const Eigen::Matrix3d W =
@@ -106,7 +114,7 @@ void CalcEulerVectorAndGradient(const RotationMatrix<AutoDiffXd>& R_AB_ad,
     dw_AB_A.col(j) << (W(2, 1) - W(1, 2)) / 2, (W(0, 2) - W(2, 0)) / 2,
         (W(1, 0) - W(0, 1)) / 2;
   }
-  *y = math::InitializeAutoDiff(a_AB, N * dw_AB_A);
+  *y = math::InitializeAutoDiff(a_AB, G * dw_AB_A);
 }
 
 // The supported combinations are

@@ -12,6 +12,7 @@
 #include "drake/common/random.h"
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/math/cross_product.h"
 #include "drake/math/random_rotation.h"
 #include "drake/math/rigid_transform.h"
 #include "drake/math/roll_pitch_yaw.h"
@@ -243,8 +244,52 @@ TEST_F(RpyLinkTest, SubnormalAngle) {
   }
 }
 
+// Near θ = 0, computing 1 − (θ/2)cot(θ/2) ≈ θ²/12 loses its relative accuracy
+// to cancellation, and k̂ is accurate only to about ε/θ. Neither affects a or
+// G(a) beyond roundoff. The first term multiplies [k̂]×², whose norm is at most
+// 1. Apart from that term, k̂ enters G(a) only as (θ/2)[k̂]× = [a]×/2, and
+// a = θk̂ is accurate to roundoff. So the gradient must match one computed from
+// the series
+//
+//   G(a) = I − [a]×/2 + (1/12 + θ²/720)[a]×² + O(θ⁴)[a]×²
+//
+// to within roundoff, even for θ so small that θ² underflows. With R_WA = R_LB
+// = I, small roll, pitch, and yaw angles give R_AB = R_WL to full precision,
+// with θ about equal to the angles' norm.
+TEST_F(RpyLinkTest, SmallAnglesMatchSeries) {
+  const Vector3d k = Vector3d(0.3, -0.8, 0.5).normalized();
+  for (double theta : {1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-12, 1e-15, 1e-20,
+                       1e-100, 1e-200, 1e-300}) {
+    Eigen::VectorXd q(6);
+    q << theta * k, 0.2, -0.5, 0.7;
+    plant_->SetPositions(context_.get(), q);
+    const Frame<double>& link_frame = plant_->get_frame(link_frame_index_);
+    Eigen::MatrixXd Jq_w_WL(3, 6);
+    plant_->CalcJacobianAngularVelocity(*context_, JacobianWrtVariable::kQDot,
+                                        link_frame, plant_->world_frame(),
+                                        plant_->world_frame(), &Jq_w_WL);
+    for (bool from_autodiff : {false, true}) {
+      const OrientationVectorConstraint constraint =
+          MakeConstraint(RotationMatrixd(), RotationMatrixd(), from_autodiff);
+      Eigen::VectorXd y;
+      constraint.Eval(q, &y);
+      const Vector3d a = y;
+      // The roll, pitch, and yaw angles equal a to first order in θ.
+      EXPECT_TRUE(CompareMatrices(a, theta * k, theta * (theta + 1e-15)))
+          << "θ = " << theta;
+      const Eigen::Matrix3d A = math::VectorToSkewSymmetric(a);
+      const double theta_squared = a.squaredNorm();
+      const Eigen::Matrix3d G_series = Eigen::Matrix3d::Identity() - A / 2 +
+                                       (1.0 / 12 + theta_squared / 720) * A * A;
+      const Eigen::MatrixXd dadq = CalcGradient(constraint, q);
+      EXPECT_TRUE(CompareMatrices(dadq, G_series * Jq_w_WL, 1e-15))
+          << "θ = " << theta << ", from_autodiff = " << from_autodiff;
+    }
+  }
+}
+
 // Compares the gradient with a numerical one at several angles, including θ
-// near π, where N(a) is farthest from the identity.
+// near π, where G(a) is farthest from the identity.
 TEST_F(RpyLinkTest, GradientAtManyAngles) {
   const Eigen::VectorXd q =
       (Eigen::VectorXd(6) << 0.4, -0.3, 1.1, 0.2, -0.5, 0.7).finished();
