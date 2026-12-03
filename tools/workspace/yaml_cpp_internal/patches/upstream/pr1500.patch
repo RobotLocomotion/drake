@@ -1,0 +1,1230 @@
+Drake needs to cherry-pick this patch in order to remove the global
+variables that were used by the prior regex implementation.
+
+From a1dc1cf21900a9ad455929fb8381edad64bcde02 Mon Sep 17 00:00:00 2001
+From: "Alex Thiessen (for Siemens Inc.)"
+ <149499004+alex-thiessen-for-siemens@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 09:06:47 +0100
+Subject: [PATCH] Use compile-time matchers for RegEx expressions (#1500)
+
+* Use compile-time matchers for RegEx expressions
+
+Replace scanner and emitter expressions with private C++11 compile-time
+matchers. Eliminate runtime AST construction, dynamic vector storage,
+and static destruction in YAML::RegEx.
+
+Keep stream matcher instantiation inside yaml-cpp so Windows DLL
+consumers do not require unexported Stream internals.
+
+Add compile-time and boundary tests and a reproducible benchmark for
+matching and parser/emitter throughput.
+
+Reference verification: not applicable
+This changes only an internal matcher representation and lifetime
+behavior; it does not change YAML syntax, schema resolution, or native
+conversion semantics.
+
+* Add test covering emission in static destructors
+
+Add an integration death test covering #1281 to verify that emitting
+from a static object's destructor during program termination does not
+wrap plain scalars in double quotes due to destroyed matchers.
+
+Add static assertions covering #1471 ensuring RegEx and CharBitSet
+remain trivially destructible and trivially copyable.
+
+Reference verification: not applicable
+This covers static deinitialization emission to prevent regressions and
+asserts compile-time trivial destructibility; it does not change YAML
+syntax, schema resolution, or native conversion semantics.
+
+log: Use constexpr RegEx - fixes destructor order fiasco
+
+
+--- src/emitterutils.cpp
++++ src/emitterutils.cpp
+@@ -6,8 +6,6 @@
+ #include "emitterutils.h"
+ #include "exp.h"
+ #include "indentation.h"
+-#include "regex_yaml.h"
+-#include "regeximpl.h"
+ #include "stringsource.h"
+ #include "yaml-cpp/binary.h"  // IWYU pragma: keep
+ #include "yaml-cpp/null.h"
+@@ -174,16 +172,8 @@ bool IsValidPlainScalar(const char* str, std::size_t size, FlowType::value flowT
+   }
+ 
+   // then check until something is disallowed
+-  static const RegEx disallowed_flow =
+-      Exp::EndScalarInFlow() | (Exp::BlankOrBreak() + Exp::Comment()) |
+-      Exp::NotPrintable() | Exp::Utf8_ByteOrderMark() | Exp::Break() |
+-      Exp::Tab() | Exp::Ampersand();
+-  static const RegEx disallowed_block =
+-      Exp::EndScalar() | (Exp::BlankOrBreak() + Exp::Comment()) |
+-      Exp::NotPrintable() | Exp::Utf8_ByteOrderMark() | Exp::Break() |
+-      Exp::Tab() | Exp::Ampersand();
+   const RegEx& disallowed =
+-      flowType == FlowType::Flow ? disallowed_flow : disallowed_block;
++      flowType == FlowType::Flow ? Exp::DisallowedFlow() : Exp::DisallowedBlock();
+ 
+   StringCharSource buffer(str, size);
+   while (buffer) {
+
+--- src/exp.cpp
++++ src/exp.cpp
+@@ -1,6 +1,7 @@
+ #include <sstream>
+ 
+ #include "exp.h"
++#include "regex_stream.h"
+ #include "stream.h"
+ #include "yaml-cpp/exceptions.h"  // IWYU pragma: keep
+ 
+@@ -10,6 +11,63 @@ struct Mark;
+ 
+ namespace YAML {
+ namespace Exp {
++namespace {
++template <typename Pattern>
++const RegEx& Matcher() {
++  static constexpr RegEx expression = MakeStreamRegEx<Pattern>();
++  return expression;
++}
++}  // namespace
++
++const RegEx& Empty() { return Matcher<Patterns::Empty>(); }
++const RegEx& Space() { return Matcher<Patterns::Space>(); }
++const RegEx& Tab() { return Matcher<Patterns::Tab>(); }
++const RegEx& Blank() { return Matcher<Patterns::Blank>(); }
++const RegEx& Break() { return Matcher<Patterns::Break>(); }
++const RegEx& BlankOrBreak() { return Matcher<Patterns::BlankOrBreak>(); }
++const RegEx& Digit() { return Matcher<Patterns::Digit>(); }
++const RegEx& Alpha() { return Matcher<Patterns::Alpha>(); }
++const RegEx& AlphaNumeric() { return Matcher<Patterns::AlphaNumeric>(); }
++const RegEx& Word() { return Matcher<Patterns::Word>(); }
++const RegEx& Hex() { return Matcher<Patterns::Hex>(); }
++const RegEx& NotPrintable() { return Matcher<Patterns::NotPrintable>(); }
++const RegEx& Utf8_ByteOrderMark() {
++  return Matcher<Patterns::Utf8ByteOrderMark>();
++}
++const RegEx& DocStart() { return Matcher<Patterns::DocumentStart>(); }
++const RegEx& DocEnd() { return Matcher<Patterns::DocumentEnd>(); }
++const RegEx& DocIndicator() { return Matcher<Patterns::DocumentIndicator>(); }
++const RegEx& BlockEntry() { return Matcher<Patterns::BlockEntry>(); }
++const RegEx& Key() { return Matcher<Patterns::Key>(); }
++const RegEx& KeyInFlow() { return Matcher<Patterns::KeyInFlow>(); }
++const RegEx& Value() { return Matcher<Patterns::Value>(); }
++const RegEx& ValueInFlow() { return Matcher<Patterns::ValueInFlow>(); }
++const RegEx& ValueInJSONFlow() { return Matcher<Patterns::ValueInJSONFlow>(); }
++const RegEx& Ampersand() { return Matcher<Patterns::Ampersand>(); }
++const RegEx& Comment() { return Matcher<Patterns::Comment>(); }
++const RegEx& Anchor() { return Matcher<Patterns::Anchor>(); }
++const RegEx& AnchorEnd() { return Matcher<Patterns::AnchorEnd>(); }
++const RegEx& URI() { return Matcher<Patterns::Uri>(); }
++const RegEx& Tag() { return Matcher<Patterns::Tag>(); }
++const RegEx& PlainScalar() { return Matcher<Patterns::PlainScalar>(); }
++const RegEx& PlainScalarInFlow() {
++  return Matcher<Patterns::PlainScalarInFlow>();
++}
++const RegEx& EndScalar() { return Matcher<Patterns::EndScalar>(); }
++const RegEx& EndScalarInFlow() { return Matcher<Patterns::EndScalarInFlow>(); }
++const RegEx& ScanScalarEndInFlow() {
++  return Matcher<Patterns::ScanScalarEndInFlow>();
++}
++const RegEx& ScanScalarEnd() { return Matcher<Patterns::ScanScalarEnd>(); }
++const RegEx& EscSingleQuote() { return Matcher<Patterns::EscSingleQuote>(); }
++const RegEx& EscBreak() { return Matcher<Patterns::EscBreak>(); }
++const RegEx& SingleQuoteEnd() { return Matcher<Patterns::SingleQuoteEnd>(); }
++const RegEx& DoubleQuoteEnd() { return Matcher<Patterns::DoubleQuoteEnd>(); }
++const RegEx& ChompIndicator() { return Matcher<Patterns::ChompIndicator>(); }
++const RegEx& Chomp() { return Matcher<Patterns::Chomp>(); }
++const RegEx& DisallowedFlow() { return Matcher<Patterns::DisallowedFlow>(); }
++const RegEx& DisallowedBlock() { return Matcher<Patterns::DisallowedBlock>(); }
++
+ unsigned ParseHex(const std::string& str, const Mark& mark) {
+   unsigned value = 0;
+   for (char ch : str) {
+
+--- src/exp.h
++++ src/exp.h
+@@ -11,196 +11,151 @@
+ #include <string>
+ 
+ #include "regex_yaml.h"
+-#include "stream.h"
+ 
+ namespace YAML {
++class Stream;
+ ////////////////////////////////////////////////////////////////////////////////
+ // Here we store a bunch of expressions for matching different parts of the
+ // file.
+ 
+ namespace Exp {
+-// misc
+-inline const RegEx& Empty() {
+-  static const RegEx e;
+-  return e;
+-}
+-inline const RegEx& Space() {
+-  static const RegEx e = RegEx(' ');
+-  return e;
+-}
+-inline const RegEx& Tab() {
+-  static const RegEx e = RegEx('\t');
+-  return e;
+-}
+-inline const RegEx& Blank() {
+-  static const RegEx e = Space() | Tab();
+-  return e;
+-}
+-inline const RegEx& Break() {
+-  static const RegEx e = RegEx('\n') | RegEx("\r\n") | RegEx('\r');
+-  return e;
+-}
+-inline const RegEx& BlankOrBreak() {
+-  static const RegEx e = Blank() | Break();
+-  return e;
+-}
+-inline const RegEx& Digit() {
+-  static const RegEx e = RegEx('0', '9');
+-  return e;
+-}
+-inline const RegEx& Alpha() {
+-  static const RegEx e = RegEx('a', 'z') | RegEx('A', 'Z');
+-  return e;
+-}
+-inline const RegEx& AlphaNumeric() {
+-  static const RegEx e = Alpha() | Digit();
+-  return e;
+-}
+-inline const RegEx& Word() {
+-  static const RegEx e = AlphaNumeric() | RegEx('-');
+-  return e;
+-}
+-inline const RegEx& Hex() {
+-  static const RegEx e = Digit() | RegEx('A', 'F') | RegEx('a', 'f');
+-  return e;
+-}
+-// Valid Unicode code points that are not part of c-printable (YAML 1.2, sec.
+-// 5.1)
+-inline const RegEx& NotPrintable() {
+-  static const RegEx e =
+-      RegEx(0) |
+-      RegEx("\x01\x02\x03\x04\x05\x06\x07\x08\x0B\x0C\x7F", REGEX_OR) |
+-      RegEx(0x0E, 0x1F) |
+-      (RegEx('\xC2') + (RegEx('\x80', '\x84') | RegEx('\x86', '\x9F')));
+-  return e;
+-}
+-inline const RegEx& Utf8_ByteOrderMark() {
+-  static const RegEx e = RegEx("\xEF\xBB\xBF");
+-  return e;
+-}
++namespace Patterns {
++using Empty = YAML::Empty;
++using Space = CharSet<' '>;
++using Tab = CharSet<'\t'>;
++using Blank = CharSet<' ', '\t'>;
++using LineFeed = Byte<'\n'>;
++using CarriageReturnLineFeed = Seq<Byte<'\r'>, Byte<'\n'>>;
++using Break = Or<LineFeed, CarriageReturnLineFeed, Byte<'\r'>>;
++using BlankOrBreak = Or<Blank, Break>;
++using Digit = Range<'0', '9'>;
++using Alpha = Or<Range<'a', 'z'>, Range<'A', 'Z'>>;
++using AlphaNumeric = Or<Alpha, Digit>;
++using Word = Or<AlphaNumeric, Byte<'-'>>;
++using Hex = Or<Digit, Range<'A', 'F'>, Range<'a', 'f'>>;
+ 
+-// actual tags
++using NotPrintableBytes =
++    CharSet<'\x01', '\x02', '\x03', '\x04', '\x05', '\x06', '\a', '\b', '\v',
++            '\f', '\x7F'>;
++using NotPrintableUtf8Tail = Or<Range<0x80, 0x84>, Range<0x86, 0x9F>>;
++using NotPrintableUtf8 = Seq<Byte<0xC2>, NotPrintableUtf8Tail>;
++using NotPrintable =
++    Or<Byte<0>, NotPrintableBytes, Range<0x0E, 0x1F>, NotPrintableUtf8>;
++using Utf8ByteOrderMark = Seq<Byte<0xEF>, Byte<0xBB>, Byte<0xBF>>;
+ 
+-inline const RegEx& DocStart() {
+-  static const RegEx e = RegEx("---") + (BlankOrBreak() | RegEx());
+-  return e;
+-}
+-inline const RegEx& DocEnd() {
+-  static const RegEx e = RegEx("...") + (BlankOrBreak() | RegEx());
+-  return e;
+-}
+-inline const RegEx& DocIndicator() {
+-  static const RegEx e = DocStart() | DocEnd();
+-  return e;
+-}
+-inline const RegEx& BlockEntry() {
+-  static const RegEx e = RegEx('-') + (BlankOrBreak() | RegEx());
+-  return e;
+-}
+-inline const RegEx& Key() {
+-  static const RegEx e = RegEx('?') + BlankOrBreak();
+-  return e;
+-}
+-inline const RegEx& KeyInFlow() {
+-  static const RegEx e = RegEx('?') + BlankOrBreak();
+-  return e;
+-}
+-inline const RegEx& Value() {
+-  static const RegEx e = RegEx(':') + (BlankOrBreak() | RegEx());
+-  return e;
+-}
+-inline const RegEx& ValueInFlow() {
+-  static const RegEx e = RegEx(':') + (BlankOrBreak() | RegEx(",]}", REGEX_OR));
+-  return e;
+-}
+-inline const RegEx& ValueInJSONFlow() {
+-  static const RegEx e = RegEx(':');
+-  return e;
+-}
+-inline const RegEx& Ampersand() {
+-  static const RegEx e = RegEx('&');
+-  return e;
+-}
+-inline const RegEx Comment() {
+-  static const RegEx e = RegEx('#');
+-  return e;
+-}
+-inline const RegEx& Anchor() {
+-  static const RegEx e = !(RegEx("[]{},", REGEX_OR) | BlankOrBreak());
+-  return e;
+-}
+-inline const RegEx& AnchorEnd() {
+-  static const RegEx e = RegEx("?:,]}%@`", REGEX_OR) | BlankOrBreak();
+-  return e;
+-}
+-inline const RegEx& URI() {
+-  static const RegEx e = Word() | RegEx("#;/?:@&=+$,_.!~*'()[]", REGEX_OR) |
+-                         (RegEx('%') + Hex() + Hex());
+-  return e;
+-}
+-inline const RegEx& Tag() {
+-  static const RegEx e = Word() | RegEx("#;/?:@&=+$_.~*'()", REGEX_OR) |
+-                         (RegEx('%') + Hex() + Hex());
+-  return e;
+-}
++using DocumentStartPrefix = Seq<Byte<'-'>, Byte<'-'>, Byte<'-'>>;
++using DocumentEndPrefix = Seq<Byte<'.'>, Byte<'.'>, Byte<'.'>>;
++using DocumentMarkerSuffix = Or<BlankOrBreak, Empty>;
++using DocumentStart = Seq<DocumentStartPrefix, DocumentMarkerSuffix>;
++using DocumentEnd = Seq<DocumentEndPrefix, DocumentMarkerSuffix>;
++using DocumentIndicator = Or<DocumentStart, DocumentEnd>;
++using BlockEntry = Seq<Byte<'-'>, DocumentMarkerSuffix>;
++using Key = Seq<Byte<'?'>, BlankOrBreak>;
++using KeyInFlow = Key;
++using Value = Seq<Byte<':'>, DocumentMarkerSuffix>;
++using FlowValueTerminators = CharSet<',', ']', '}'>;
++using ValueInFlow = Seq<Byte<':'>, Or<BlankOrBreak, FlowValueTerminators>>;
++using ValueInJSONFlow = Byte<':'>;
++using Ampersand = Byte<'&'>;
++using Comment = Byte<'#'>;
++using AnchorTerminators = CharSet<'[', ']', '{', '}', ','>;
++using Anchor = Not<Or<AnchorTerminators, BlankOrBreak>>;
++using AnchorEnd =
++    Or<CharSet<'?', ':', ',', ']', '}', '%', '@', 0x60>, BlankOrBreak>;
+ 
+-// Plain scalar rules:
+-// . Cannot start with a blank.
+-// . Can never start with any of , [ ] { } # & * ! | > \' \" % @ `
+-// . In the block context - ? : must be not be followed with a space.
+-// . In the flow context ? is illegal and : and - must not be followed with a
+-// space.
+-inline const RegEx& PlainScalar() {
+-  static const RegEx e =
+-      !(BlankOrBreak() | RegEx(",[]{}#&*!|>\'\"%@`", REGEX_OR) |
+-        (RegEx("-?:", REGEX_OR) + (BlankOrBreak() | RegEx())));
+-  return e;
+-}
+-inline const RegEx& PlainScalarInFlow() {
+-  static const RegEx e =
+-      !(BlankOrBreak() | RegEx("?,[]{}#&*!|>\'\"%@`", REGEX_OR) |
+-        (RegEx("-:", REGEX_OR) + (Blank() | RegEx())));
+-  return e;
+-}
+-inline const RegEx& EndScalar() {
+-  static const RegEx e = RegEx(':') + (BlankOrBreak() | RegEx());
+-  return e;
+-}
+-inline const RegEx& EndScalarInFlow() {
+-  static const RegEx e =
+-      (RegEx(':') + (BlankOrBreak() | RegEx() | RegEx(",]}", REGEX_OR))) |
+-      RegEx(",?[]{}", REGEX_OR);
+-  return e;
+-}
++using UriCharacters =
++    CharSet<'#', ';', '/', '?', ':', '@', '&', '=', '+', '$', ',', '_', '.',
++            '!', '~', '*', '\'', '(', ')', '[', ']'>;
++using TagCharacters = CharSet<'#', ';', '/', '?', ':', '@', '&', '=', '+', '$',
++                              '_', '.', '~', '*', '\'', '(', ')'>;
++using PercentEncoded = Seq<Byte<'%'>, Hex, Hex>;
++using Uri = Or<Word, UriCharacters, PercentEncoded>;
++using Tag = Or<Word, TagCharacters, PercentEncoded>;
+ 
+-inline const RegEx& ScanScalarEndInFlow() {
+-  static const RegEx e = (EndScalarInFlow() | (BlankOrBreak() + Comment()));
+-  return e;
+-}
++using PlainScalarTerminators =
++    CharSet<',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"',
++            '%', '@', 0x60>;
++using PlainScalarIndicators = CharSet<'-', '?', ':'>;
++using PlainScalarRejection =
++    Or<BlankOrBreak, PlainScalarTerminators,
++       Seq<PlainScalarIndicators, Or<BlankOrBreak, Empty>>>;
++using PlainScalar = Not<PlainScalarRejection>;
+ 
+-inline const RegEx& ScanScalarEnd() {
+-  static const RegEx e = EndScalar() | (BlankOrBreak() + Comment());
+-  return e;
+-}
+-inline const RegEx& EscSingleQuote() {
+-  static const RegEx e = RegEx("\'\'");
+-  return e;
+-}
+-inline const RegEx& EscBreak() {
+-  static const RegEx e = RegEx('\\') + Break();
+-  return e;
+-}
++using PlainScalarFlowTerminators =
++    CharSet<'?', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'',
++            '"', '%', '@', 0x60>;
++using PlainScalarFlowIndicators = CharSet<'-', ':'>;
++using PlainScalarFlowRejection =
++    Or<BlankOrBreak, PlainScalarFlowTerminators,
++       Seq<PlainScalarFlowIndicators, Or<Blank, Empty>>>;
++using PlainScalarInFlow = Not<PlainScalarFlowRejection>;
+ 
+-inline const RegEx& ChompIndicator() {
+-  static const RegEx e = RegEx("+-", REGEX_OR);
+-  return e;
+-}
+-inline const RegEx& Chomp() {
+-  static const RegEx e = (ChompIndicator() + Digit()) |
+-                         (Digit() + ChompIndicator()) | ChompIndicator() |
+-                         Digit();
+-  return e;
+-}
++using EndScalar = Seq<Byte<':'>, DocumentMarkerSuffix>;
++using FlowScalarTerminators = CharSet<',', '?', '[', ']', '{', '}'>;
++using EndScalarInFlowPrefix =
++    Seq<Byte<':'>, Or<BlankOrBreak, Empty, FlowValueTerminators>>;
++using EndScalarInFlow = Or<EndScalarInFlowPrefix, FlowScalarTerminators>;
++using CommentAfterBreak = Seq<BlankOrBreak, Comment>;
++using ScanScalarEndInFlow = Or<EndScalarInFlow, CommentAfterBreak>;
++using ScanScalarEnd = Or<EndScalar, CommentAfterBreak>;
++using EscSingleQuote = Seq<Byte<'\''>, Byte<'\''>>;
++using EscBreak = Seq<Byte<'\\'>, Break>;
++using SingleQuoteEnd = And<Byte<'\''>, Not<EscSingleQuote>>;
++using DoubleQuoteEnd = Byte<'"'>;
++using ChompIndicator = CharSet<'+', '-'>;
++using Chomp = Or<Seq<ChompIndicator, Digit>, Seq<Digit, ChompIndicator>,
++                 ChompIndicator, Digit>;
++using DisallowedWhitespace = Or<Tab, Ampersand>;
++using DisallowedBreak = Or<Break, DisallowedWhitespace>;
++using DisallowedEncoding = Or<Utf8ByteOrderMark, DisallowedBreak>;
++using DisallowedCharacters = Or<NotPrintable, DisallowedEncoding>;
++using DisallowedAfterComment = Or<CommentAfterBreak, DisallowedCharacters>;
++using DisallowedFlow = Or<EndScalarInFlow, DisallowedAfterComment>;
++using DisallowedBlock = Or<EndScalar, DisallowedAfterComment>;
++}  // namespace Patterns
++
++const RegEx& Empty();
++const RegEx& Space();
++const RegEx& Tab();
++const RegEx& Blank();
++const RegEx& Break();
++const RegEx& BlankOrBreak();
++const RegEx& Digit();
++const RegEx& Alpha();
++const RegEx& AlphaNumeric();
++const RegEx& Word();
++const RegEx& Hex();
++const RegEx& NotPrintable();
++const RegEx& Utf8_ByteOrderMark();
++const RegEx& DocStart();
++const RegEx& DocEnd();
++const RegEx& DocIndicator();
++const RegEx& BlockEntry();
++const RegEx& Key();
++const RegEx& KeyInFlow();
++const RegEx& Value();
++const RegEx& ValueInFlow();
++const RegEx& ValueInJSONFlow();
++const RegEx& Ampersand();
++const RegEx& Comment();
++const RegEx& Anchor();
++const RegEx& AnchorEnd();
++const RegEx& URI();
++const RegEx& Tag();
++const RegEx& PlainScalar();
++const RegEx& PlainScalarInFlow();
++const RegEx& EndScalar();
++const RegEx& EndScalarInFlow();
++const RegEx& ScanScalarEndInFlow();
++const RegEx& ScanScalarEnd();
++const RegEx& EscSingleQuote();
++const RegEx& EscBreak();
++const RegEx& SingleQuoteEnd();
++const RegEx& DoubleQuoteEnd();
++const RegEx& ChompIndicator();
++const RegEx& Chomp();
++const RegEx& DisallowedFlow();
++const RegEx& DisallowedBlock();
+ 
+ // and some functions
+ std::string Escape(Stream& in);
+
+--- /dev/null
++++ src/regex_stream.h
+@@ -0,0 +1,33 @@
++#ifndef REGEX_STREAM_H_62B23520_7C8E_11DE_8A39_0800200C9A66
++#define REGEX_STREAM_H_62B23520_7C8E_11DE_8A39_0800200C9A66
++
++#if defined(_MSC_VER) ||                                            \
++    (defined(__GNUC__) && (__GNUC__ == 3 && __GNUC_MINOR__ >= 4) || \
++     (__GNUC__ >= 4))  // GCC supports "pragma once" correctly since 3.4
++#pragma once
++#endif
++
++#include "regex_yaml.h"
++#include "streamcharsource.h"
++
++namespace YAML {
++inline int Empty::Match(const StreamCharSource& source) {
++  return static_cast<bool>(source) && source[0] == Stream::eof() ? 0 : -1;
++}
++
++template <typename Pattern>
++struct StreamRegExInvoker {
++  static int MatchStream(const Stream& stream) {
++    return Pattern::Match(StreamCharSource(stream));
++  }
++};
++
++template <typename Pattern>
++constexpr RegEx MakeStreamRegEx() {
++  return RegEx(&RegExInvoker<Pattern>::MatchString,
++               &StreamRegExInvoker<Pattern>::MatchStream,
++               &RegExInvoker<Pattern>::MatchChar);
++}
++}  // namespace YAML
++
++#endif  // REGEX_STREAM_H_62B23520_7C8E_11DE_8A39_0800200C9A66
+deleted file mode 100644
+
+--- src/regex_yaml.cpp
++++ /dev/null
+@@ -1,43 +0,0 @@
+-#include "regex_yaml.h"
+-
+-namespace YAML {
+-// constructors
+-
+-RegEx::RegEx(REGEX_OP op) : m_op(op), m_a(0), m_z(0), m_params{} {}
+-RegEx::RegEx() : RegEx(REGEX_EMPTY) {}
+-
+-RegEx::RegEx(char ch) : m_op(REGEX_MATCH), m_a(ch), m_z(0), m_params{} {}
+-
+-RegEx::RegEx(char a, char z) : m_op(REGEX_RANGE), m_a(a), m_z(z), m_params{} {}
+-
+-RegEx::RegEx(const std::string& str, REGEX_OP op)
+-    : m_op(op), m_a(0), m_z(0), m_params(str.begin(), str.end()) {}
+-
+-// combination constructors
+-RegEx operator!(const RegEx& ex) {
+-  RegEx ret(REGEX_NOT);
+-  ret.m_params.push_back(ex);
+-  return ret;
+-}
+-
+-RegEx operator|(const RegEx& ex1, const RegEx& ex2) {
+-  RegEx ret(REGEX_OR);
+-  ret.m_params.push_back(ex1);
+-  ret.m_params.push_back(ex2);
+-  return ret;
+-}
+-
+-RegEx operator&(const RegEx& ex1, const RegEx& ex2) {
+-  RegEx ret(REGEX_AND);
+-  ret.m_params.push_back(ex1);
+-  ret.m_params.push_back(ex2);
+-  return ret;
+-}
+-
+-RegEx operator+(const RegEx& ex1, const RegEx& ex2) {
+-  RegEx ret(REGEX_SEQ);
+-  ret.m_params.push_back(ex1);
+-  ret.m_params.push_back(ex2);
+-  return ret;
+-}
+-}  // namespace YAML
+
+--- src/regex_yaml.h
++++ src/regex_yaml.h
+@@ -7,82 +7,375 @@
+ #pragma once
+ #endif
+ 
++#include <array>
++#include <climits>
++#include <cstddef>
++#include <cstdint>
+ #include <string>
+-#include <vector>
+ 
+-#include "yaml-cpp/dll.h"
++#include "stringsource.h"
+ 
+ namespace YAML {
+ class Stream;
++class StreamCharSource;
+ 
+-enum REGEX_OP {
+-  REGEX_EMPTY,
+-  REGEX_MATCH,
+-  REGEX_RANGE,
+-  REGEX_OR,
+-  REGEX_AND,
+-  REGEX_NOT,
+-  REGEX_SEQ
+-};
++namespace Detail {
++static_assert(CHAR_BIT == 8, "CharBitSet requires 8-bit bytes (CHAR_BIT == 8)");
+ 
+-// simplified regular expressions
+-// . Only straightforward matches (no repeated characters)
+-// . Only matches from start of string
+-class YAML_CPP_API RegEx {
++/**
++ * @brief Fixed-capacity 256-bit set for byte-level character classes.
++ *
++ * Stores four 64-bit words in an std::array to provide constexpr bitwise
++ * operations and constant-time membership testing without dynamic allocation.
++ */
++class CharBitSet {
+  public:
+-  RegEx();
+-  explicit RegEx(char ch);
+-  RegEx(char a, char z);
+-  RegEx(const std::string& str, REGEX_OP op = REGEX_SEQ);
+-  ~RegEx() = default;
+-
+-  friend YAML_CPP_API RegEx operator!(const RegEx& ex);
+-  friend YAML_CPP_API RegEx operator|(const RegEx& ex1, const RegEx& ex2);
+-  friend YAML_CPP_API RegEx operator&(const RegEx& ex1, const RegEx& ex2);
+-  friend YAML_CPP_API RegEx operator+(const RegEx& ex1, const RegEx& ex2);
+-
+-  bool Matches(char ch) const;
+-  bool Matches(const std::string& str) const;
+-  bool Matches(const Stream& in) const;
++  constexpr CharBitSet() : m_words{{0, 0, 0, 0}} {}
++
++  constexpr CharBitSet operator|(const CharBitSet& rhs) const {
++    return CharBitSet(m_words[0] | rhs.m_words[0], m_words[1] | rhs.m_words[1],
++                      m_words[2] | rhs.m_words[2], m_words[3] | rhs.m_words[3]);
++  }
++
++  static constexpr CharBitSet FromByte(int byte) {
++    return (byte < 0 || byte >= 256)
++               ? CharBitSet()
++               : CharBitSet(
++                     (byte / 64 == 0) ? (std::uint64_t(1) << (byte % 64)) : 0,
++                     (byte / 64 == 1) ? (std::uint64_t(1) << (byte % 64)) : 0,
++                     (byte / 64 == 2) ? (std::uint64_t(1) << (byte % 64)) : 0,
++                     (byte / 64 == 3) ? (std::uint64_t(1) << (byte % 64)) : 0);
++  }
++
++  constexpr bool Contains(unsigned char byte) const {
++    return (m_words[byte / 64] & (std::uint64_t(1) << (byte % 64))) != 0;
++  }
++
++ private:
++  constexpr CharBitSet(std::uint64_t w0, std::uint64_t w1, std::uint64_t w2,
++                       std::uint64_t w3)
++      : m_words{{w0, w1, w2, w3}} {}
++
++  std::array<std::uint64_t, 4> m_words;
++};
++
++template <int... Bytes>
++struct CharSetMask;
++
++template <>
++struct CharSetMask<> {
++  static constexpr CharBitSet Value() { return CharBitSet(); }
++};
++
++template <int ByteVal, int... Bytes>
++struct CharSetMask<ByteVal, Bytes...> {
++  static constexpr CharBitSet Value() {
++    return CharBitSet::FromByte(ByteVal) | CharSetMask<Bytes...>::Value();
++  }
++  static constexpr bool Contains(unsigned char byte) {
++    return Value().Contains(byte);
++  }
++};
++}  // namespace Detail
++
++/**
++ * @brief Pattern matching end of stream or empty input with zero length.
++ */
++struct Empty {
++  static int Match(const StringCharSource& source) { return !source ? 0 : -1; }
++
++  static int Match(const StreamCharSource& source);
++
+   template <typename Source>
+-  bool Matches(const Source& source) const;
++  static int Match(const Source& source) {
++    return static_cast<bool>(source) ? -1 : 0;
++  }
++
++  static constexpr bool MatchesEmpty() { return true; }
++  static constexpr bool MatchesOneChar(char) { return false; }
++};
+ 
+-  int Match(const std::string& str) const;
+-  int Match(const Stream& in) const;
++/**
++ * @brief Pattern matching a single literal byte value.
++ * @tparam ByteVal The byte value to match.
++ */
++template <int ByteVal>
++struct Byte {
+   template <typename Source>
+-  int Match(const Source& source) const;
++  static int Match(const Source& source) {
++    return static_cast<bool>(source) &&
++                   static_cast<unsigned char>(source[0]) == ByteVal
++               ? 1
++               : -1;
++  }
+ 
+- private:
+-  explicit RegEx(REGEX_OP op);
++  static constexpr bool MatchesEmpty() { return false; }
++  static constexpr bool MatchesOneChar(char ch) {
++    return static_cast<unsigned char>(ch) == ByteVal;
++  }
++};
+ 
++/**
++ * @brief Pattern matching any single byte within inclusive range [First, Last].
++ * @tparam First Lower bound of the byte range.
++ * @tparam Last Upper bound of the byte range.
++ */
++template <int First, int Last>
++struct Range {
+   template <typename Source>
+-  bool IsValidSource(const Source& source) const;
++  static int Match(const Source& source) {
++    return static_cast<bool>(source) &&
++                   static_cast<unsigned char>(source[0]) >= First &&
++                   static_cast<unsigned char>(source[0]) <= Last
++               ? 1
++               : -1;
++  }
++
++  static constexpr bool MatchesEmpty() { return false; }
++  static constexpr bool MatchesOneChar(char ch) {
++    return static_cast<unsigned char>(ch) >= First &&
++           static_cast<unsigned char>(ch) <= Last;
++  }
++};
++
++/**
++ * @brief Pattern matching any byte from a compile-time set of byte values.
++ * @tparam Bytes The variadic list of byte values forming the set.
++ */
++template <int... Bytes>
++struct CharSet {
+   template <typename Source>
+-  int MatchUnchecked(const Source& source) const;
++  static int Match(const Source& source) {
++    return static_cast<bool>(source) &&
++                   Detail::CharSetMask<Bytes...>::Contains(
++                       static_cast<unsigned char>(source[0]))
++               ? 1
++               : -1;
++  }
++
++  static constexpr bool MatchesEmpty() { return false; }
++  static constexpr bool MatchesOneChar(char ch) {
++    return Detail::CharSetMask<Bytes...>::Contains(
++        static_cast<unsigned char>(ch));
++  }
++};
++
++/**
++ * @brief Alternation combinator matching the first matching pattern in order.
++ * @tparam First First pattern to attempt.
++ * @tparam Rest Subsequent fallback patterns.
++ */
++template <typename First, typename... Rest>
++struct Or;
+ 
++template <typename Pattern>
++struct Or<Pattern> {
+   template <typename Source>
+-  int MatchOpEmpty(const Source& source) const;
++  static int Match(const Source& source) {
++    return Pattern::Match(source);
++  }
++
++  static constexpr bool MatchesEmpty() { return Pattern::MatchesEmpty(); }
++  static constexpr bool MatchesOneChar(char ch) {
++    return Pattern::MatchesOneChar(ch);
++  }
++};
++
++template <typename First, typename Next, typename... Rest>
++struct Or<First, Next, Rest...> {
++  using Tail = Or<Next, Rest...>;
++
+   template <typename Source>
+-  int MatchOpMatch(const Source& source) const;
++  static int Match(const Source& source) {
++    const int first = First::Match(source);
++    return first >= 0 ? first : Tail::Match(source);
++  }
++
++  static constexpr bool MatchesEmpty() {
++    return First::MatchesEmpty() || Tail::MatchesEmpty();
++  }
++  static constexpr bool MatchesOneChar(char ch) {
++    return First::MatchesOneChar(ch) || Tail::MatchesOneChar(ch);
++  }
++};
++
++/**
++ * @brief Conjunction combinator requiring all patterns to match at position.
++ * @tparam First First pattern that must match.
++ * @tparam Rest Remaining patterns that must also match.
++ */
++template <typename First, typename... Rest>
++struct And;
++
++template <typename Pattern>
++struct And<Pattern> {
+   template <typename Source>
+-  int MatchOpRange(const Source& source) const;
++  static int Match(const Source& source) {
++    return Pattern::Match(source);
++  }
++
++  static constexpr bool MatchesEmpty() { return Pattern::MatchesEmpty(); }
++  static constexpr bool MatchesOneChar(char ch) {
++    return Pattern::MatchesOneChar(ch);
++  }
++};
++
++template <typename First, typename Next, typename... Rest>
++struct And<First, Next, Rest...> {
++  using Tail = And<Next, Rest...>;
++
+   template <typename Source>
+-  int MatchOpOr(const Source& source) const;
++  static int Match(const Source& source) {
++    const int first = First::Match(source);
++    return first >= 0 && Tail::Match(source) >= 0 ? first : -1;
++  }
++
++  static constexpr bool MatchesEmpty() {
++    return First::MatchesEmpty() && Tail::MatchesEmpty();
++  }
++  static constexpr bool MatchesOneChar(char ch) {
++    return First::MatchesOneChar(ch) && Tail::MatchesOneChar(ch);
++  }
++};
++
++/**
++ * @brief Negation combinator matching one byte when Pattern fails to match.
++ * @tparam Pattern The pattern that must not match.
++ */
++template <typename Pattern>
++struct Not {
+   template <typename Source>
+-  int MatchOpAnd(const Source& source) const;
++  static int Match(const Source& source) {
++    return Pattern::Match(source) >= 0 ? -1 : 1;
++  }
++
++  static constexpr bool MatchesEmpty() { return false; }
++  static constexpr bool MatchesOneChar(char ch) {
++    return !Pattern::MatchesOneChar(ch);
++  }
++};
++
++/**
++ * @brief Sequence combinator matching patterns consecutively from left to right.
++ * @tparam First First pattern in the sequence.
++ * @tparam Rest Subsequent patterns in the sequence.
++ */
++template <typename First, typename... Rest>
++struct Seq;
++
++template <typename Pattern>
++struct Seq<Pattern> {
+   template <typename Source>
+-  int MatchOpNot(const Source& source) const;
++  static int Match(const Source& source) {
++    return Pattern::Match(source);
++  }
++
++  static constexpr bool MatchesEmpty() { return Pattern::MatchesEmpty(); }
++  static constexpr bool MatchesOneChar(char ch) {
++    return Pattern::MatchesOneChar(ch);
++  }
++};
++
++template <typename First, typename Next, typename... Rest>
++struct Seq<First, Next, Rest...> {
++  using Tail = Seq<Next, Rest...>;
++
+   template <typename Source>
+-  int MatchOpSeq(const Source& source) const;
++  static int Match(const Source& source) {
++    const int first = First::Match(source);
++    if (first < 0)
++      return -1;
++    const int right = Tail::Match(source + first);
++    return right < 0 ? -1 : first + right;
++  }
++
++  static constexpr bool MatchesEmpty() {
++    return First::MatchesEmpty() && Tail::MatchesEmpty();
++  }
++  static constexpr bool MatchesOneChar(char ch) {
++    return (First::MatchesEmpty() && Tail::MatchesOneChar(ch)) ||
++           (First::MatchesOneChar(ch) && Tail::MatchesEmpty());
++  }
++};
++
++template <typename Pattern>
++struct RegExPattern {};
++
++template <typename Pattern>
++struct RegExInvoker {
++  static int MatchString(const StringCharSource& source) {
++    return Pattern::Match(source);
++  }
++
++  static constexpr bool MatchChar(char ch) {
++    return Pattern::MatchesOneChar(ch);
++  }
++};
++
++class RegEx;
++
++template <typename Pattern>
++constexpr RegEx MakeStreamRegEx();
++
++/**
++ * @brief Trivially destructible regular expression holding compiled matchers.
++ *
++ * Wraps compile-time template matchers behind uniform function pointers
++ * without runtime heap allocations or dynamic AST construction.
++ */
++class RegEx {
++ public:
++  using StringMatcher = int (*)(const StringCharSource&);
++  using StreamMatcher = int (*)(const Stream&);
++  using CharMatcher = bool (*)(char);
++
++  constexpr RegEx()
++      : m_match_string(&RegExInvoker<Empty>::MatchString),
++        m_match_stream(nullptr),
++        m_match_char(&RegExInvoker<Empty>::MatchChar) {}
++
++  template <typename Pattern>
++  constexpr explicit RegEx(RegExPattern<Pattern>)
++      : m_match_string(&RegExInvoker<Pattern>::MatchString),
++        m_match_stream(nullptr),
++        m_match_char(&RegExInvoker<Pattern>::MatchChar) {}
++
++  int Match(const std::string& str) const {
++    return Match(StringCharSource(str.c_str(), str.size()));
++  }
++  int Match(const StringCharSource& source) const {
++    return m_match_string(source);
++  }
++  int Match(const Stream& stream) const {
++    return m_match_stream ? m_match_stream(stream) : -1;
++  }
++
++  constexpr bool Matches(char ch) const { return m_match_char(ch); }
++  bool Matches(const std::string& str) const { return Match(str) >= 0; }
++  bool Matches(const StringCharSource& source) const {
++    return Match(source) >= 0;
++  }
++  bool Matches(const Stream& stream) const { return Match(stream) >= 0; }
+ 
+  private:
+-  REGEX_OP m_op;
+-  char m_a{};
+-  char m_z{};
+-  std::vector<RegEx> m_params;
++  constexpr RegEx(StringMatcher string_matcher, StreamMatcher stream_matcher,
++                  CharMatcher char_matcher)
++      : m_match_string(string_matcher),
++        m_match_stream(stream_matcher),
++        m_match_char(char_matcher) {}
++
++  template <typename Pattern>
++  friend constexpr RegEx MakeStreamRegEx();
++
++  StringMatcher m_match_string;
++  StreamMatcher m_match_stream;
++  CharMatcher m_match_char;
+ };
+-}  // namespace YAML
+ 
+-#include "regeximpl.h"
++template <typename Pattern>
++constexpr RegEx MakeRegEx() {
++  return RegEx(RegExPattern<Pattern>());
++}
++}  // namespace YAML
+ 
+ #endif  // REGEX_H_62B23520_7C8E_11DE_8A39_0800200C9A66
+deleted file mode 100644
+
+--- src/regeximpl.h
++++ /dev/null
+@@ -1,189 +0,0 @@
+-#ifndef REGEXIMPL_H_62B23520_7C8E_11DE_8A39_0800200C9A66
+-#define REGEXIMPL_H_62B23520_7C8E_11DE_8A39_0800200C9A66
+-
+-#if defined(_MSC_VER) ||                                            \
+-    (defined(__GNUC__) && (__GNUC__ == 3 && __GNUC_MINOR__ >= 4) || \
+-     (__GNUC__ >= 4))  // GCC supports "pragma once" correctly since 3.4
+-#pragma once
+-#endif
+-
+-#include "stream.h"
+-#include "streamcharsource.h"
+-#include "stringsource.h"
+-
+-namespace YAML {
+-// query matches
+-inline bool RegEx::Matches(char ch) const {
+-  std::string str;
+-  str += ch;
+-  return Matches(str);
+-}
+-
+-inline bool RegEx::Matches(const std::string& str) const {
+-  return Match(str) >= 0;
+-}
+-
+-inline bool RegEx::Matches(const Stream& in) const { return Match(in) >= 0; }
+-
+-template <typename Source>
+-inline bool RegEx::Matches(const Source& source) const {
+-#if ((defined(_MSVC_LANG) && _MSVC_LANG >= 201103L) || __cplusplus >= 201103L)
+-  static_assert(!std::is_same<Source, const char*>::value,
+-#endif
+-    "Must use StringCharSource instead of plain C-string");
+-  return Match(source) >= 0;
+-}
+-
+-// Match
+-// . Matches the given string against this regular expression.
+-// . Returns the number of characters matched.
+-// . Returns -1 if no characters were matched (the reason for
+-//   not returning zero is that we may have an empty regex
+-//   which is ALWAYS successful at matching zero characters).
+-// . REMEMBER that we only match from the start of the buffer!
+-inline int RegEx::Match(const std::string& str) const {
+-  StringCharSource source(str.c_str(), str.size());
+-  return Match(source);
+-}
+-
+-inline int RegEx::Match(const Stream& in) const {
+-  StreamCharSource source(in);
+-  return Match(source);
+-}
+-
+-template <typename Source>
+-inline bool RegEx::IsValidSource(const Source& source) const {
+-  return source;
+-}
+-
+-template <>
+-inline bool RegEx::IsValidSource<StringCharSource>(
+-    const StringCharSource& source) const {
+-  switch (m_op) {
+-    case REGEX_MATCH:
+-    case REGEX_RANGE:
+-      return source;
+-    default:
+-      return true;
+-  }
+-}
+-
+-template <typename Source>
+-inline int RegEx::Match(const Source& source) const {
+-  return IsValidSource(source) ? MatchUnchecked(source) : -1;
+-}
+-
+-template <typename Source>
+-inline int RegEx::MatchUnchecked(const Source& source) const {
+-  switch (m_op) {
+-    case REGEX_EMPTY:
+-      return MatchOpEmpty(source);
+-    case REGEX_MATCH:
+-      return MatchOpMatch(source);
+-    case REGEX_RANGE:
+-      return MatchOpRange(source);
+-    case REGEX_OR:
+-      return MatchOpOr(source);
+-    case REGEX_AND:
+-      return MatchOpAnd(source);
+-    case REGEX_NOT:
+-      return MatchOpNot(source);
+-    case REGEX_SEQ:
+-      return MatchOpSeq(source);
+-  }
+-
+-  return -1;
+-}
+-
+-//////////////////////////////////////////////////////////////////////////////
+-// Operators
+-// Note: the convention MatchOp*<Source> is that we can assume
+-// IsSourceValid(source).
+-//       So we do all our checks *before* we call these functions
+-
+-// EmptyOperator
+-template <typename Source>
+-inline int RegEx::MatchOpEmpty(const Source& source) const {
+-  return source[0] == Stream::eof() ? 0 : -1;
+-}
+-
+-template <>
+-inline int RegEx::MatchOpEmpty<StringCharSource>(
+-    const StringCharSource& source) const {
+-  return !source ? 0 : -1;  // the empty regex only is successful on the empty
+-                            // string
+-}
+-
+-// MatchOperator
+-template <typename Source>
+-inline int RegEx::MatchOpMatch(const Source& source) const {
+-  if (source[0] != m_a)
+-    return -1;
+-  return 1;
+-}
+-
+-// RangeOperator
+-template <typename Source>
+-inline int RegEx::MatchOpRange(const Source& source) const {
+-  if (m_a > source[0] || m_z < source[0])
+-    return -1;
+-  return 1;
+-}
+-
+-// OrOperator
+-template <typename Source>
+-inline int RegEx::MatchOpOr(const Source& source) const {
+-  for (const RegEx& param : m_params) {
+-    int n = param.MatchUnchecked(source);
+-    if (n >= 0)
+-      return n;
+-  }
+-  return -1;
+-}
+-
+-// AndOperator
+-// Note: 'AND' is a little funny, since we may be required to match things
+-//       of different lengths. If we find a match, we return the length of
+-//       the FIRST entry on the list.
+-template <typename Source>
+-inline int RegEx::MatchOpAnd(const Source& source) const {
+-  int first = -1;
+-  for (std::size_t i = 0; i < m_params.size(); i++) {
+-    int n = m_params[i].MatchUnchecked(source);
+-    if (n == -1)
+-      return -1;
+-    if (i == 0)
+-      first = n;
+-  }
+-  return first;
+-}
+-
+-// NotOperator
+-template <typename Source>
+-inline int RegEx::MatchOpNot(const Source& source) const {
+-  if (m_params.empty())
+-    return -1;
+-  if (m_params[0].MatchUnchecked(source) >= 0)
+-    return -1;
+-  return 1;
+-}
+-
+-// SeqOperator
+-template <typename Source>
+-inline int RegEx::MatchOpSeq(const Source& source) const {
+-  int offset = 0;
+-  for (const RegEx& param : m_params) {
+-    int n = param.Match(source + offset);  // note Match, not
+-                                           // MatchUnchecked because we
+-                                           // need to check validity after
+-                                           // the offset
+-    if (n == -1)
+-      return -1;
+-    offset += n;
+-  }
+-
+-  return offset;
+-}
+-}  // namespace YAML
+-
+-#endif  // REGEXIMPL_H_62B23520_7C8E_11DE_8A39_0800200C9A66
+
+--- src/scanscalar.cpp
++++ src/scanscalar.cpp
+@@ -3,7 +3,6 @@
+ #include <algorithm>
+ 
+ #include "exp.h"
+-#include "regeximpl.h"
+ #include "stream.h"
+ #include "yaml-cpp/exceptions.h"  // IWYU pragma: keep
+ 
+
+--- src/scantag.cpp
++++ src/scantag.cpp
+@@ -1,6 +1,4 @@
+ #include "exp.h"
+-#include "regex_yaml.h"
+-#include "regeximpl.h"
+ #include "stream.h"
+ #include "yaml-cpp/exceptions.h"  // IWYU pragma: keep
+ #include "yaml-cpp/mark.h"
+
+--- src/scantoken.cpp
++++ src/scantoken.cpp
+@@ -1,8 +1,6 @@
+ #include <sstream>
+ 
+ #include "exp.h"
+-#include "regex_yaml.h"
+-#include "regeximpl.h"
+ #include "scanner.h"
+ #include "scanscalar.h"
+ #include "scantag.h"  // IWYU pragma: keep
+@@ -341,8 +339,7 @@ void Scanner::ScanQuotedScalar() {
+ 
+   // setup the scanning parameters
+   ScanScalarParams params;
+-  RegEx end = (single ? RegEx(quote) & !Exp::EscSingleQuote() : RegEx(quote));
+-  params.end = &end;
++  params.end = single ? &Exp::SingleQuoteEnd() : &Exp::DoubleQuoteEnd();
+   params.eatEnd = true;
+   params.escape = (single ? '\'' : '\\');
+   params.indent = 0;
