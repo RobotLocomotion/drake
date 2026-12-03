@@ -2956,7 +2956,7 @@ TEST_F(SdfParserTest, MimicNoOffset) {
                    "required 'offset' attribute."));
 }
 
-TEST_F(SdfParserTest, MimicOnlyOneDOFJoint) {
+TEST_F(SdfParserTest, DrakeMimicWeldIsError) {
   plant_.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
   ParseTestString(R"""(
     <model name='a'>

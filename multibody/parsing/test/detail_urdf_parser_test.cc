@@ -585,7 +585,7 @@ TEST_F(UrdfParserTest, MimicMismatchedJoint) {
                            "joint 'joint0' which has 0 DOF."));
 }
 
-TEST_F(UrdfParserTest, MimicOnlyOneDOFJoint) {
+TEST_F(UrdfParserTest, MimicWeldIsError) {
   // Currently the <mimic> tag is only supported by SAP.
   plant_.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
   EXPECT_NE(AddModelFromUrdfString(R"""(
