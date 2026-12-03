@@ -433,6 +433,193 @@ TEST_F(SdfParserTest, ParentModelNameWithStringWorld) {
   EXPECT_NO_THROW(plant_.GetModelInstanceByName("2::b"));
 }
 
+// A world-scope reference to a model's link or frame must find the model that
+// this parse added, even when its name differs from the one in the file because
+// of the parent model name (the Parser prefix) or auto-renaming.
+class SdfParserWorldScopeNamesTest : public SdfParserTest {
+ public:
+  static constexpr char kEarlierFoo[] = R"""(
+<sdf version='1.8'>
+  <model name='foo'><link name='base'/></model>
+</sdf>)""";
+
+  // A world with a model `foo` containing a nested model `bar`, and joints and
+  // a frame that name links in them.
+  static constexpr char kWorld[] = R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'>
+      <link name='base'/>
+      <model name='bar'><link name='tip'/></model>
+    </model>
+    <joint name='weld' type='fixed'>
+      <parent>world</parent><child>foo::base</child>
+    </joint>
+    <joint name='weld_to_tip' type='fixed'>
+      <parent>foo::base</parent><child>foo::bar::tip</child>
+    </joint>
+    <frame name='tip_frame' attached_to='foo::bar::tip'/>
+  </world>
+</sdf>)""";
+
+  void ParseEarlierFoo() { AddModelsFromSdfString(kEarlierFoo); }
+
+  // Checks the joints and frame that kWorld makes, given that parsing it made
+  // the model instance `foo_name`.
+  void CheckWorld(const std::string& foo_name) {
+    ASSERT_TRUE(plant_.HasModelInstanceNamed(foo_name));
+    const ModelInstanceIndex foo = plant_.GetModelInstanceByName(foo_name);
+    const ModelInstanceIndex bar =
+        plant_.GetModelInstanceByName(foo_name + "::bar");
+    const RigidBody<double>& base = plant_.GetBodyByName("base", foo);
+    const RigidBody<double>& tip = plant_.GetBodyByName("tip", bar);
+    const Joint<double>& weld = plant_.GetJointByName("weld");
+    EXPECT_EQ(&weld.parent_body(), &plant_.world_body());
+    EXPECT_EQ(&weld.child_body(), &base);
+    const Joint<double>& weld_to_tip = plant_.GetJointByName("weld_to_tip");
+    EXPECT_EQ(&weld_to_tip.parent_body(), &base);
+    EXPECT_EQ(&weld_to_tip.child_body(), &tip);
+    EXPECT_EQ(&plant_.GetFrameByName("tip_frame").body(), &tip);
+  }
+};
+
+// Joints with <drake:independent_frames/> name frames rather than links; they
+// too use the models' names in the plant.
+TEST_F(SdfParserWorldScopeNamesTest, IndependentFrames) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'><link name='base'/><frame name='base_frame' attached_to='base'/></model>
+    <joint name='weld' type='fixed'>
+      <drake:independent_frames/>
+      <parent>world</parent><child>foo::base_frame</child>
+    </joint>
+  </world>
+</sdf>)""");
+  const Joint<double>& weld = plant_.GetJointByName("weld");
+  EXPECT_EQ(
+      &weld.child_body(),
+      &plant_.GetBodyByName("base", plant_.GetModelInstanceByName("foo_1")));
+}
+
+// The poses of the joints and frames are those the file gives, so SDFormat
+// resolved them using the names as written in the file, not the plant's names.
+TEST_F(SdfParserWorldScopeNamesTest, Poses) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'>
+      <pose>1 0 0 0 0 0</pose>
+      <link name='base'/>
+      <model name='bar'>
+        <pose>0 5 0 0 0 0</pose>
+        <link name='tip'/>
+      </model>
+    </model>
+    <joint name='weld' type='fixed'>
+      <pose>0 0 3 0 0 0</pose>
+      <parent>world</parent><child>foo::base</child>
+    </joint>
+    <joint name='weld_to_tip' type='fixed'>
+      <parent>foo::base</parent><child>foo::bar::tip</child>
+    </joint>
+    <frame name='model_offset' attached_to='foo'><pose>0 2 0 0 0 0</pose></frame>
+  </world>
+</sdf>)""");
+  const ModelInstanceIndex foo = plant_.GetModelInstanceByName("foo_1");
+  const RigidBody<double>& base = plant_.GetBodyByName("base", foo);
+  // The frame is attached to the model by its bare name.
+  EXPECT_EQ(&plant_.GetFrameByName("model_offset").body(), &base);
+  plant_.Finalize();
+  auto context = plant_.CreateDefaultContext();
+  const auto pose = [&](const Frame<double>& frame) {
+    return frame.CalcPoseInWorld(*context).translation().eval();
+  };
+  EXPECT_TRUE(
+      CompareMatrices(pose(base.body_frame()), Vector3d(1, 0, 0), kEps));
+  EXPECT_TRUE(CompareMatrices(
+      pose(
+          plant_
+              .GetBodyByName("tip", plant_.GetModelInstanceByName("foo_1::bar"))
+              .body_frame()),
+      Vector3d(1, 5, 0), kEps));
+  EXPECT_TRUE(CompareMatrices(pose(plant_.GetFrameByName("model_offset")),
+                              Vector3d(1, 2, 0), kEps));
+}
+
+// Each of several models is found under its own name in the plant.
+TEST_F(SdfParserWorldScopeNamesTest, SeveralModels) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'><link name='base'/></model>
+    <model name='baz'><link name='base'/></model>
+    <joint name='weld' type='fixed'>
+      <parent>baz::base</parent><child>foo::base</child>
+    </joint>
+  </world>
+</sdf>)""");
+  const Joint<double>& weld = plant_.GetJointByName("weld");
+  EXPECT_EQ(
+      &weld.parent_body(),
+      &plant_.GetBodyByName("base", plant_.GetModelInstanceByName("baz")));
+  EXPECT_EQ(
+      &weld.child_body(),
+      &plant_.GetBodyByName("base", plant_.GetModelInstanceByName("foo_1")));
+}
+
+// A world frame can be attached to a world joint, which resolves to the body
+// the joint's child names.
+TEST_F(SdfParserWorldScopeNamesTest, FrameAttachedToJoint) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'><link name='base'/></model>
+    <joint name='weld' type='fixed'>
+      <parent>world</parent><child>foo::base</child>
+    </joint>
+    <frame name='joint_frame' attached_to='weld'/>
+  </world>
+</sdf>)""");
+  EXPECT_EQ(
+      &plant_.GetFrameByName("joint_frame").body(),
+      &plant_.GetBodyByName("base", plant_.GetModelInstanceByName("foo_1")));
+}
+
+TEST_F(SdfParserWorldScopeNamesTest, NoRenaming) {
+  AddModelsFromSdfString(kWorld);
+  CheckWorld("foo");
+}
+
+TEST_F(SdfParserWorldScopeNamesTest, ParentModelName) {
+  AddModelsFromSdfString(kWorld, "pre");
+  CheckWorld("pre::foo");
+}
+
+TEST_F(SdfParserWorldScopeNamesTest, ParentModelNameAfterEarlierModel) {
+  ParseEarlierFoo();
+  AddModelsFromSdfString(kWorld, "pre");
+  CheckWorld("pre::foo");
+  // The earlier model is not welded to the world.
+  EXPECT_EQ(plant_.num_joints(), 2);
+}
+
+TEST_F(SdfParserWorldScopeNamesTest, AutoRenaming) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(kWorld);
+  CheckWorld("foo_1");
+  EXPECT_EQ(plant_.num_joints(), 2);
+}
+
 TEST_F(SdfParserTest, EntireInertialTagOmitted) {
   AddSceneGraph();
   // Test that parsing a link with no inertial tag yields the expected result
