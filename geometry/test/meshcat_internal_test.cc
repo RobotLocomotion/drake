@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -228,7 +229,10 @@ GTEST_TEST(TransformGeometryNameTest, SampledResults) {
       {"extra:::colon", "extra/:colon"},
       {"empty::::slash", "empty//slash"},
       {"suffixed::", "suffixed/"},
-      {"final_trio:::", "final_trio/:"}};
+      {"final_trio:::", "final_trio/:"},
+      {"has/slash", R"(has\/slash)"},
+      {R"(back\slash)", R"(back\\slash)"},
+      {"scope::a/b", R"(scope/a\/b)"}};
   // clang-format on
   for (const auto& [name, transformed] : test_names) {
     const GeometryId id = scene_graph.RegisterAnchoredGeometry(
@@ -236,6 +240,59 @@ GTEST_TEST(TransformGeometryNameTest, SampledResults) {
     EXPECT_EQ(TransformGeometryName(id, scene_graph.model_inspector()),
               transformed);
   }
+}
+
+GTEST_TEST(MeshcatPathEscapingTest, EscapeSegment) {
+  EXPECT_EQ(EscapeMeshcatPathSegment(""), "");
+  EXPECT_EQ(EscapeMeshcatPathSegment("plain"), "plain");
+  EXPECT_EQ(EscapeMeshcatPathSegment("a/b"), R"(a\/b)");
+  EXPECT_EQ(EscapeMeshcatPathSegment(R"(a\b)"), R"(a\\b)");
+  // A name that already looks escaped is escaped again; the transformation is
+  // invertible.
+  EXPECT_EQ(EscapeMeshcatPathSegment(R"(a\/b)"), R"(a\\\/b)");
+  EXPECT_EQ(EscapeMeshcatPathSegment("/"), R"(\/)");
+  EXPECT_EQ(EscapeMeshcatPathSegment("a/"), R"(a\/)");
+}
+
+GTEST_TEST(MeshcatPathEscapingTest, IsEscaped) {
+  const std::string_view path = R"(a\/b\\/c\\\/d)";
+  // 'a'(0) '\'(1) '/'(2) 'b'(3) '\'(4) '\'(5) '/'(6) 'c'(7) '\'(8) '\'(9)
+  // '\'(10) '/'(11) 'd'(12).
+  EXPECT_FALSE(IsEscapedInMeshcatPath(path, 0));
+  EXPECT_TRUE(IsEscapedInMeshcatPath(path, 2));
+  EXPECT_FALSE(IsEscapedInMeshcatPath(path, 6));
+  EXPECT_TRUE(IsEscapedInMeshcatPath(path, 11));
+  EXPECT_FALSE(IsEscapedInMeshcatPath(path, 12));
+}
+
+GTEST_TEST(MeshcatPathEscapingTest, FindSeparator) {
+  constexpr size_t npos = std::string_view::npos;
+  EXPECT_EQ(FindMeshcatPathSeparator(""), npos);
+  EXPECT_EQ(FindMeshcatPathSeparator("abc"), npos);
+  EXPECT_EQ(FindMeshcatPathSeparator("a/b"), 1);
+  EXPECT_EQ(FindMeshcatPathSeparator("/a"), 0);
+  EXPECT_EQ(FindMeshcatPathSeparator(R"(a\/b)"), npos);
+  EXPECT_EQ(FindMeshcatPathSeparator(R"(a\/b/c)"), 4);
+  // An escaped backslash doesn't escape the following slash.
+  EXPECT_EQ(FindMeshcatPathSeparator(R"(a\\/b)"), 3);
+  EXPECT_EQ(FindMeshcatPathSeparator(R"(a\\\/b)"), npos);
+  // A dangling backslash at the end is harmless.
+  EXPECT_EQ(FindMeshcatPathSeparator(R"(a\)"), npos);
+}
+
+GTEST_TEST(MeshcatPathEscapingTest, ScopedNameToPath) {
+  EXPECT_EQ(ScopedNameToMeshcatPath("body"), "body");
+  EXPECT_EQ(ScopedNameToMeshcatPath("model::body"), "model/body");
+  EXPECT_EQ(ScopedNameToMeshcatPath("a::b::c"), "a/b/c");
+  EXPECT_EQ(ScopedNameToMeshcatPath("model::a/b"), R"(model/a\/b)");
+  EXPECT_EQ(ScopedNameToMeshcatPath(R"(m/n::a\b)"), R"(m\/n/a\\b)");
+  // Every separator in the result corresponds to exactly one "::".
+  const std::string path = ScopedNameToMeshcatPath(R"(x/y::z\::w)");
+  EXPECT_EQ(path, R"(x\/y/z\\/w)");
+  const size_t first = FindMeshcatPathSeparator(path);
+  EXPECT_EQ(path.substr(0, first), R"(x\/y)");
+  const std::string_view rest = std::string_view(path).substr(first + 1);
+  EXPECT_EQ(rest.substr(0, FindMeshcatPathSeparator(rest)), R"(z\\)");
 }
 
 }  // namespace

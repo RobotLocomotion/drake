@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include <common_robotics_utilities/base64_helpers.hpp>
@@ -10,6 +11,7 @@
 #include <uuid.h>
 
 #include "drake/common/default_scalars.h"
+#include "drake/common/drake_assert.h"
 #include "drake/common/drake_export.h"
 #include "drake/common/find_resource.h"
 #include "drake/common/never_destroyed.h"
@@ -224,15 +226,58 @@ std::vector<std::shared_ptr<const MemoryFile>> UnbundleGltfAssets(
   return assets;
 }
 
+std::string EscapeMeshcatPathSegment(std::string_view name) {
+  // N.B. If this changes, make sure to update the _escape_meshcat_path_segment
+  // function in _melds.py to match.
+  std::string result;
+  result.reserve(name.size());
+  for (const char c : name) {
+    if (c == '\\' || c == '/') {
+      result.push_back('\\');
+    }
+    result.push_back(c);
+  }
+  return result;
+}
+
+bool IsEscapedInMeshcatPath(std::string_view path, size_t index) {
+  DRAKE_DEMAND(index < path.size());
+  size_t num_backslashes = 0;
+  while (index > 0 && path[index - 1] == '\\') {
+    ++num_backslashes;
+    --index;
+  }
+  return num_backslashes % 2 == 1;
+}
+
+size_t FindMeshcatPathSeparator(std::string_view path) {
+  for (size_t i = 0; i < path.size(); ++i) {
+    if (path[i] == '\\') {
+      // The next character (if any) is escaped; skip over it.
+      ++i;
+    } else if (path[i] == '/') {
+      return i;
+    }
+  }
+  return std::string_view::npos;
+}
+
+std::string ScopedNameToMeshcatPath(std::string_view scoped_name) {
+  // N.B. If this changes, make sure to update the _scoped_name_to_meshcat_path
+  // function in _meldis.py to match.
+  std::string result = EscapeMeshcatPathSegment(scoped_name);
+  size_t pos = 0;
+  while ((pos = result.find("::", pos)) != std::string::npos) {
+    result.replace(pos, 2, "/");
+    ++pos;
+  }
+  return result;
+}
+
 template <typename T>
 std::string TransformGeometryName(GeometryId geom_id,
                                   const SceneGraphInspector<T>& inspector) {
-  std::string geometry_name = inspector.GetName(geom_id);
-  size_t pos = 0;
-  while ((pos = geometry_name.find("::", pos)) != std::string::npos) {
-    geometry_name.replace(pos++, 2, "/");
-  }
-  return geometry_name;
+  return ScopedNameToMeshcatPath(inspector.GetName(geom_id));
 }
 
 DRAKE_DEFINE_FUNCTION_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_NONSYMBOLIC_SCALARS(

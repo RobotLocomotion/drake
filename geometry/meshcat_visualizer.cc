@@ -263,19 +263,15 @@ void MeshcatVisualizer<T>::SetObjects(
   // This code is arbitrarily flattening it because the current SceneGraph API
   // is insufficient to support walking the tree.
   for (FrameId frame_id : inspector.GetAllFrameIds()) {
-    const std::string frame_name = frame_id == inspector.world_frame_id()
-                                       ? std::string{}
-                                       : inspector.GetName(frame_id);
-    std::string frame_path =
+    // MultibodyPlant declares frames with SceneGraph using "::". We replace
+    // those with `/` here to expose the full tree to Meshcat. Any "/" (or "\")
+    // within a name is escaped so that it doesn't introduce spurious nesting.
+    const std::string frame_path =
         frame_id == inspector.world_frame_id()
             ? params_.prefix
-            : fmt::format("{}/{}", params_.prefix, frame_name);
-    // MultibodyPlant declares frames with SceneGraph using "::". We replace
-    // those with `/` here to expose the full tree to Meshcat.
-    size_t pos = 0;
-    while ((pos = frame_path.find("::", pos)) != std::string::npos) {
-      frame_path.replace(pos++, 2, "/");
-    }
+            : fmt::format("{}/{}", params_.prefix,
+                          internal::ScopedNameToMeshcatPath(
+                              inspector.GetName(frame_id)));
 
     const MeshcatVisualizerSurfaceVelocityData* surface_velocity_data = nullptr;
     if (const auto it = surface_velocity_data_.find(frame_id);

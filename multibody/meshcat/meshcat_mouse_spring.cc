@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "drake/common/drake_assert.h"
+#include "drake/geometry/meshcat_internal.h"
 #include "drake/geometry/scene_graph_inspector.h"
 #include "drake/multibody/math/spatial_algebra.h"
 #include "drake/multibody/plant/externally_applied_spatial_force.h"
@@ -71,17 +72,14 @@ void MeshcatMouseSpring::BuildPathToBodyMap(
     const RigidBody<double>* body = plant_.GetBodyFromFrameId(frame_id);
     if (body == nullptr) continue;  // Not a body frame of this plant.
     // MeshcatVisualizer publishes each frame's geometry under a node named by
-    // the frame's name with "::" model-instance separators replaced by "/",
-    // e.g. "/drake/<prefix>/my_model/my_body/<geometry>". We read that frame
-    // name straight from SceneGraph (rather than reconstructing it from the
-    // plant) and key on it ("my_model/my_body"), matching it within the dragged
-    // path below.
-    std::string path = inspector.GetName(frame_id);
-    for (size_t pos = 0; (pos = path.find("::", pos)) != std::string::npos;) {
-      path.replace(pos, 2, "/");
-      pos += 1;  // Start searching after the newly inserted `/`.
-    }
-    path_to_body_[std::move(path)] = body->index();
+    // the frame's name with "::" model-instance separators replaced by "/" (and
+    // any "/" within a name escaped as "\/"), e.g.
+    // "/drake/<prefix>/my_model/my_body/<geometry>". We read that frame name
+    // straight from SceneGraph (rather than reconstructing it from the plant)
+    // and convert it the same way MeshcatVisualizer does, keying on the result
+    // ("my_model/my_body") and matching it within the dragged path below.
+    path_to_body_[geometry::internal::ScopedNameToMeshcatPath(
+        inspector.GetName(frame_id))] = body->index();
   }
 }
 
@@ -211,8 +209,13 @@ std::optional<BodyIndex> FindBodyForPath(
     const std::string needle = "/" + segment;
     for (size_t pos = path.find(needle); pos != std::string::npos;
          pos = path.find(needle, pos + 1)) {
+      // The leading '/' of the needle must be a path separator, not an
+      // escaped "\/" within some other name.
+      if (geometry::internal::IsEscapedInMeshcatPath(path, pos)) continue;
       const size_t after = pos + needle.size();
-      if (after == path.size() || path[after] == '/') {
+      if (after == path.size() ||
+          (path[after] == '/' &&
+           !geometry::internal::IsEscapedInMeshcatPath(path, after))) {
         best_len = segment.size();
         body_index = index;
         break;

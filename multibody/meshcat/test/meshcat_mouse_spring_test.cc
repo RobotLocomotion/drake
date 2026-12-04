@@ -347,6 +347,56 @@ GTEST_TEST(MeshcatMouseSpringLoopTest, DragShadowBody) {
       primary.default_mass() * kStiffness * (target - anchor), 1e-12));
 }
 
+// A "/" in a body name is escaped in its Meshcat path (as MeshcatVisualizer
+// does), so body "a/b" is identified by the path segment "a\/b", and is not
+// confused with body "a".
+GTEST_TEST(MeshcatMouseSpringLoopTest, DragBodyWithSlashInName) {
+  SceneGraph<double> scene_graph;
+  MultibodyPlant<double> plant(0.0);
+  plant.RegisterAsSourceForSceneGraph(&scene_graph);
+  const RigidBody<double>& body_a = plant.AddRigidBody(
+      "a", SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1));
+  const RigidBody<double>& body_ab = plant.AddRigidBody(
+      "a/b", SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1));
+  plant.Finalize();
+
+  MeshcatMouseSpring spring(geometry::GetTestEnvironmentMeshcat(), &plant,
+                            scene_graph);
+  const std::vector<RigidTransformd> poses(plant.num_bodies(),
+                                           RigidTransformd::Identity());
+  const std::vector<SpatialVelocity<double>> velocities(
+      plant.num_bodies(), SpatialVelocity<double>::Zero());
+
+  struct Case {
+    std::string path;
+    std::optional<BodyIndex> expected;
+  };
+  const std::vector<Case> cases = {
+      {R"(/drake/illustration/a\/b/box)", body_ab.index()},
+      {R"(/drake/illustration/a/box\/1)", body_a.index()},
+      // The unescaped path no longer refers to "a/b"; it is a geometry "b" of
+      // body "a".
+      {"/drake/illustration/a/b", body_a.index()},
+      // An escaped "/" never delimits a body segment.
+      {R"(/drake/illustration/x\/a/box)", std::nullopt},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.path);
+    const Meshcat::VirtualSpringKinematics drag{
+        .path = c.path,
+        .body_point_in_world = Vector3d::Zero(),
+        .target_point_in_world = Vector3d::UnitZ()};
+    const auto forces = MeshcatMouseSpringTester::CalcAppliedSpatialForce(
+        spring, drag, poses, velocities);
+    if (c.expected.has_value()) {
+      ASSERT_EQ(forces.size(), 1);
+      EXPECT_EQ(forces[0].body_index, *c.expected);
+    } else {
+      EXPECT_TRUE(forces.empty());
+    }
+  }
+}
+
 // When a shorter segment ("body") and a longer, more-specific one ("m1/body")
 // both match a path, the longest wins.
 GTEST_TEST(FindBodyForPathTest, PrefersLongestSegment) {
