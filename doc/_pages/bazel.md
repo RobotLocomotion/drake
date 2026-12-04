@@ -294,7 +294,7 @@ development tools:
 debugging symbols, and produce nicely formatted browse-able coverage reports.
 
 Drake's ``kcov`` build system integration is only supported on Ubuntu, not
-macOS.
+macOS. It reports coverage of C++ code only; Python code is not covered.
 
 In some cases, running kcov builds and regular builds from the same source
 tree will lead to Bazel error messages like "this rule is missing dependency

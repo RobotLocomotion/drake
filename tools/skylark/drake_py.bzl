@@ -223,13 +223,12 @@ def drake_py_test(
             name = "alt_binder/" + name,
             opt_in_condition = opt_in_condition,
             opt_out_conditions = (opt_out_conditions or []) + [
-                # Sanitizers and memcheck use `test_lang_filters` to opt-out of
-                # py_tests, but for some reason that filter doesn't work on the
-                # alt_binder tests, so we need to skip them explicitly.
+                # Sanitizers, memcheck and kcov use `test_lang_filters` to
+                # opt-out of py_tests, but for some reason that filter doesn't
+                # work on the alt_binder tests, so we need to skip them
+                # explicitly.
                 "//tools:using_sanitizer",
                 "//tools/valgrind:enabled",
-                # Python coverage tests are allowed in `test_lang_filters`, but
-                # we actually only want coverage of the primary binder.
                 "//tools/kcov:enabled",
             ],
         )
