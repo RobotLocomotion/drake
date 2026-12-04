@@ -89,7 +89,7 @@ class MeshModelMaker:
         mass: float | None = None,
         at_com: bool = False,
         p_GoBo: np.array = None,
-        encoded_package: str = "none",
+        encoded_package: str = "auto",
     ):
         """
         Read the given mesh definition and construct a corresponding SDFormat
@@ -281,6 +281,8 @@ class MeshModelMaker:
         mesh_name = mesh_path.name
 
         if package_spec == "none":
+            # A plain filename is not a URI; the parsers warn when they read
+            # it. It is only used when explicitly requested.
             return mesh_name
 
         package_path = None

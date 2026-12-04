@@ -5,7 +5,7 @@
       <collision name='collision'>
         <geometry>
           <mesh>
-            <uri>box.vtk</uri>
+            <uri>package://drake/multibody/plant/test/box.vtk</uri>
             <scale>0.1 0.1 0.1</scale>
           </mesh>
         </geometry>
