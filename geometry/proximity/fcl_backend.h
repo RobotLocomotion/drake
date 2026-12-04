@@ -1,10 +1,15 @@
 #pragma once
 
+#include <memory>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include <fcl/fcl.h>
 
 #include "drake/common/drake_export.h"
+#include "drake/common/eigen_types.h"
+#include "drake/math/rigid_transform.h"
 
 namespace drake {
 namespace geometry {
@@ -27,7 +32,7 @@ namespace internal DRAKE_NO_EXPORT {
  `collisionGeometry()`, `setUserData()`, `setTransform()`, `computeLocalAABB()`,
  the broadphase manager's register/update/getObjects methods, and the shapes of
  the free `collide()` and `distance()` functions are all common. They disagree
- in six places, and absorbing exactly these six is the policy's whole job:
+ in seven places, and absorbing these seven is the policy's whole job:
 
  - D1 Shape data members are spelled differently. FCL stores a box's full
       extent in `side` and a cylinder's full length in `lz`; Coal stores
@@ -48,7 +53,9 @@ namespace internal DRAKE_NO_EXPORT {
  - D4 Convex hull representation. FCL's `Convex` consumes Drake's
       PolygonSurfaceMesh face encoding directly; Coal's needs the faces
       fan-triangulated into `Triangle32`, and its constructor takes a different
-      argument list. Hence MakeFaces()/MakeConvex().
+      argument list. As a consequence, Coal's face count is the number of
+      triangles rather than the number of polygons. Hence FaceData and
+      MakeFaces()/CountFaces()/MakeConvex().
  - D5 Broadphase callback protocol. FCL takes a function pointer plus an opaque
       `void* cdata`; Coal takes a subclass of CollisionCallBackBase /
       DistanceCallBackBase. Drake's narrowphase callbacks keep the FCL-style
@@ -58,14 +65,60 @@ namespace internal DRAKE_NO_EXPORT {
       and HF_OBBRSS, makes GEOM_CONVEX an alias for GEOM_CONVEX32, and orders
       the enumerators differently. An exhaustive switch therefore cannot be
       shared. Hence NodeTypeName().
+ - D7 Transform types differ. FCL's `setTransform()` and free functions take an
+      `Eigen::Isometry3d`; Coal has its own `Transform3s`. Hence Transform and
+      ToTransform().
 
  The policy interface is structural: it contains only the members used by
- backend-independent proximity code, with no separate base class or interface
- declaration to keep synchronized. */
+ backend-independent proximity code (including its test utilities), with no
+ separate base class or interface declaration to keep synchronized. */
 struct FclBackend {
   using Object = fcl::CollisionObjectd;
   using Geometry = fcl::CollisionGeometryd;
   using NodeType = fcl::NODE_TYPE;
+  using Transform = Eigen::Isometry3d;
+
+  using Box = fcl::Boxd;
+  using Capsule = fcl::Capsuled;
+  using Convex = fcl::Convexd;
+  using Cylinder = fcl::Cylinderd;
+  using Ellipsoid = fcl::Ellipsoidd;
+  using Halfspace = fcl::Halfspaced;
+  using Sphere = fcl::Sphered;
+
+  /* The per-face data a Convex is built from (see D4). FCL consumes Drake's
+   PolygonSurfaceMesh encoding -- [count, v0, v1, ..., count, ...] -- as is. */
+  using FaceData = std::vector<int>;
+
+  /* Converts a Drake pose into the transform type the library's API consumes.
+   */
+  static Transform ToTransform(const math::RigidTransformd& X_AB) {
+    return X_AB.GetAsIsometry3();
+  }
+
+  /* Converts the faces of a convex PolygonSurfaceMesh, given in that class's
+   flat encoding, into the face data a Convex requires (see D4). FCL stores
+   polygons directly, so this is the identity. */
+  static FaceData MakeFaces(const std::vector<int>& face_data) {
+    return face_data;
+  }
+
+  /* Returns the number of faces in `faces`, which for FCL is the number of
+   polygons the mesh reported rather than anything derived from `faces` (see
+   D4). */
+  static int CountFaces(const FaceData&, int num_polygons) {
+    return num_polygons;
+  }
+
+  /* Constructs a convex hull geometry. The argument list is normalized across
+   backends; FCL infers its vertex count and does not use `num_vertices` (see
+   D4). */
+  static std::shared_ptr<Convex> MakeConvex(
+      std::shared_ptr<std::vector<Vector3<double>>> vertices,
+      int /* num_vertices */, std::shared_ptr<FaceData> faces, int num_faces) {
+    return std::make_shared<Convex>(std::move(vertices), num_faces,
+                                    std::move(faces));
+  }
 
   /* Returns the name Drake uses for the given node type (see D6).
 
