@@ -228,8 +228,9 @@ def drake_py_test(
                 # alt_binder tests, so we need to skip them explicitly.
                 "//tools:using_sanitizer",
                 "//tools/valgrind:enabled",
-                # Python coverage tests are allowed in `test_lang_filters`, but
-                # we actually only want coverage of the primary binder.
+                # Python tests are allowed in `test_lang_filters`, but they
+                # produce no coverage data, so don't bother running the
+                # alt_binder duplicates.
                 "//tools/kcov:enabled",
             ],
         )
