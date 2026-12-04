@@ -3755,7 +3755,8 @@ where HJ is a "Hessian-like" quantity associated with J𝑠_V_ABp_E, Bp's
 spatial velocity Jacobian in frame A with respect to 𝑠, expressed in
 frame E (see CalcJacobianSpatialVelocity()). "Speeds" 𝑠 is either q̇ ≜
 [q̇₁ ... q̇ₙ]ᵀ (n = nq = number of generalized positions) or v ≜ [v₁
-... vₙ]ᵀ (n = nv = number of generalized velocities).
+... vₙ]ᵀ (n = nv = number of generalized velocities). For readability,
+J𝑠_V_ABp_E is abbreviated J𝑠_E below.
 
 
 .. raw:: html
@@ -3779,8 +3780,10 @@ evaluating ᴱd/dt(J𝑠_V_ABp_E) at 𝑠ᵢ = 1 with all other speeds zero, so
 it exists even where N(q) does not (e.g., at a roll-pitch-yaw gimbal
 lock). The first two expressions above define HJ𝑠_V_ABp_E and
 Dᵢ(J𝑠_V_ABp_E). The two that follow them relate Dᵢ(J𝑠_V_ABp_E) to the
-partial derivatives ᴱ∂(J𝑠_V_ABp_E)/∂qₖ, which is why HJ𝑠_V_ABp_E is
-called "Hessian-like".
+partial derivatives ᴱ∂(J𝑠_V_ABp_E)/∂qₖ. See the
+
+Note:
+    below for why HJ is "Hessian-like".
 
 HJ𝑠_V_ABp_E is related to Bp's spatial acceleration in A. When E = A
 (or when frame E's orientation in A is independent of q):
@@ -3858,13 +3861,16 @@ Some uses for the result returned by this function include:
   ∂²(ᴬd/dt V_ABp)/∂𝑠ᵢ∂𝑠ⱼ needs 2Sᵢⱼ (not Dᵢⱼ).
 
 Note:
-    The special prefix HJ signifies derivatives of a Jacobian. Unlike
-    a conventional Hessian, HJ𝑠_V_ABp_E is generally not symmetric
-    (Dᵢⱼ ≠ Dⱼᵢ). For example, asymmetry arises in its angular rows
-    because angular velocity is generally not the time derivative of
-    any quantity. Its translational rows are a conventional Hessian
-    ∂²(p_AoBp_A)/∂qᵢ∂qⱼ when E = A and 𝑠 = q̇, but are generally
-    asymmetric otherwise.
+    The special prefix HJ signifies derivatives of a Jacobian, which
+    are Hessian-like, but generally not a Hessian. A conventional
+    Hessian is the array of second partial derivatives ∂²f/∂qᵢ∂qⱼ of a
+    function f(q), i.e., the partial derivatives of the Jacobian
+    ∂f/∂q, so it is symmetric. In contrast, HJ𝑠_V_ABp_E is generally
+    not symmetric (Dᵢⱼ ≠ Dⱼᵢ). For example, asymmetry arises in its
+    angular rows because angular velocity is generally not the time
+    derivative of any quantity. Its translational rows are a
+    conventional Hessian ∂²(p_AoBp_A)/∂qᵢ∂qⱼ when E = A and 𝑠 = q̇,
+    but are generally asymmetric otherwise.
 
 Parameter ``context``:
     The state of the multibody system.
