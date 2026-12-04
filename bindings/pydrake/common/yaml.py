@@ -668,8 +668,8 @@ def yaml_load_typed(
     child_name=None,
     defaults=None,
     allow_yaml_with_no_schema=False,
-    allow_schema_with_no_yaml=True,
-    retain_map_defaults=True,
+    allow_schema_with_no_yaml=None,
+    retain_map_defaults=None,
 ):
     """Loads either a ``data`` str or a ``filename`` against the given
     ``schema`` type and returns an instance of that type.
@@ -701,12 +701,15 @@ def yaml_load_typed(
         allow_schema_with_no_yaml: Allows the schema to provide more key-value
             pairs than are present in the YAML data. In other words, objects
             can have default values that are left intact unless the YAML data
-            provides a value.
+            provides a value. When not provided (i.e., None), this is True if
+            ``defaults`` is provided and False otherwise, as in C++.
         retain_map_defaults: If set to true, when parsing a Mapping the loader
            will merge the YAML data into the destination, instead of replacing
            the dict contents entirely. In other words, a Mapping field in a
            schema can have default values that are left intact unless the YAML
-           data provides a value *for that specific key*.
+           data provides a value *for that specific key*. When not provided
+           (i.e., None), this is True if ``defaults`` is provided and False
+           otherwise, as in C++.
     """
 
     # Infer the schema when possible.
@@ -717,7 +720,12 @@ def yaml_load_typed(
             )
         schema = type(defaults)
 
-    # Choose the allow/retain setting in case none were provided.
+    # Choose the allow/retain setting in case none were provided. As in C++,
+    # they are enabled by default only when the caller provides defaults.
+    if allow_schema_with_no_yaml is None:
+        allow_schema_with_no_yaml = defaults is not None
+    if retain_map_defaults is None:
+        retain_map_defaults = defaults is not None
     options = _LoadYamlOptions(
         allow_yaml_with_no_schema=allow_yaml_with_no_schema,
         allow_schema_with_no_yaml=allow_schema_with_no_yaml,
