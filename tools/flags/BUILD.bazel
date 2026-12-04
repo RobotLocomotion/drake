@@ -250,27 +250,6 @@ string_flag(
 )
 
 # -----------------------------------------------------------------------------
-# Deprecated flags.
-
-# The (deprecated) :zlib_repo flag configures where Drake obtains @zlib from.
-string_flag(
-    name = "zlib_repo",
-    build_setting_default = "default",
-    deprecation = "DRAKE DEPRECATED: The zlib_repo flag is deprecated for removal; the future default will be 'source'. If you want to build zlib from source as a Bazel module, no action is necessary (that will be the future default). If you want to keep using 'hardcoded', you must either use --override_module on the command line or local_path_override in MODULE.bazel. The deprecated code will be removed from Drake on or after 2026-12-01.",
-    # Avoid deprecation warning during `bazel build //...`.
-    tags = ["manual"],
-    values = [
-        # The default is based on :private_runtime_repo_default -- "internal"
-        # maps to "source" and "external" maps to "hardcoded".
-        "default",
-        # Compile zlib from source.
-        "source",
-        # Hard-coded linkopts.
-        "hardcoded",
-    ],
-)
-
-# -----------------------------------------------------------------------------
 # Configuration for solver back-ends.
 #
 # Drake's SolverInterface wraps third-party solver libraries into common API.
@@ -399,15 +378,17 @@ bool_flag(
 # -----------------------------------------------------------------------------
 # Configuration for Drake features.
 
-# When set to 'nanobind', uses nanobind to provide pydrake bindings. This will
-# become Drake's default around 2026-12-01.
+# When set to 'nanobind', uses nanobind to provide pydrake bindings. This is
+# Drake's default.
 #
 # When set to 'pybind11', uses pybind11 to provide pydrake bindings. This is
 # deprecated and will be removed from Drake on or after 2027-03-01. For help,
 # see https://github.com/RobotLocomotion/drake/issues/21572#porting-guide.
 string_flag(
     name = "python_binder",
-    build_setting_default = "pybind11",
+    build_setting_default = "nanobind",
+    # TODO(#21572) Remove "pybind11" and simplify this flag once pybind11
+    # support is removed from Drake.
     values = [
         "pybind11",
         "nanobind",
@@ -427,9 +408,12 @@ bool_flag(
     build_setting_default = True,
 )
 
-# When False, Drake's Python-related software (i.e., pydrake, pybind11 headers,
-# tutorials, and Python lcmtypes) will not be installed. (This might be helpful
-# to avoid spending time compiling code that's not needed.)
+# When False, Drake's Python-related software (i.e., pydrake, tutorials, Python
+# lcmtypes, and the pybind11 headers when pybind11 is the binder) will not be
+# installed. (This might be helpful to avoid spending time compiling code that's
+# not needed.)
+# TODO(#21572): Drop the pybind11 headers mention once pybind11 support is
+# removed.
 bool_flag(
     name = "install_python",
     build_setting_default = True,
@@ -444,28 +428,6 @@ string_flag(
         "shared",
         "static",
     ],
-)
-
-# -----------------------------------------------------------------------------
-
-# Internal use only. These must appear here to avoid deprecation warnings.
-
-# Remove on 2026-12-01 along with deprecation.
-config_setting(
-    name = "flag_zlib_repo_hardcoded",
-    flag_values = {
-        ":zlib_repo": "hardcoded",
-    },
-    visibility = ["//tools/workspace/zlib:__pkg__"],
-)
-
-# Remove on 2026-12-01 along with deprecation.
-config_setting(
-    name = "flag_zlib_repo_default",
-    flag_values = {
-        ":zlib_repo": "default",
-    },
-    visibility = ["//tools/workspace/zlib:__pkg__"],
 )
 
 add_lint_tests()

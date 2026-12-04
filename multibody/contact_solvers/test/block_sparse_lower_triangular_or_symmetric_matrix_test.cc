@@ -217,6 +217,37 @@ GTEST_TEST(TriangularBlockSparseMatrixTest, SetBlock) {
   EXPECT_EQ(A.block(2, 1), m);
 }
 
+GTEST_TEST(TriangularBlockSparseMatrixTest, AddToBlockIndexed) {
+  /* Dynamic-size blocks. */
+  BlockSparseSymmetricMatrixXd A = MakeSymmetricMatrix();
+  const std::vector<int> rows = {0, 3};
+  const std::vector<int> cols = {2};
+  const MatrixXd m = MakeArbitraryMatrix(2, 1);
+  MatrixXd expected = A21;
+  expected(0, 2) += 2.0 * m(0, 0);
+  expected(3, 2) += 2.0 * m(1, 0);
+  A.AddToBlock(2, 1, rows, cols, 2.0, m);
+  EXPECT_EQ(A.block(2, 1), expected);
+
+  /* Fixed-size 3×3 blocks accept smaller (fixed or dynamic) contributions. */
+  const BlockSparsityPattern pattern({3, 3}, {{0, 1}, {1}});
+  BlockSparseSymmetricMatrix3d A3(pattern);
+  BlockSparseLowerTriangularMatrix3d L3(pattern);
+  A3.SetZero();
+  L3.SetZero();
+  const std::vector<int> ends = {0, 2};
+  const Matrix2d B = (Matrix2d() << 1, 2, 2, 4).finished();
+  A3.AddToBlock(0, 0, ends, ends, 3.0, B);
+  L3.AddToBlock(1, 0, ends, ends, 3.0, MatrixXd(B));
+  Matrix3d expected3 = Matrix3d::Zero();
+  expected3(0, 0) = 3.0;
+  expected3(0, 2) = 6.0;
+  expected3(2, 0) = 6.0;
+  expected3(2, 2) = 12.0;
+  EXPECT_EQ(A3.block(0, 0), expected3);
+  EXPECT_EQ(L3.block(1, 0), expected3);
+}
+
 GTEST_TEST(TriangularBlockSparseMatrixTest, ZeroRowsAndColumns) {
   /* Throws for lower triangular matrix. */
   BlockSparseLowerTriangularMatrixXd A_triangular = MakeLowerTriangularMatrix();

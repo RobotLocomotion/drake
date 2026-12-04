@@ -69,6 +69,8 @@ def pybind_py_library(
         linkstatic = 1,
         copts = cc_copts + EXTRA_PYBIND_COPTS,
         # Always link to the binding library.
+        # TODO(#21572) Collapse this select to nanobind-only once pybind11
+        # support is removed.
         deps = select({
             "@drake//tools/workspace/nanobind:enabled": [
                 "@drake//tools/workspace/nanobind",

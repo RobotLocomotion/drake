@@ -7,8 +7,8 @@ def dm_control_internal_repository(
         name = name,
         repository = "deepmind/dm_control",
         upgrade_type = "release",
-        commit = "1.0.50",
-        sha256 = "27b6f88ba9ff3da88e679d5aea81a5cacf74d8a1d7c47fb252d7b2146bc0762c",  # noqa
+        commit = "1.0.52",
+        sha256 = "a21da410236f17d44d836d11a8ca3904cf43c4fe77c05afa4698483b89c9cda4",  # noqa
         build_file = ":package.BUILD.bazel",
         mirrors = mirrors,
     )

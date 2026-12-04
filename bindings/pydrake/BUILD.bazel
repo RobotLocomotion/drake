@@ -541,6 +541,8 @@ install(
         "//tools/workspace/nanobind:enabled": [
             "//tools/workspace/nanobind:install",
         ],
+        # TODO(#21572) Drop this pybind11 branch once pybind11 support is
+        # removed.
         "//conditions:default": [
             "@pybind11//:install",
         ],

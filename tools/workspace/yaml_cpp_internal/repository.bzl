@@ -13,7 +13,8 @@ def yaml_cpp_internal_repository(
         patches = [
             ":patches/upstream/pr1398.patch",
             ":patches/upstream/pr1469.patch",
-            ":patches/upstream/pr1471.patch",
+            ":patches/upstream/pr1500.patch",
+            ":patches/upstream/pr1528.patch",
             ":patches/emit-local-tag.patch",
         ],
         mirrors = mirrors,

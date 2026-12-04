@@ -391,6 +391,45 @@ double ParseJointDamping(const SDFormatDiagnostic& diagnostic,
   return damping;
 }
 
+// Validates the dry friction, //axis/dynamics/friction, of each axis of
+// `joint_spec`, and returns the first valid non-zero value together with the
+// element that specifies it, so that diagnostics point at that element. If no
+// axis specifies a valid non-zero value, returns zero and the joint element.
+// For a joint with two axes, the first valid non-zero value is returned;
+// MultibodyPlant does not support dry friction for such a joint, so the caller
+// warns and ignores it either way.
+//
+// Of the joint types Drake supports, only a universal joint has a second axis.
+// libsdformat loads an <axis2> for any joint type, so this reads the second
+// axis only for a universal joint, and a stray <axis2> on any other joint type
+// is ignored.
+std::pair<double, const sdf::Element*> GetJointDryFriction(
+    const SDFormatDiagnostic& diagnostic, const sdf::Joint& joint_spec) {
+  double dry_friction = 0.0;
+  const sdf::Element* element = joint_spec.Element().get();
+  const unsigned int num_axes =
+      joint_spec.Type() == sdf::JointType::UNIVERSAL ? 2 : 1;
+  for (unsigned int axis_index = 0; axis_index < num_axes; ++axis_index) {
+    const sdf::JointAxis* axis = joint_spec.Axis(axis_index);
+    if (axis == nullptr || axis->Element() == nullptr) {
+      continue;
+    }
+    const sdf::ElementPtr dynamics = axis->Element()->FindElement("dynamics");
+    const sdf::Element* axis_element =
+        dynamics != nullptr ? dynamics.get() : axis->Element().get();
+    const double axis_dry_friction = axis->Friction();
+    if (!ValidateJointDryFriction(diagnostic.MakePolicyForNode(*axis_element),
+                                  axis_dry_friction, joint_spec.Name())) {
+      continue;
+    }
+    if (dry_friction == 0.0 && axis_dry_friction != 0.0) {
+      dry_friction = axis_dry_friction;
+      element = axis_element;
+    }
+  }
+  return {dry_friction, element};
+}
+
 // We interpret a value of exactly zero to specify un-actuated joints. Thus, the
 // user would say <effort>0</effort>. The effort_limit should be non-negative.
 // SDFormat internally interprets a negative effort limit as infinite and only
@@ -842,7 +881,8 @@ const Frame<double>* FindFrame(const SDFormatDiagnostic& diagnostic,
 // either. A frame attached to one belongs to the model that declares it, which
 // may have links, so this checks the model of each frame along the chain of
 // attachments, as FindFrame() does.
-// TODO(#25151) Allow those in <parent> once an ordinary joint can name them.
+// Allowing those in <parent> would need an ordinary joint to be able to name
+// them too, which it can't.
 const Frame<double>* FindIndependentJointFrame(
     const SDFormatDiagnostic& diagnostic, const sdf::Joint& joint_spec,
     const char* element_name, const std::string& frame_name,
@@ -918,6 +958,40 @@ const JointType<double>& AddJointBetweenFrames(MultibodyPlant<double>* plant,
       name, frame_Jp, frame_Jc, std::forward<Args>(args)...));
 }
 
+// Returns true if `link_name`, which libsdformat resolved from the <`tag`>
+// child of `joint_spec`, names a link or the world. Otherwise reports an error
+// and returns false. When an endpoint resolves to a model's implicit
+// __model__ frame, which isn't a link, as for a frame in a static model with
+// no links, or for the static model itself, the joint can't use it.
+//
+// This works from the SDFormat names alone, so that it can diagnose the joint
+// before any lookup in the plant, which would throw for a name that doesn't
+// match the instances the plant registered (e.g., with a parser prefix).
+bool CheckJointNamesLink(const SDFormatDiagnostic& diagnostic,
+                         const sdf::Joint& joint_spec, const char* tag,
+                         const std::string& raw_name,
+                         const std::string& link_name,
+                         ModelInstanceIndex model_instance,
+                         const MultibodyPlant<double>& plant) {
+  if (link_name.empty() || link_name == "world") return true;
+  const auto [scope, local_name] = sdf::SplitName(link_name);
+  if (local_name != "__model__") return true;
+  // Report the model by its name in the SDFormat file, as scoped from the model
+  // instance that the joint is in.
+  const std::string model_name =
+      scope.empty() ? plant.GetModelInstanceName(model_instance)
+      : model_instance == world_model_instance()
+          ? scope
+          : sdf::JoinName(plant.GetModelInstanceName(model_instance), scope);
+  diagnostic.Error(
+      joint_spec.Element(),
+      fmt::format("<joint name='{0}'>: <{1}>{2}</{1}> resolves to model '{3}' "
+                  "rather than to a link. Name a link, or a frame attached to "
+                  "a link.",
+                  joint_spec.Name(), tag, raw_name, model_name));
+  return false;
+}
+
 // Returns the frames of a standard SDFormat joint, which has a single joint
 // frame J located by its <pose>: Jp and Jc are both placed at J, on the parent
 // and child links. X_WM should be an identity when adding a world joint
@@ -927,11 +1001,24 @@ std::optional<JointFrames> ResolveJointFramesAtJ(
     const SDFormatDiagnostic& diagnostic, const RigidTransformd& X_WM,
     const sdf::Joint& joint_spec, ModelInstanceIndex model_instance,
     const MultibodyPlant<double>& plant, bool is_model_joint) {
-  const RigidBody<double>& parent_body = GetBodyByLinkSpecificationName(
-      ResolveJointParentLinkName(diagnostic, joint_spec), model_instance,
-      plant);
-  const RigidBody<double>& child_body = GetBodyByLinkSpecificationName(
-      ResolveJointChildLinkName(diagnostic, joint_spec), model_instance, plant);
+  const std::string parent_link_name =
+      ResolveJointParentLinkName(diagnostic, joint_spec);
+  const std::string child_link_name =
+      ResolveJointChildLinkName(diagnostic, joint_spec);
+  // Check both, so that we report both errors.
+  const bool parent_ok = CheckJointNamesLink(
+      diagnostic, joint_spec, "parent", joint_spec.ParentName(),
+      parent_link_name, model_instance, plant);
+  const bool child_ok = CheckJointNamesLink(
+      diagnostic, joint_spec, "child", joint_spec.ChildName(), child_link_name,
+      model_instance, plant);
+  if (!parent_ok || !child_ok) {
+    return std::nullopt;
+  }
+  const RigidBody<double>& parent_body =
+      GetBodyByLinkSpecificationName(parent_link_name, model_instance, plant);
+  const RigidBody<double>& child_body =
+      GetBodyByLinkSpecificationName(child_link_name, model_instance, plant);
 
   const DiagnosticPolicy policy =
       diagnostic.MakePolicyForNode(*joint_spec.Element());
@@ -1080,6 +1167,13 @@ bool AddJointFromSpecification(
     return false;
   }
 
+  auto set_dry_friction = [&](const Joint<double>& joint) {
+    const auto [dry_friction, element] =
+        GetJointDryFriction(diagnostic, joint_spec);
+    SetDefaultJointDryFriction(diagnostic.MakePolicyForNode(*element),
+                               dry_friction, joint.index(), plant);
+  };
+
   // These will only be populated for prismatic and revolute joints.
   double lower_limit = 0;
   double upper_limit = 0;
@@ -1110,6 +1204,7 @@ bool AddJointFromSpecification(
       plant->get_mutable_joint(joint.index())
           .set_acceleration_limits(Vector1d(-acceleration_limit),
                                    Vector1d(acceleration_limit));
+      set_dry_friction(joint);
       AddJointActuatorFromSpecification(diagnostic, joint_spec, joint, plant);
       AddPrismaticSpringFromSpecification(diagnostic, joint_spec, joint, plant);
       break;
@@ -1131,6 +1226,7 @@ bool AddJointFromSpecification(
       plant->get_mutable_joint(joint.index())
           .set_acceleration_limits(Vector1d(-acceleration_limit),
                                    Vector1d(acceleration_limit));
+      set_dry_friction(joint);
       AddJointActuatorFromSpecification(diagnostic, joint_spec, joint, plant);
       if (!AddRevoluteSpringFromSpecification(diagnostic, joint_spec, joint,
                                               plant)) {
@@ -1174,6 +1270,7 @@ bool AddJointFromSpecification(
         frames_I.X_CJc = frames->X_CJc.value_or(RigidTransformd()) * X_JI;
         const auto& joint = AddJointBetweenFrames<UniversalJoint>(
             plant, joint_spec.Name(), frames_I, damping);
+        set_dry_friction(joint);
         // At most, this prints a warning (it does not add an actuator).
         AddJointActuatorFromSpecification(diagnostic, joint_spec, joint, plant);
       }
@@ -1183,6 +1280,7 @@ bool AddJointFromSpecification(
       const double damping = ParseJointDamping(diagnostic, joint_spec);
       const auto& joint = AddJointBetweenFrames<BallRpyJoint>(
           plant, joint_spec.Name(), *frames, damping);
+      set_dry_friction(joint);
       // At most, this prints a warning (it does not add an actuator).
       AddJointActuatorFromSpecification(diagnostic, joint_spec, joint, plant);
       break;
@@ -1203,6 +1301,7 @@ bool AddJointFromSpecification(
       plant->get_mutable_joint(joint.index())
           .set_acceleration_limits(Vector1d(-acceleration_limit),
                                    Vector1d(acceleration_limit));
+      set_dry_friction(joint);
       AddJointActuatorFromSpecification(diagnostic, joint_spec, joint, plant);
       if (!AddRevoluteSpringFromSpecification(diagnostic, joint_spec, joint,
                                               plant)) {
@@ -1219,6 +1318,7 @@ bool AddJointFromSpecification(
       const auto& joint = AddJointBetweenFrames<ScrewJoint>(
           plant, joint_spec.Name(), *frames, axis_J, screw_thread_pitch,
           damping);
+      set_dry_friction(joint);
       AddJointActuatorFromSpecification(diagnostic, joint_spec, joint, plant);
       break;
     }
@@ -1250,12 +1350,150 @@ bool AddJointFromSpecification(
   return true;
 }
 
-// Helper method to parse a custom drake:mimic tag.
+// Which axes a mimic names. Index 0 is `axis` and index 1 is `axis2`.
+struct MimicAxes {
+  int follower{0};
+  int leader{0};
+  // Whether the leader joint name is relative to the follower's model, so it
+  // can name a joint in a nested model (e.g., "inner::leader"). SDFormat
+  // allows that; the custom drake:mimic tag does not.
+  bool scoped_leader_name{false};
+};
+
+// Helper method to add a coupler constraint from a mimic specification.
+// Reports diagnostics against `mimic_node` using `mimic_tag` in messages
+// (e.g., "mimic" or "drake:mimic"). The coupler models
+// q_follower = gear_ratio * q_leader + delta_q.
+bool AddMimicCouplerConstraint(
+    const SDFormatDiagnostic& diagnostic, sdf::ElementPtr mimic_node,
+    const std::string& mimic_tag, const sdf::Joint& joint_spec,
+    const std::string& joint_to_mimic, const MimicAxes& axes, double gear_ratio,
+    double delta_q, ModelInstanceIndex model_instance,
+    MultibodyPlant<double>* plant) {
+  // Find the leader joint. A scoped name names a model, relative to the
+  // follower's, that holds the joint. (libsdformat reports a missing model
+  // before we get here.)
+  auto [leader_instance, leader_name] =
+      axes.scoped_leader_name ? GetResolvedModelInstanceAndLocalName(
+                                    joint_to_mimic, model_instance, *plant)
+                              : std::pair{model_instance, joint_to_mimic};
+  if (!plant->HasJointNamed(leader_name, leader_instance)) {
+    diagnostic.Error(
+        mimic_node,
+        fmt::format("Joint '{}' {} element specifies joint '{}' which"
+                    " does not exist.",
+                    joint_spec.Name(), mimic_tag, joint_to_mimic));
+    return false;
+  }
+
+  const Joint<double>& joint0 =
+      plant->GetJointByName(joint_spec.Name(), model_instance);
+  const Joint<double>& joint1 =
+      plant->GetJointByName(leader_name, leader_instance);
+
+  // A mimic must name an axis that its joint has. (libsdformat loads an axis2
+  // on any joint type, so this can't be left to the XML schema.)
+  const auto axis_exists = [&](const char* role, const Joint<double>& joint,
+                               int axis_index) {
+    if (axis_index < joint.num_velocities()) {
+      return true;
+    }
+    diagnostic.Error(
+        mimic_node,
+        fmt::format("Joint '{}' {} element names the {} of the {} joint "
+                    "'{}', but that joint has {} dofs.",
+                    joint_spec.Name(), mimic_tag,
+                    axis_index == 0 ? "axis" : "axis2", role, joint.name(),
+                    joint.num_velocities()));
+    return false;
+  };
+  if (!axis_exists("follower", joint0, axes.follower) ||
+      !axis_exists("leader", joint1, axes.leader)) {
+    return false;
+  }
+
+  // An axis can't mimic itself. (A universal joint's first axis can mimic its
+  // second, which is a multi-dof mimic handled below.)
+  if (&joint0 == &joint1 && axes.follower == axes.leader) {
+    diagnostic.Error(mimic_node,
+                     fmt::format("Joint '{}' {} element specifies "
+                                 "joint '{}'. Joints cannot mimic themselves.",
+                                 joint_spec.Name(), mimic_tag, joint_to_mimic));
+    return false;
+  }
+
+  if (joint0.num_velocities() != 1 || joint1.num_velocities() != 1) {
+    // SDFormat allows mimicking an individual axis of a multi-dof joint, but
+    // Drake's coupler constraint only couples whole single-dof joints. Warn
+    // and ignore the tag, rather than fail, because the file is well-formed.
+    diagnostic.Warning(
+        mimic_node,
+        fmt::format("Drake only supports the {} element for "
+                    "single-dof joints. The joint '{}' (with {} "
+                    "dofs) is attempting to mimic joint '{}' (with "
+                    "{} dofs). The {} element will be ignored.",
+                    mimic_tag, joint0.name(), joint0.num_velocities(),
+                    joint_to_mimic, joint1.num_velocities(), mimic_tag));
+    return true;
+  }
+
+  plant->AddCouplerConstraint(joint0, joint1, gear_ratio, delta_q);
+  return true;
+}
+
+// Helper method to parse SDFormat //joint/axis/mimic, //joint/axis2/mimic,
+// and the custom //joint/drake:mimic tag into coupler constraints.
 bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
                    const sdf::Joint& joint_spec,
                    ModelInstanceIndex model_instance,
                    MultibodyPlant<double>* plant) {
-  if (!joint_spec.Element()->HasElement("drake:mimic")) return true;
+  const bool has_drake_mimic = joint_spec.Element()->HasElement("drake:mimic");
+
+  // Collect official SDFormat 1.11+ mimic constraints from axis and axis2.
+  struct OfficialMimic {
+    sdf::ElementPtr node;
+    sdf::MimicConstraint constraint;
+    int follower_axis_index{};
+  };
+  std::vector<OfficialMimic> official_mimics;
+  for (int axis_index = 0; axis_index < 2; ++axis_index) {
+    const sdf::JointAxis* axis = joint_spec.Axis(axis_index);
+    if (axis == nullptr) continue;
+    const std::optional<sdf::MimicConstraint> mimic = axis->Mimic();
+    if (!mimic.has_value()) continue;
+    DRAKE_DEMAND(axis->Element() != nullptr);
+    DRAKE_DEMAND(axis->Element()->HasElement("mimic"));
+    official_mimics.push_back(
+        {axis->Element()->GetElement("mimic"), *mimic, axis_index});
+  }
+
+  if (!has_drake_mimic && official_mimics.empty()) {
+    return true;
+  }
+
+  // Official SDFormat mimic:
+  //   follower = multiplier * (leader - reference) + offset
+  // which matches Drake's coupler
+  //   q0 = gear_ratio * q1 + Δq
+  // when gear_ratio = multiplier and Δq = offset - multiplier * reference.
+  for (const OfficialMimic& item : official_mimics) {
+    const double gear_ratio = item.constraint.Multiplier();
+    const double delta_q =
+        item.constraint.Offset() - gear_ratio * item.constraint.Reference();
+    const int leader_axis_index = item.constraint.Axis() == "axis2" ? 1 : 0;
+    const MimicAxes axes{.follower = item.follower_axis_index,
+                         .leader = leader_axis_index,
+                         .scoped_leader_name = true};
+    if (!AddMimicCouplerConstraint(diagnostic, item.node, "mimic", joint_spec,
+                                   item.constraint.Joint(), axes, gear_ratio,
+                                   delta_q, model_instance, plant)) {
+      return false;
+    }
+  }
+
+  if (!has_drake_mimic) {
+    return true;
+  }
 
   sdf::ElementPtr mimic_node = joint_spec.Element()->GetElement("drake:mimic");
 
@@ -1268,23 +1506,6 @@ bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
   }
 
   const std::string joint_to_mimic = mimic_node->Get<std::string>("joint");
-
-  if (!plant->HasJointNamed(joint_to_mimic, model_instance)) {
-    diagnostic.Error(
-        mimic_node,
-        fmt::format("Joint '{}' drake:mimic element specifies joint '{}' which"
-                    " does not exist.",
-                    joint_spec.Name(), joint_to_mimic));
-    return false;
-  }
-
-  if (joint_to_mimic == joint_spec.Name()) {
-    diagnostic.Error(mimic_node,
-                     fmt::format("Joint '{}' drake:mimic element specifies "
-                                 "joint '{}'. Joints cannot mimic themselves.",
-                                 joint_spec.Name(), joint_to_mimic));
-    return false;
-  }
 
   if (!mimic_node->HasAttribute("multiplier")) {
     diagnostic.Error(
@@ -1303,30 +1524,10 @@ bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
   }
 
   const double gear_ratio = mimic_node->Get<double>("multiplier");
-  const double offset = mimic_node->Get<double>("offset");
-
-  const Joint<double>& joint0 =
-      plant->GetJointByName(joint_spec.Name(), model_instance);
-  const Joint<double>& joint1 =
-      plant->GetJointByName(joint_to_mimic, model_instance);
-
-  if (joint0.num_velocities() != 1 || joint1.num_velocities() != 1) {
-    // The URDF documentation is ambiguous as to whether multi-dof joints
-    // are supported by the mimic tag (which the drake:mimic tag is analogous
-    // to). So we only raise a warning, not an error.
-    diagnostic.Warning(
-        mimic_node,
-        fmt::format("Drake only supports the drake:mimic element for "
-                    "single-dof joints. The joint '{}' (with {} "
-                    "dofs) is attempting to mimic joint '{}' (with "
-                    "{} dofs). The drake:mimic element will be ignored.",
-                    joint0.name(), joint0.num_velocities(), joint_to_mimic,
-                    joint1.num_velocities()));
-  } else {
-    plant->AddCouplerConstraint(joint0, joint1, gear_ratio, offset);
-  }
-
-  return true;
+  const double delta_q = mimic_node->Get<double>("offset");
+  return AddMimicCouplerConstraint(diagnostic, mimic_node, "drake:mimic",
+                                   joint_spec, joint_to_mimic, MimicAxes{},
+                                   gear_ratio, delta_q, model_instance, plant);
 }
 
 // Helper method to load an SDF file and read the contents into an sdf::Root
@@ -2903,7 +3104,7 @@ std::vector<ModelInstanceIndex> AddModelsFromSpecification(
     }
   }
 
-  // Parse drake:mimic elements only after all joints have been added.
+  // Parse mimic elements only after all joints have been added.
   for (uint64_t joint_index = 0; joint_index < model.JointCount();
        ++joint_index) {
     // Get a pointer to the SDF joint, and the joint axis information.
@@ -3685,7 +3886,7 @@ std::vector<ModelInstanceIndex> AddModelsFromSdf(
       }
     }
 
-    // Parse drake:mimic elements only after all joints have been added.
+    // Parse mimic elements only after all joints have been added.
     for (uint64_t joint_index = 0; joint_index < world.JointCount();
          ++joint_index) {
       // Get a pointer to the SDF joint, and the joint axis information.

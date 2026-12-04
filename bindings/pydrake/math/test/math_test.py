@@ -9,14 +9,14 @@ import unittest
 import numpy as np
 
 from pydrake.autodiffutils import AutoDiffXd
-from pydrake.common import RandomGenerator
+from pydrake.common import RandomGenerator, _binder
 from pydrake.common.cpp_param import List
 from pydrake.common.eigen_geometry import AngleAxis_, Isometry3_, Quaternion_
 from pydrake.common.test_utilities import numpy_compare
 from pydrake.common.test_utilities.pickle_compare import assert_pickle
 from pydrake.common.value import Value
 from pydrake.math import BarycentricMesh, wrap_to
-from pydrake.symbolic import Expression
+from pydrake.symbolic import Expression, Variable
 
 
 class TestBarycentricMesh(unittest.TestCase):
@@ -622,6 +622,48 @@ class TestMath(unittest.TestCase):
             minor,
             symmetric_mat[np.ix_(list(minor_indices), list(minor_indices))],
         )
+
+        # The same function works on matrices of the other scalar types (only
+        # bound with nanobind). A matrix of symbolic Variables stays Variables,
+        # not Expressions.
+        if _binder == "nanobind":
+            for T in [AutoDiffXd, Expression]:
+                T_mat = np.array(
+                    [[T(3.0 * i + j) for j in range(3)] for i in range(3)]
+                )
+                T_minor = mut.ExtractPrincipalSubmatrix(
+                    matrix=T_mat, indices=minor_indices
+                )
+                self.assertEqual(T_minor.dtype, object)
+                self.assertEqual(T_minor.shape, (2, 2))
+                for i, row in enumerate(sorted(minor_indices)):
+                    for j, col in enumerate(sorted(minor_indices)):
+                        self.assertIsInstance(T_minor[i, j], T)
+                        numpy_compare.assert_equal(
+                            T_minor[i, j], T_mat[row, col]
+                        )
+
+            var_mat = np.array(
+                [
+                    [Variable(f"x{3 * i + j}") for j in range(3)]
+                    for i in range(3)
+                ]
+            )
+            var_minor = mut.ExtractPrincipalSubmatrix(
+                matrix=var_mat, indices=minor_indices
+            )
+            self.assertEqual(var_minor.dtype, object)
+            self.assertEqual(var_minor.shape, (2, 2))
+            for i, row in enumerate(sorted(minor_indices)):
+                for j, col in enumerate(sorted(minor_indices)):
+                    self.assertIsInstance(var_minor[i, j], Variable)
+                    self.assertTrue(var_minor[i, j].EqualTo(var_mat[row, col]))
+
+        # Input that cannot convert to either overload is a TypeError.
+        with self.assertRaises(TypeError):
+            mut.ExtractPrincipalSubmatrix(
+                matrix=[np.empty((2, 3)), np.empty((2, 2))], indices={0}
+            )
 
     def test_quadratic_form(self):
         Q = np.diag([1.0, 2.0, 3.0])

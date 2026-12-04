@@ -19,7 +19,7 @@ exports_files([
 [
     install_crate_license(
         name = "install_{}".format(name),
-        crate = "@crates//:{}".format(name),
+        crate = "@crates//{}".format(name),
         doc_dest = "share/doc/crate_universe/{}".format(name),
         tags = ["install"],
     )

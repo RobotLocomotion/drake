@@ -35,6 +35,13 @@ for any unsupported MuJoCo XML elements or attributes at runtime.
 
 <!-- TODO(rpoyner-tri): document mujoco format support -->
 
+@subsection mjcf_joint_dry_friction Joint dry friction
+
+The `//joint/@frictionloss` attribute sets the dry friction of a joint, with the
+same rules as for SDFormat; see @ref sdf_joint_dry_friction. A `free` joint adds
+no Joint to the MultibodyPlant, so a non-zero `frictionloss` on it is ignored,
+and a warning reports that fact.
+
 @subsection mjcf_camera MuJoCo camera support
 
 The MuJoCo camera element is supported (with any unsupported attributes
@@ -110,6 +117,20 @@ For Drake extensions to SDFormat files, see
 
 Drake's parser does not implement all of the features of SDFormat. In the
 future, we intend to update this documentation to itemize what isn't supported.
+
+@subsection sdf_joint_dry_friction Joint dry friction
+
+The `//joint/axis/dynamics/friction` element sets the dry friction of a joint
+with one degree of freedom, see drake::multibody::Joint::default_dry_friction().
+For a joint with more than one degree of freedom, or in a continuous
+MultibodyPlant model, a non-zero value is ignored, and a warning reports that
+fact. Fixed joints don't read joint dynamics, so their friction is not
+parsed. A negative, infinite or NaN value is an error, whether or not the value
+would be used. A MultibodyPlant with any non-zero joint dry friction does not
+support scalar conversion to symbolic::Expression.
+
+The URDF attribute `/robot/joint/dynamics/@friction` and the MJCF attribute
+`//joint/@frictionloss` get the same treatment.
 
 @subsection model_composition SDFormat model composition
 
@@ -217,6 +238,26 @@ Drake supports URDF files as described here: http://wiki.ros.org/urdf/XML.
 
 For Drake extensions to URDF format files, see
 @ref multibody_parsing_drake_extensions.
+
+@subsection urdf_joint_dry_friction Joint dry friction
+
+The `/robot/joint/dynamics/@friction` attribute sets the dry friction of a
+joint, with the same rules as for SDFormat; see @ref sdf_joint_dry_friction.
+
+@subsection urdf_optional_inertial Optional link inertial properties
+
+The ROS URDF documentation lists `/robot/link/inertial` as optional, with zero
+mass and zero inertia when it is omitted. The upstream `urdfdom` parser also
+requires the `mass` and `inertia` elements whenever `inertial` is present.
+Drake allows either of them to be omitted, without a warning. A missing `mass`
+element means zero mass, and a missing `inertia` element means zero rotational
+inertia about the center of mass. (A missing `origin` element means the
+identity transform, as usual.)
+
+Zero mass combined with a non-zero inertia is not physically valid. Drake
+warns and substitutes plausible mass properties: a solid sphere of 1 kg with
+the density of water, centered at the `origin`. With strict parsing, the
+warning is an error.
 
 @subsection multibody_parsing_urdf_unsupported URDF not supported by Drake
 
@@ -1587,7 +1628,21 @@ This tag has equivalent semantics to those of the native URDF <mimic> tag. If
 specified by the `joint` attribute, the two joints are constrained to enforce
 the relation: `q0 = multiplier * q1 + offset`. The units of `multiplier` and
 `offset` depend on the type of joints specified. This tag only supports single
-degree of freedom joints that exist in the same model instance.
+degree of freedom joints that exist in the same model instance. It is an error
+for either joint to be a weld.
+
+Drake also parses the official SDFormat 1.11+ `//joint/axis/mimic` and
+`//joint/axis2/mimic` elements (see
+http://sdformat.org/spec?ver=1.11&elem=joint#axis_mimic). Those use child
+elements for `multiplier`, `offset`, and `reference`, with
+`follower = multiplier * (leader - reference) + offset`. When `reference` is
+zero, the mapping matches this custom tag and URDF. The leader joint's name is
+relative to the follower's model, so it can name a joint in a nested model
+(e.g., `inner::leader`). Drake only installs a coupler when both the follower
+and the leader joints have one degree of freedom; if either has more (e.g., a
+universal joint), the mimic element is ignored with a warning. It is an error
+for the element to name an axis that its joint does not have (e.g., an `axis2`
+on a revolute joint, or any axis of a weld joint).
 
 @subsection tag_drake_mu_dynamic drake:mu_dynamic
 

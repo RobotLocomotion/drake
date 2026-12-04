@@ -57,6 +57,12 @@ class PendulumPlant final : public systems::LeafSystem<T> {
     return dynamic_cast<const PendulumState<T>&>(cstate.get_vector());
   }
 
+  /// Returns the plant's state, as stored in the context. The result is a live
+  /// reference for reading: it reflects later changes to the context's state.
+  /// To write the state, call get_mutable_state() immediately before writing,
+  /// so that the context invalidates any cached values (e.g., energies) that
+  /// depend on the state. Writing through this reference skips that
+  /// invalidation, and cached values can go stale.
   static const PendulumState<T>& get_state(const systems::Context<T>& context) {
     return get_state(context.get_continuous_state());
   }
@@ -66,6 +72,9 @@ class PendulumPlant final : public systems::LeafSystem<T> {
     return dynamic_cast<PendulumState<T>&>(cstate->get_mutable_vector());
   }
 
+  /// Returns the plant's mutable state, as stored in the context. This
+  /// invalidates the context's cached values that depend on the state, so call
+  /// it immediately before writing.
   static PendulumState<T>& get_mutable_state(systems::Context<T>* context) {
     return get_mutable_state(&context->get_mutable_continuous_state());
   }
