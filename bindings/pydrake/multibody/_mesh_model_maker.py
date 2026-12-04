@@ -281,6 +281,8 @@ class MeshModelMaker:
         mesh_name = mesh_path.name
 
         if package_spec == "none":
+            # TODO(#25378) A plain filename is not a URI; the parsers now warn
+            # when they read it. Decide on a better default for this tool.
             return mesh_name
 
         package_path = None

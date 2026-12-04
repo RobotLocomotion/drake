@@ -24,7 +24,7 @@ should NOT be a problem.
         <cylinder length=".02858" radius="0.001"/>
       </geometry>
       <material name="bar_material">
-        <texture filename="empty.png"/>
+        <texture filename="package://drake/multibody/parsing/test/urdf_parser_test/empty.png"/>
       </material>
     </visual>
     <visual>
@@ -34,7 +34,7 @@ should NOT be a problem.
       </geometry>
       <material name="foobar_material">
         <color rgba=".6353 .6353 .6353 1"/>
-        <texture filename="empty.png"/>
+        <texture filename="package://drake/multibody/parsing/test/urdf_parser_test/empty.png"/>
       </material>
     </visual>
   </link>
@@ -58,7 +58,7 @@ should NOT be a problem.
         <cylinder length=".02858" radius="0.001"/>
       </geometry>
       <material name="bar_material">
-        <texture filename="empty.png"/>
+        <texture filename="package://drake/multibody/parsing/test/urdf_parser_test/empty.png"/>
       </material>
     </visual>
     <visual>
@@ -68,7 +68,7 @@ should NOT be a problem.
       </geometry>
       <material name="foobar_material">
         <color rgba=".6353 .6353 .6353 1"/>
-        <texture filename="empty.png"/>
+        <texture filename="package://drake/multibody/parsing/test/urdf_parser_test/empty.png"/>
       </material>
     </visual>
   </link>
