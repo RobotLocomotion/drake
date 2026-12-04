@@ -595,18 +595,19 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
               py::arg("model_instance"), py::arg("v_instance"), py::arg("v"),
               cls_doc.SetVelocitiesInArray.doc);
     }
-    cls  // TODO(eric.cousineau): Ensure all of these return either references,
-         // or copies, consistently. At present, `GetX(context)` returns a
-         // reference, while `GetX(context, model_instance)` returns a copy.
+    cls  // BR
         .def(
             "GetPositions",
-            [](const Class* self, const Context<T>& context) {
-              // Reference.
-              return CopyIfNotPodType(self->GetPositions(context));
+            [](const Class* self, const Context<T>& context) -> VectorX<T> {
+              return self->GetPositions(context);
             },
-            py::arg("context"), return_value_policy_for_scalar_type<T>(),
-            // Keep alive, ownership: `return` keeps `context` alive.
-            py::keep_alive<0, 2>(), cls_doc.GetPositions.doc_1args)
+            py::arg("context"),
+            "Returns a copy of the vector of generalized positions q in a "
+            "given Context. Changing the result does not change the "
+            "Context; use SetPositions() to do that."
+            "\n\nRaises:\n"
+            "    RuntimeError if ``context`` does not correspond to the "
+            "Context for a multibody model.")
         .def(
             "GetPositions",
             [](const Class* self, const Context<T>& context,
@@ -618,13 +619,16 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
             cls_doc.GetPositions.doc_2args)
         .def(
             "GetVelocities",
-            [](const Class* self, const Context<T>& context) {
-              // Reference.
-              return CopyIfNotPodType(self->GetVelocities(context));
+            [](const Class* self, const Context<T>& context) -> VectorX<T> {
+              return self->GetVelocities(context);
             },
-            py::arg("context"), return_value_policy_for_scalar_type<T>(),
-            // Keep alive, ownership: `return` keeps `context` alive.
-            py::keep_alive<0, 2>(), cls_doc.GetVelocities.doc_1args)
+            py::arg("context"),
+            "Returns a copy of the vector of generalized velocities v in a "
+            "given Context. Changing the result does not change the "
+            "Context; use SetVelocities() to do that."
+            "\n\nRaises:\n"
+            "    RuntimeError if ``context`` does not correspond to the "
+            "Context for a multibody model.")
         .def(
             "GetVelocities",
             [](const Class* self, const Context<T>& context,
@@ -1370,15 +1374,20 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
                 const Context<T>& context) -> VectorX<T> {
               return self->GetPositionsAndVelocities(context);
             },
-            py_rvp::reference, py::arg("context"),
-            cls_doc.GetPositionsAndVelocities.doc_1args)
+            py::arg("context"),
+            "Returns a copy of the vector [q; v] of generalized positions and "
+            "velocities in a given Context. Changing the result does not "
+            "change the Context; use SetPositionsAndVelocities() to do that."
+            "\n\nRaises:\n"
+            "    RuntimeError if ``context`` does not correspond to the "
+            "Context for a multibody model.")
         .def(
             "GetPositionsAndVelocities",
             [](const MultibodyPlant<T>* self, const Context<T>& context,
                 ModelInstanceIndex model_instance) -> VectorX<T> {
               return self->GetPositionsAndVelocities(context, model_instance);
             },
-            py_rvp::reference, py::arg("context"), py::arg("model_instance"),
+            py::arg("context"), py::arg("model_instance"),
             cls_doc.GetPositionsAndVelocities.doc_2args)
         .def(
             "SetPositionsAndVelocities",
