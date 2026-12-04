@@ -25,7 +25,7 @@
         <sphere radius="0.25"/>
       </geometry>
       <material name="textured">
-        <texture filename="empty.png"/>
+        <texture filename="package://drake/multibody/parsing/test/urdf_parser_test/empty.png"/>
       </material>
     </visual>
     <visual>
@@ -33,7 +33,7 @@
         <sphere radius="0.25"/>
       </geometry>
       <material name="texture_and_color">
-        <texture filename="empty.png"/>
+        <texture filename="package://drake/multibody/parsing/test/urdf_parser_test/empty.png"/>
         <color rgba="0 1 0 1"/>
       </material>
     </visual>
