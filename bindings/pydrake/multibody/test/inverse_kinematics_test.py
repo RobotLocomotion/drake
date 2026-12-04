@@ -1037,6 +1037,22 @@ class TestConstraints(unittest.TestCase):
         self.assertIsInstance(constraint, mp.Constraint)
 
     @check_type_variables
+    def test_orientation_vector_constraint(self, variables):
+        constraint = ik.OrientationVectorConstraint(
+            plant=variables.plant,
+            frameAbar=variables.body1_frame,
+            R_AbarA=RotationMatrix.MakeXRotation(0.1),
+            frameBbar=variables.body2_frame,
+            R_BbarB=RotationMatrix(),
+            angle_tolerance=0.02,
+            plant_context=variables.plant_context,
+        )
+        self.assertIsInstance(constraint, mp.Constraint)
+        self.assertEqual(constraint.num_constraints(), 3)
+        np.testing.assert_array_equal(constraint.upper_bound(), [0.02] * 3)
+        np.testing.assert_array_equal(constraint.lower_bound(), [-0.02] * 3)
+
+    @check_type_variables
     def test_orientation_cost(self, variables):
         cost = ik.OrientationCost(
             plant=variables.plant,
