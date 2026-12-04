@@ -4,6 +4,7 @@
 #include "drake/multibody/inverse_kinematics/kinematic_evaluator_utilities.h"
 
 using drake::multibody::internal::RefFromPtrOrThrow;
+using drake::multibody::internal::ThrowIfFrameNotInPlant;
 using drake::multibody::internal::UpdateContextConfiguration;
 
 namespace drake {
@@ -28,6 +29,8 @@ OrientationConstraint::OrientationConstraint(
       context_autodiff_{nullptr} {
   if (plant_context == nullptr)
     throw std::invalid_argument("plant_context is nullptr.");
+  ThrowIfFrameNotInPlant(*plant, frameAbar, "OrientationConstraint: frameAbar");
+  ThrowIfFrameNotInPlant(*plant, frameBbar, "OrientationConstraint: frameBbar");
   if (theta_bound < 0) {
     throw std::invalid_argument(
         "OrientationConstraint: theta_bound should be non-negative.\n");
@@ -53,6 +56,8 @@ OrientationConstraint::OrientationConstraint(
       context_autodiff_{plant_context} {
   if (plant_context == nullptr)
     throw std::invalid_argument("plant_context is nullptr.");
+  ThrowIfFrameNotInPlant(*plant, frameAbar, "OrientationConstraint: frameAbar");
+  ThrowIfFrameNotInPlant(*plant, frameBbar, "OrientationConstraint: frameBbar");
   if (theta_bound < 0) {
     throw std::invalid_argument(
         "OrientationConstraint: theta_bound should be non-negative.\n");

@@ -75,6 +75,22 @@ const MultibodyPlant<T>& RefFromPtrOrThrow(
   return *plant;
 }
 
+/*
+ * Throws if `frame` does not belong to `plant`. The message is `description`
+ * followed by " does not belong to plant.", so `description` should name the
+ * caller and the frame parameter.
+ * @throws std::exception if `frame` does not belong to `plant`.
+ */
+template <typename T>
+void ThrowIfFrameNotInPlant(const MultibodyPlant<T>& plant,
+                            const Frame<T>& frame,
+                            std::string_view description) {
+  if (&frame.GetParentPlant() != &plant) {
+    throw std::invalid_argument(std::string(description) +
+                                " does not belong to plant.");
+  }
+}
+
 template <typename T>
 T* PtrOrThrow(T* ptr, std::string_view error) {
   if (ptr == nullptr) {
