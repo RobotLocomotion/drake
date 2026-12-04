@@ -11,6 +11,7 @@
 
 #include "drake/common/test_utilities/diagnostic_policy_test_base.h"
 #include "drake/multibody/tree/ball_rpy_joint.h"
+#include "drake/multibody/tree/fixed_offset_frame.h"
 #include "drake/multibody/tree/revolute_joint.h"
 
 namespace drake {
@@ -34,6 +35,7 @@ using geometry::internal::kMaterialGroup;
 using geometry::internal::kPointStiffness;
 using geometry::internal::kRelaxationTime;
 using geometry::internal::kRezHint;
+using math::RigidTransformd;
 using std::optional;
 using testing::MatchesRegex;
 
@@ -530,6 +532,90 @@ TEST_F(SetDefaultJointDryFrictionTest, UnsupportedDryFrictionIsIgnored) {
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*'revolute'.*dry friction of "
                                           "0.5.*only discrete.*ignored.*"));
   EXPECT_EQ(plant_->get_joint(revolute_).default_dry_friction(), 0.0);
+}
+
+GTEST_TEST(AddImplicitJointFrameTest, NamesAndFlag) {
+  MultibodyPlant<double> plant(0.0);
+  const ModelInstanceIndex instance = plant.AddModelInstance("m");
+  const RigidBody<double>& body =
+      plant.AddRigidBody("B", instance, SpatialInertia<double>::Zero());
+  const RigidTransformd X_BF(Vector3d(1, 2, 3));
+
+  const Frame<double>& parent_frame = AddImplicitJointFrame(
+      &plant, body.body_frame(), X_BF, instance, "j", JointFrameSide::kParent);
+  EXPECT_EQ(parent_frame.name(), "$j_parent");
+  EXPECT_EQ(parent_frame.model_instance(), instance);
+  EXPECT_TRUE(parent_frame.is_implementation_detail());
+  EXPECT_FALSE(body.body_frame().is_implementation_detail());
+  const auto* offset_frame =
+      dynamic_cast<const FixedOffsetFrame<double>*>(&parent_frame);
+  ASSERT_NE(offset_frame, nullptr);
+  EXPECT_EQ(&offset_frame->parent_frame(), &body.body_frame());
+  EXPECT_TRUE(offset_frame->GetFixedPoseInBodyFrame().IsExactlyEqualTo(X_BF));
+
+  const Frame<double>& child_frame = AddImplicitJointFrame(
+      &plant, body.body_frame(), X_BF, instance, "j", JointFrameSide::kChild);
+  EXPECT_EQ(child_frame.name(), "$j_child");
+  EXPECT_TRUE(child_frame.is_implementation_detail());
+}
+
+GTEST_TEST(AddImplicitJointFrameTest, NameCollisions) {
+  MultibodyPlant<double> plant(0.0);
+  const ModelInstanceIndex instance = plant.AddModelInstance("m");
+  const ModelInstanceIndex other = plant.AddModelInstance("other");
+  const RigidBody<double>& body =
+      plant.AddRigidBody("B", instance, SpatialInertia<double>::Zero());
+  const RigidBody<double>& other_body =
+      plant.AddRigidBody("B", other, SpatialInertia<double>::Zero());
+  const RigidTransformd X_BF;
+
+  // A frame by that name in another model instance is not a collision.
+  plant.AddFrame(std::make_unique<FixedOffsetFrame<double>>(
+      "$j_parent", other_body.body_frame(), X_BF));
+  EXPECT_EQ(AddImplicitJointFrame(&plant, body.body_frame(), X_BF, instance,
+                                  "j", JointFrameSide::kParent)
+                .name(),
+            "$j_parent");
+
+  // A frame already in the model instance is a collision, whoever added it.
+  EXPECT_EQ(AddImplicitJointFrame(&plant, body.body_frame(), X_BF, instance,
+                                  "j", JointFrameSide::kParent)
+                .name(),
+            "$$j_parent");
+
+  // So is a reserved name, and the probing continues past all of them.
+  EXPECT_EQ(AddImplicitJointFrame(&plant, body.body_frame(), X_BF, instance,
+                                  "j", JointFrameSide::kChild, {"$j_child"})
+                .name(),
+            "$$j_child");
+  EXPECT_EQ(AddImplicitJointFrame(&plant, body.body_frame(), X_BF, instance,
+                                  "j", JointFrameSide::kParent,
+                                  {"$j_parent", "$$j_parent", "$$$j_parent"})
+                .name(),
+            "$$$$j_parent");
+}
+
+GTEST_TEST(AddJointWithImplicitFramesTest, AddsBothFrames) {
+  MultibodyPlant<double> plant(0.0);
+  const ModelInstanceIndex instance = plant.AddModelInstance("m");
+  const RigidBody<double>& parent =
+      plant.AddRigidBody("P", instance, SpatialInertia<double>::Zero());
+  const RigidBody<double>& child =
+      plant.AddRigidBody("C", instance, SpatialInertia<double>::Zero());
+
+  // Both frames are added, even when their poses are the identity.
+  const RevoluteJoint<double>& joint =
+      AddJointWithImplicitFrames<RevoluteJoint>(
+          &plant, "j", parent, RigidTransformd(), child, RigidTransformd(), {},
+          Vector3d::UnitZ(), 0.1);
+  EXPECT_EQ(joint.frame_on_parent().name(), "$j_parent");
+  EXPECT_EQ(joint.frame_on_child().name(), "$j_child");
+  EXPECT_TRUE(joint.frame_on_parent().is_implementation_detail());
+  EXPECT_TRUE(joint.frame_on_child().is_implementation_detail());
+  EXPECT_EQ(&joint.parent_body(), &parent);
+  EXPECT_EQ(&joint.child_body(), &child);
+  EXPECT_EQ(joint.default_damping(), 0.1);
+  EXPECT_EQ(joint.model_instance(), instance);
 }
 
 }  // namespace

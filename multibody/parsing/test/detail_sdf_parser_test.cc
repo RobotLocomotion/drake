@@ -1263,10 +1263,10 @@ TEST_F(SdfParserTest, FrameNamesNamingAJointError) {
   }
 }
 
-// The included URDF has a joint foo_child connecting R to C. Adding the native
-// joint foo creates an unrelated frame foo_child on B after the URDF has been
-// exported to SDFormat. References to the imported joint must not find that
-// frame. The URDF also exports frames that references may name.
+// The included URDF has a joint foo_child connecting R to C. References to the
+// imported joint must not resolve to a frame of the plant, because the plant
+// has none by that name. The URDF also exports frames that references may
+// name.
 std::string MakeModelWithImportedJointFrames(const std::string& model_name,
                                              const std::string& urdf,
                                              bool merge,
@@ -1338,11 +1338,9 @@ TEST_F(SdfParserTest, JointFramesImportedJointNameError) {
           }
           const ModelInstanceIndex imported = plant_.GetModelInstanceByName(
               merge ? model_name : model_name + "::u");
-          const auto& imported_joint =
-              plant_.GetJointByName("foo_child", imported);
-          const auto& unrelated_frame =
-              plant_.GetFrameByName("foo_child", imported);
-          EXPECT_NE(&imported_joint.child_body(), &unrelated_frame.body());
+          // The imported joint is a joint, not a frame of the plant.
+          EXPECT_TRUE(plant_.HasJointNamed("foo_child", imported));
+          EXPECT_FALSE(plant_.HasFrameNamed("foo_child", imported));
           const ModelInstanceIndex child_instance =
               first ? plant_.GetModelInstanceByName(model_name) : imported;
           EXPECT_FALSE(plant_.HasJointNamed("j", child_instance));
@@ -1378,7 +1376,7 @@ TEST_F(SdfParserTest, JointFramesImportedFrames) {
             MakeFrameReference(kind, "use_explicit", imported_prefix + "Fc",
                                model_prefix + "D") +
             MakeFrameReference(kind, "use_exported", model_prefix + "E",
-                               imported_prefix + "bar_parent");
+                               imported_prefix + "R");
         const std::string model = MakeModelWithImportedJointFrames(
             model_name, urdf, merge, world ? "" : joints);
         ParseTestString(
@@ -1396,10 +1394,77 @@ TEST_F(SdfParserTest, JointFramesImportedFrames) {
         const auto& exported_joint =
             plant_.GetJointByName("use_exported", imported);
         EXPECT_EQ(&exported_joint.frame_on_child(),
-                  &plant_.GetFrameByName("bar_parent", imported));
+                  &plant_.GetFrameByName("R", imported));
       }
     }
   }
+  plant_.Finalize();
+}
+
+// A URDF merged into an SDFormat model is parsed before the including model's
+// own links and frames are, but the frames that Drake adds for the URDF's
+// joints must still avoid the including model's names.
+TEST_F(SdfParserTest, MergedUrdfJointFrameNameCollision) {
+  const std::string urdf = FindResourceOrThrow(
+      "drake/multibody/parsing/test/sdf_parser_test/"
+      "imported_joint_frames.urdf");
+  ParseTestString(fmt::format(R"""(
+<model name='m'>
+  <include merge='true'>
+    <uri>{}</uri>
+    <name>u</name>
+  </include>
+  <link name='A'/>
+  <link name='$bar_parent'/>
+  <frame name='$bar_child' attached_to='A'/>
+</model>)""",
+                              urdf),
+                  "1.12");
+  const ModelInstanceIndex instance = plant_.GetModelInstanceByName("m");
+  const Joint<double>& bar = plant_.GetJointByName("bar", instance);
+  EXPECT_EQ(bar.frame_on_parent().name(), "$$bar_parent");
+  EXPECT_EQ(bar.frame_on_child().name(), "$$bar_child");
+  EXPECT_TRUE(bar.frame_on_parent().is_implementation_detail());
+  EXPECT_TRUE(bar.frame_on_child().is_implementation_detail());
+  // The including model's own link and frame are what their names refer to.
+  EXPECT_FALSE(plant_.GetFrameByName("$bar_parent", instance)
+                   .is_implementation_detail());
+  EXPECT_TRUE(plant_.HasBodyNamed("$bar_parent", instance));
+  EXPECT_FALSE(
+      plant_.GetFrameByName("$bar_child", instance).is_implementation_detail());
+  // Joints with no collision keep the plain names.
+  const Joint<double>& foo_child = plant_.GetJointByName("foo_child", instance);
+  EXPECT_EQ(foo_child.frame_on_parent().name(), "$foo_child_parent");
+  EXPECT_EQ(foo_child.frame_on_child().name(), "$foo_child_child");
+  plant_.Finalize();
+}
+
+// The same holds for an MJCF model that is merged in.
+TEST_F(SdfParserTest, MergedMujocoJointFrameNameCollision) {
+  const std::string mjcf = FindResourceOrThrow(
+      "drake/multibody/parsing/test/sdf_parser_test/"
+      "imported_joint_frames.xml");
+  ParseTestString(fmt::format(R"""(
+<model name='m'>
+  <include merge='true'>
+    <uri>{}</uri>
+    <name>u</name>
+  </include>
+  <link name='A'/>
+  <link name='$hinge_parent'/>
+  <frame name='$hinge_child' attached_to='A'/>
+</model>)""",
+                              mjcf),
+                  "1.12");
+  const ModelInstanceIndex instance = plant_.GetModelInstanceByName("m");
+  const Joint<double>& hinge = plant_.GetJointByName("hinge", instance);
+  EXPECT_EQ(hinge.frame_on_parent().name(), "$$hinge_parent");
+  EXPECT_EQ(hinge.frame_on_child().name(), "$$hinge_child");
+  EXPECT_TRUE(hinge.frame_on_parent().is_implementation_detail());
+  EXPECT_TRUE(hinge.frame_on_child().is_implementation_detail());
+  EXPECT_TRUE(plant_.HasBodyNamed("$hinge_parent", instance));
+  EXPECT_FALSE(plant_.GetFrameByName("$hinge_child", instance)
+                   .is_implementation_detail());
   plant_.Finalize();
 }
 
@@ -1739,30 +1804,29 @@ TEST_F(SdfParserTest, DrakeJointIndependentFrames) {
   EXPECT_EQ(&joint.frame_on_child(), &plant_.GetFrameByName("Fb"));
 }
 
-// Drake names the frames it adds for a joint j "j_parent" and "j_child", so an
-// explicit frame in the same model can't have either name. Explicit frames are
-// added before joints, so it's the joint's frame that collides, but the plant
-// reports the collision the same way whichever comes second. That's so for an
-// ordinary joint, and for a universal joint with <drake:independent_frames/>,
-// which adds frames too.
-TEST_F(SdfParserTest, JointFrameNameCollisionError) {
-  for (const bool flagged : {false, true}) {
+// Drake names the frames it adds for a joint j "$j_parent" and "$j_child". An
+// explicit frame in the same model may have either name, in which case Drake
+// prepends more "$"s to its own frame's name until the name is free. That's so
+// for an ordinary joint, and for a universal joint with
+// <drake:independent_frames/>, which adds frames too. The explicit frame is
+// still the one the name refers to.
+TEST_F(SdfParserTest, JointFrameNameCollision) {
+  for (const bool independent : {false, true}) {
     for (const std::string suffix : {"parent", "child"}) {
-      SCOPED_TRACE(fmt::format("{} {}", flagged, suffix));
+      SCOPED_TRACE(fmt::format("{} {}", independent, suffix));
       const std::string model_name =
           fmt::format("m{}", plant_.num_model_instances());
-      DRAKE_EXPECT_THROWS_MESSAGE(
-          ParseTestString(fmt::format(R"""(
+      ParseTestString(fmt::format(R"""(
 <model name='{}'>
   <link name='P'/>
   <link name='C'>
     <pose>1 0 0 0 0 0</pose>
   </link>
-  <frame name='j_{}' attached_to='P'/>
+  <frame name='$j_{}' attached_to='P'/>
   {}
 </model>)""",
-                                      model_name, suffix,
-                                      flagged ? R"""(
+                                  model_name, suffix,
+                                  independent ? R"""(
   <joint name='j' type='universal'>
     <drake:independent_frames/>
     <parent>P</parent>
@@ -1775,13 +1839,80 @@ TEST_F(SdfParserTest, JointFrameNameCollisionError) {
     <parent>P</parent>
     <child>C</child>
   </joint>)"""),
-                          "1.9"),
-          fmt::format("Model instance '{}' already contains a frame named "
-                      "'j_{}'. Frame names must be unique within a given "
-                      "model.",
-                      model_name, suffix));
+                      "1.9");
+      if (independent) {
+        EXPECT_THAT(TakeWarning(),
+                    MatchesRegex(
+                        ".*effort limits.*universal joint.*not implemented.*"));
+      }
+      const ModelInstanceIndex instance =
+          plant_.GetModelInstanceByName(model_name);
+      const Joint<double>& joint = plant_.GetJointByName("j", instance);
+      const Frame<double>& explicit_frame =
+          plant_.GetFrameByName(fmt::format("$j_{}", suffix), instance);
+      EXPECT_FALSE(explicit_frame.is_implementation_detail());
+      EXPECT_NE(&joint.frame_on_parent(), &explicit_frame);
+      EXPECT_NE(&joint.frame_on_child(), &explicit_frame);
+      EXPECT_EQ(joint.frame_on_parent().name(),
+                suffix == "parent" ? "$$j_parent" : "$j_parent");
+      EXPECT_EQ(joint.frame_on_child().name(),
+                suffix == "child" ? "$$j_child" : "$j_child");
+      EXPECT_TRUE(joint.frame_on_parent().is_implementation_detail());
+      EXPECT_TRUE(joint.frame_on_child().is_implementation_detail());
     }
   }
+}
+
+// Drake always adds a frame on each side of a joint, even when its pose is the
+// identity, and flags it as an implementation detail. The joint's own name
+// is not the name of any frame in the plant.
+TEST_F(SdfParserTest, JointFramesAlwaysAdded) {
+  ParseTestString(R"""(
+<model name='m'>
+  <link name='P'/>
+  <link name='C'/>
+  <joint name='j' type='fixed'>
+    <parent>P</parent>
+    <child>C</child>
+  </joint>
+</model>)""",
+                  "1.9");
+  const ModelInstanceIndex instance = plant_.GetModelInstanceByName("m");
+  const Joint<double>& joint = plant_.GetJointByName("j", instance);
+  EXPECT_EQ(joint.frame_on_parent().name(), "$j_parent");
+  EXPECT_EQ(joint.frame_on_child().name(), "$j_child");
+  EXPECT_NE(&joint.frame_on_parent(), &plant_.GetFrameByName("P", instance));
+  EXPECT_NE(&joint.frame_on_child(), &plant_.GetFrameByName("C", instance));
+  EXPECT_TRUE(joint.frame_on_parent().is_implementation_detail());
+  EXPECT_TRUE(joint.frame_on_child().is_implementation_detail());
+  EXPECT_FALSE(plant_.GetFrameByName("P", instance).is_implementation_detail());
+  EXPECT_FALSE(plant_.HasFrameNamed("j_parent", instance));
+  EXPECT_FALSE(plant_.HasFrameNamed("j", instance));
+}
+
+// A drake: tag can't name a frame that Drake adds for a joint. (SDFormat
+// doesn't know about those frames, so it doesn't check this itself.)
+TEST_F(SdfParserTest, DrakeTagCannotNameJointFrame) {
+  ParseTestString(R"""(
+<model name='m'>
+  <link name='P'/>
+  <link name='C'/>
+  <link name='D'/>
+  <joint name='j' type='fixed'>
+    <parent>P</parent>
+    <child>C</child>
+  </joint>
+  <drake:joint name='k' type='planar'>
+    <drake:parent>$j_parent</drake:parent>
+    <drake:child>D</drake:child>
+    <drake:damping>0 0 0</drake:damping>
+  </drake:joint>
+</model>)""",
+                  "1.9");
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*<drake:joint name='k'>: Frame '\\$j_parent' "
+                           "specified for <drake:parent> is one that Drake "
+                           "adds for a joint, not one the model defines.*"));
 }
 
 // With <drake:independent_frames/>, the frames named by a joint's <parent> and
@@ -2003,8 +2134,10 @@ TEST_F(SdfParserTest, IndependentFramesUniversalJoint) {
   ASSERT_NE(frame_Jc, nullptr);
   EXPECT_EQ(&frame_Jp->parent_frame(), &frame_Fp);
   EXPECT_EQ(&frame_Jc->parent_frame(), &frame_Fc);
-  EXPECT_EQ(frame_Jp->name(), "joint_parent");
-  EXPECT_EQ(frame_Jc->name(), "joint_child");
+  EXPECT_EQ(frame_Jp->name(), "$joint_parent");
+  EXPECT_EQ(frame_Jc->name(), "$joint_child");
+  EXPECT_TRUE(frame_Jp->is_implementation_detail());
+  EXPECT_TRUE(frame_Jc->is_implementation_detail());
 
   // The columns of R_FJ are <axis>, <axis2>, and their cross product, as
   // expressed in either named frame F.
@@ -6086,9 +6219,10 @@ TEST_F(SdfParserTest, ErrorsFromIncludedUrdf) {
   EXPECT_THAT(TakeError(), MatchesRegex(".*bad.urdf.*XML_ERROR.*"));
 }
 
-// Nested URDF that welds to the world must report a DiagnosticPolicy error
-// instead of aborting in GetRelativeBodyName (see #21413).
-TEST_F(SdfParserTest, NestedUrdfWorldWeldDiagnostic) {
+// A nested URDF that welds to the world must not abort in GetRelativeBodyName
+// (see #21413). The frame that the parser adds on the world for the weld is an
+// implementation detail, so it isn't exported to SDFormat, and the model loads.
+TEST_F(SdfParserTest, NestedUrdfWorldWeld) {
   ParseTestString(R"""(
 <model name="top">
   <link name="torso"/>
@@ -6098,11 +6232,11 @@ TEST_F(SdfParserTest, NestedUrdfWorldWeldDiagnostic) {
   </include>
 </model>)""",
                   "1.8");
-  EXPECT_THAT(
-      TakeError(),
-      MatchesRegex(
-          ".*Body 'world' belonging to model instance 'WorldModelInstance' is "
-          "not a descendant of model instance '.*gripper'.*"));
+  const ModelInstanceIndex gripper =
+      plant_.GetModelInstanceByName("top::gripper");
+  const Joint<double>& weld = plant_.GetJointByName("world_weld", gripper);
+  EXPECT_EQ(weld.parent_body().index(), world_index());
+  EXPECT_TRUE(weld.frame_on_parent().is_implementation_detail());
 }
 
 // TODO(SeanCurtis-TRI) The logic testing for collision filter group parsing
