@@ -595,13 +595,14 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
               py::arg("model_instance"), py::arg("v_instance"), py::arg("v"),
               cls_doc.SetVelocitiesInArray.doc);
     }
-    cls  // TODO(eric.cousineau): Ensure all of these return either references,
-         // or copies, consistently. At present, `GetX(context)` returns a
-         // reference, while `GetX(context, model_instance)` returns a copy.
+    // N.B. GetPositions() and GetVelocities() return copies, not views of the
+    // context's state, so that callers can modify the result in place (for
+    // example, to then pass it to `SetPositions`). A reference would be
+    // read-only. Compare `BasicVector.get_value`, which returns a reference.
+    cls  // BR
         .def(
             "GetPositions",
             [](const Class* self, const Context<T>& context) {
-              // Reference.
               return CopyIfNotPodType(self->GetPositions(context));
             },
             py::arg("context"), return_value_policy_for_scalar_type<T>(),
@@ -619,7 +620,6 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
         .def(
             "GetVelocities",
             [](const Class* self, const Context<T>& context) {
-              // Reference.
               return CopyIfNotPodType(self->GetVelocities(context));
             },
             py::arg("context"), return_value_policy_for_scalar_type<T>(),

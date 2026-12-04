@@ -1787,6 +1787,39 @@ class TestPlant(unittest.TestCase):
         self.assertEqual(plant.GetEffortUpperLimits().shape, (nu,))
 
     @numpy_compare.check_all_types
+    def test_multibody_state_access_returns_copies(self, T):
+        # GetPositions(context) and GetVelocities(context) return copies of the
+        # state in the context, not views of it, for every scalar type. Callers
+        # can then modify the result in place.
+        plant_f = MultibodyPlant_[float](0.0)
+        file_name = FindResourceOrThrow(
+            "drake/multibody/benchmarks/acrobot/acrobot.sdf"
+        )
+        # N.B. `Parser` only supports `MultibodyPlant_[float]`.
+        Parser(plant_f).AddModels(file_name)
+        plant_f.Finalize()
+        plant = to_type(plant_f, T)
+        context = plant.CreateDefaultContext()
+
+        q0 = np.array([3.14, 2.0])
+        v0 = np.array([-0.5, 1.0])
+        zeros_2 = np.zeros(2)
+        plant.SetPositionsAndVelocities(context, np.concatenate([q0, v0]))
+        q = plant.GetPositions(context)
+        v = plant.GetVelocities(context)
+
+        # Later changes to the context do not show in the arrays.
+        plant.SetPositionsAndVelocities(context, np.zeros(4))
+        numpy_compare.assert_float_equal(q, q0)
+        numpy_compare.assert_float_equal(v, v0)
+
+        # Changes to the arrays do not reach the context.
+        q[:] = 1.0
+        v[:] = 2.0
+        numpy_compare.assert_float_equal(plant.GetPositions(context), zeros_2)
+        numpy_compare.assert_float_equal(plant.GetVelocities(context), zeros_2)
+
+    @numpy_compare.check_all_types
     def test_default_free_body_pose(self, T):
         plant = MultibodyPlant_[T](0.0)
         body = plant.AddRigidBody("body")
