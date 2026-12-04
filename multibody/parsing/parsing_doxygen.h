@@ -1644,6 +1644,9 @@ universal joint), the mimic element is ignored with a warning. It is an error
 for the element to name an axis that its joint does not have (e.g., an `axis2`
 on a revolute joint, or any axis of a weld joint).
 
+A mimic element, official or custom, on a `//world/joint` is an error, because
+world joints must be fixed and so have no degree of freedom to couple.
+
 @subsection tag_drake_mu_dynamic drake:mu_dynamic
 
 - SDFormat path: `//model/link/collision/drake:proximity_properties/drake:mu_dynamic`

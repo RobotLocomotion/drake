@@ -1117,6 +1117,91 @@ TEST_F(SdfParserTest, WorldJointNotFixedError) {
       MatchesRegex(".*Only fixed joints are permitted in world joints.*"));
 }
 
+// A mimic on a world joint is diagnosed, rather than failing to find the joint.
+// The mimic can be an official one on either axis, or a drake:mimic tag.
+constexpr char kWorldJointMimicTemplate[] = R"""(
+<world name='test_world'>
+  <model name='leader_model'>
+    <link name='base'/>
+    <link name='leader_link'/>
+    <joint name='leader' type='revolute'>
+      <parent>base</parent>
+      <child>leader_link</child>
+      <axis><xyz>0 0 1</xyz></axis>
+    </joint>
+  </model>
+  <model name='follower_model'><link name='follower_link'/></model>
+  <joint name='world_weld' type='{0}'>
+    <parent>world</parent>
+    <child>follower_model::follower_link</child>
+    {1}
+  </joint>
+</world>
+)""";
+
+// The regular expression for the error, given the path of the mimic element.
+std::string WorldJointMimicError(const std::string& path) {
+  return fmt::format(
+      ".*Joint 'world_weld' has a {} element, but mimic is not supported on "
+      "world joints.*",
+      path);
+}
+
+TEST_F(SdfParserTest, WorldJointMimicAxisError) {
+  ParseTestString(fmt::format(fmt::runtime(kWorldJointMimicTemplate), "fixed",
+                              R"""(<axis>
+                                     <xyz>0 0 1</xyz>
+                                     <mimic joint='leader_model::leader'>
+                                       <multiplier>2</multiplier>
+                                       <offset>0</offset>
+                                       <reference>0</reference>
+                                     </mimic>
+                                   </axis>)"""),
+                  "1.11");
+  EXPECT_THAT(TakeError(), MatchesRegex(WorldJointMimicError("axis/mimic")));
+}
+
+TEST_F(SdfParserTest, WorldJointMimicAxis2Error) {
+  ParseTestString(fmt::format(fmt::runtime(kWorldJointMimicTemplate), "fixed",
+                              R"""(<axis2>
+                                     <xyz>0 0 1</xyz>
+                                     <mimic joint='leader_model::leader'>
+                                       <multiplier>2</multiplier>
+                                       <offset>0</offset>
+                                       <reference>0</reference>
+                                     </mimic>
+                                   </axis2>)"""),
+                  "1.11");
+  EXPECT_THAT(TakeError(), MatchesRegex(WorldJointMimicError("axis2/mimic")));
+}
+
+TEST_F(SdfParserTest, WorldJointDrakeMimicError) {
+  ParseTestString(
+      fmt::format(fmt::runtime(kWorldJointMimicTemplate), "fixed",
+                  "<drake:mimic joint='leader_model::leader' multiplier='2' "
+                  "offset='0'/>"),
+      "1.11");
+  EXPECT_THAT(TakeError(), MatchesRegex(WorldJointMimicError("drake:mimic")));
+}
+
+// A world joint that is neither fixed nor mimic-free is diagnosed as not fixed.
+TEST_F(SdfParserTest, WorldJointNotFixedWithMimicError) {
+  ParseTestString(
+      fmt::format(fmt::runtime(kWorldJointMimicTemplate), "revolute",
+                  R"""(<axis>
+                                     <xyz>0 0 1</xyz>
+                                     <mimic joint='leader_model::leader'>
+                                       <multiplier>2</multiplier>
+                                       <offset>0</offset>
+                                       <reference>0</reference>
+                                     </mimic>
+                                   </axis>)"""),
+      "1.11");
+  EXPECT_THAT(
+      TakeError(),
+      MatchesRegex(".*Only fixed joints are permitted in world joints.*"));
+}
+
 // drake:joint should have a type.
 TEST_F(SdfParserTest, DrakeJointNoTypeError) {
   ParseTestString(R"""(
