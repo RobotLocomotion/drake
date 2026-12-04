@@ -1,20 +1,17 @@
 #pragma once
 
 #include <array>
-#include <functional>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <set>
-#include <span>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
 
 #include "drake/common/copyable_unique_ptr.h"
-#include "drake/common/drake_assert.h"
+#include "drake/common/drake_copyable.h"
 #include "drake/common/eigen_types.h"
 #include "drake/common/reset_on_copy.h"
 #include "drake/geometry/geometry_roles.h"
@@ -308,14 +305,38 @@ class RenderEngineGl final : public render::RenderEngine, private ShapeReifier {
   int CreateGlGeometry(const geometry::internal::RenderMesh& mesh_data,
                        bool is_deformable = false);
 
-  // Stores the fully defined `geometry` in geometries_, reusing a slot freed by
-  // ReleaseGlGeometry() if there is one, counts this engine's use of its
-  // buffers, and returns its index.
-  int AddGlGeometry(const OpenGlGeometry& geometry);
+  // Owns an OpenGl buffer object, deleting it on destruction.
+  // @pre An OpenGl context that shares the buffer's objects (e.g., that of
+  //      the engine or of one of its clones) is bound when this is destroyed.
+  class GlBuffer {
+   public:
+    DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(GlBuffer);
 
-  // Deletes this engine's vertex array of geometries_[index] and drops its use
-  // of the geometry's buffers, deleting each buffer no other clone uses. The
-  // slot is left undefined and reused by AddGlGeometry().
+    // Creates a new OpenGl buffer object in the bound context.
+    GlBuffer();
+    ~GlBuffer();
+
+    GLuint name() const { return name_; }
+
+   private:
+    GLuint name_{};
+  };
+
+  // The buffers of an OpenGlGeometry.
+  struct GlGeometryBuffers {
+    std::shared_ptr<const GlBuffer> vertex;
+    std::shared_ptr<const GlBuffer> index;
+  };
+
+  // Stores the fully defined `geometry` in geometries_, reusing a slot freed by
+  // ReleaseGlGeometry() if there is one, and returns its index. The slot shares
+  // ownership of `buffers`, which must be the geometry's buffers.
+  int AddGlGeometry(const OpenGlGeometry& geometry, GlGeometryBuffers buffers);
+
+  // Deletes this engine's vertex array of geometries_[index] and drops the
+  // slot's ownership of its buffers, deleting each buffer that no other
+  // geometry (in this engine or its clones) uses. The slot is left undefined
+  // and reused by AddGlGeometry().
   // @pre `index` was returned by AddGlGeometry() and hasn't been released
   //      since. Nothing may refer to `index` afterwards (e.g., instances in
   //      visuals_ or entries in meshes_).
@@ -490,66 +511,17 @@ class RenderEngineGl final : public render::RenderEngine, private ShapeReifier {
   // Indices of geometries_ freed by ReleaseGlGeometry(), to be reused.
   std::vector<int> free_geometry_indices_;
 
-  // OpenGl buffer objects are shared by an engine and its clones (each has its
-  // own vertex arrays). This counts, per buffer, the geometries_ entries across
-  // the engine and all of its clones that use it; a buffer is deleted when its
-  // count drops to zero.
+  // The buffers of geometries_[i] are owned by geometry_buffers_[i]. An engine
+  // and its clones share the buffers (each has its own vertex arrays), and the
+  // primitives of a glTF file can share a buffer, so a buffer is deleted when
+  // the last geometry of any of those engines that uses it is released.
   //
-  // N.B. Owning the buffers through shared_ptrs with a deleting deleter would
-  // also count, but the last reference must then be dropped with an OpenGL
-  // context bound, which isn't guaranteed for the copies of OpenGlGeometry
-  // handed around (e.g., in tests). Counting explicitly keeps the deletion
-  // where the context is known to be bound.
-  class BufferUseCounts {
-   public:
-    // Increments the use count of each of the given `buffers`. A buffer that
-    // appears more than once is counted once per appearance.
-    void Increment(std::span<const GLuint> buffers) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      for (const GLuint buffer : buffers) {
-        ++counts_[buffer];
-      }
-    }
-
-    // Decrements the use count of each of the given `buffers`. When a buffer's
-    // count reaches zero, the buffer is no longer tracked and `on_unused` is
-    // invoked with it, on the calling thread.
-    //
-    // Restrictions on `on_unused`:
-    //  - It is invoked while this object's mutex is held. It must not call
-    //    Increment() or Decrement() on this object, directly or indirectly
-    //    (the mutex isn't recursive, so that would deadlock). For the same
-    //    reason it should not block on, or acquire, any lock that another
-    //    thread might hold while calling into this object.
-    //  - It must not throw. By the time it is invoked, the buffer is no longer
-    //    tracked, so a throw would leak the buffer and leave the rest of
-    //    `buffers` still counted.
-    //  - It is invoked exactly once for each buffer whose count reaches zero.
-    //    Anything releasing the buffer requires (e.g., a bound OpenGL context
-    //    for glDeleteBuffers()) is the caller's to provide.
-    // @pre Each entry in `buffers` matches a use counted by Increment().
-    void Decrement(std::span<const GLuint> buffers,
-                   const std::function<void(GLuint)>& on_unused) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      for (const GLuint buffer : buffers) {
-        auto iter = counts_.find(buffer);
-        // The caller may only name buffers that are being tracked.
-        DRAKE_DEMAND(iter != counts_.end());
-        // Tracked buffers always have a positive count.
-        DRAKE_ASSERT(iter->second > 0);
-        if (--iter->second == 0) {
-          counts_.erase(iter);
-          on_unused(buffer);
-        }
-      }
-    }
-
-   private:
-    std::mutex mutex_;
-    std::unordered_map<GLuint, int> counts_;
-  };
-  std::shared_ptr<BufferUseCounts> buffer_use_counts_{
-      std::make_shared<BufferUseCounts>()};
+  // N.B. Dropping the last reference to a GlBuffer deletes the buffer, which
+  // requires opengl_context_ to be bound. Outside of registration (which binds
+  // it), the references live only here and are only dropped by
+  // ReleaseGlGeometry() and the destructor, which bind it too. OpenGlGeometry
+  // keeps plain buffer names, so its copies can be handed around freely.
+  std::vector<GlGeometryBuffers> geometry_buffers_;
 
   // This collection serves as a convenient look up when updating the vertex
   // positions and normals of deformable meshes (which get updated on a

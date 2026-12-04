@@ -1351,25 +1351,15 @@ RenderEngineGlParams CleanupLights(RenderEngineGlParams params) {
   return params;
 }
 
-// Returns the buffers used by the defined entries in `geometries`; a buffer
-// appears once for each geometry that uses it.
-std::vector<GLuint> GetBuffersInUse(
-    const std::vector<OpenGlGeometry>& geometries) {
-  std::vector<GLuint> buffers;
-  for (const OpenGlGeometry& geometry : geometries) {
-    if (!geometry.is_defined()) continue;
-    buffers.push_back(geometry.vertex_buffer);
-    buffers.push_back(geometry.index_buffer);
-  }
-  return buffers;
-}
-
-// Deletes an OpenGl buffer object. An OpenGl context must be bound.
-void DeleteBuffer(GLuint buffer) {
-  glDeleteBuffers(1, &buffer);
-}
-
 }  // namespace
+
+RenderEngineGl::GlBuffer::GlBuffer() {
+  glCreateBuffers(1, &name_);
+}
+
+RenderEngineGl::GlBuffer::~GlBuffer() {
+  glDeleteBuffers(1, &name_);
+}
 
 RenderEngineGl::RenderEngineGl(RenderEngineGlParams params)
     : RenderEngine(RenderLabel::kDontCare),
@@ -1438,9 +1428,10 @@ RenderEngineGl::~RenderEngineGl() {
     if (!geometry.is_defined()) continue;
     glDeleteVertexArrays(1, &geometry.vertex_array);
   }
-  // Drop this engine's uses of the buffers it shares with its clones, deleting
-  // the buffers that no clone uses anymore.
-  buffer_use_counts_->Decrement(GetBuffersInUse(geometries_), &DeleteBuffer);
+  // Drop this engine's ownership of the buffers it shares with its clones,
+  // deleting the buffers that no clone uses anymore. This must happen here,
+  // while the context is bound, rather than when the members are destroyed.
+  geometry_buffers_.clear();
 
   // Delete programs.
   for (auto& shader_type : shader_programs_) {
@@ -1739,12 +1730,8 @@ bool RenderEngineGl::DoRemoveGeometry(GeometryId id) {
 unique_ptr<RenderEngine> RenderEngineGl::DoClone() const {
   // The clone still requires some last-minute patching before it can work
   // correctly.
+  // N.B. The copy shares ownership of this engine's buffers.
   auto clone = unique_ptr<RenderEngineGl>(new RenderEngineGl(*this));
-
-  // The copy constructor shared buffer_use_counts_ with this engine. Count the
-  // clone's uses of the shared buffers before doing anything else; the clone's
-  // destructor drops them and requires that they have been counted.
-  clone->buffer_use_counts_->Increment(GetBuffersInUse(clone->geometries_));
 
   ScopeExit unbind([]() {
     OpenGlContext::ClearCurrent();
@@ -2401,7 +2388,7 @@ class RenderEngineGl::GltfMeshExtractor {
    index buffer object in which it is stored (with a zero offset), the number
    of indices, and the numerical type that represents the indices. */
   struct IndexBuffer {
-    GLuint buffer{};
+    std::shared_ptr<const GlBuffer> buffer;
     int count{};
     GLenum type{};
   };
@@ -2660,8 +2647,9 @@ class RenderEngineGl::GltfMeshExtractor {
       geometry.N_MN.col(2) *= inv_scale_squared.z();
 
       /* Set the geometry's vertex and index buffers. */
-      geometry.vertex_buffer = GetOpenGlBuffer(p_buffer, model);
-      ConfigureIndexBuffer(prim, model, mesh_index, &geometry);
+      GlGeometryBuffers buffers{.vertex = GetOpenGlBuffer(p_buffer, model)};
+      geometry.vertex_buffer = buffers.vertex->name();
+      buffers.index = ConfigureIndexBuffer(prim, model, mesh_index, &geometry);
       const tinygltf::Accessor& position_accessor =
           model.accessors.at(prim.attributes.at("POSITION"));
       DRAKE_DEMAND(position_accessor.minValues.size() == 3);
@@ -2676,7 +2664,7 @@ class RenderEngineGl::GltfMeshExtractor {
           VertexSpec{.positions = p_attr, .normals = n_attr, .uvs = uv_attr};
       CreateVertexArray(&geometry);
 
-      const int g_index = engine_.AddGlGeometry(geometry);
+      const int g_index = engine_.AddGlGeometry(geometry, std::move(buffers));
 
       result->push_back(
           MakeRenderGlMesh(g_index, mesh_index, prim, model, data));
@@ -2806,39 +2794,40 @@ class RenderEngineGl::GltfMeshExtractor {
     return material;
   }
 
-  /* Returns the name of the OpenGL buffer that contains the data in the glTF
-   buffer indicated by `buffer_index` (creating the OpenGL object as needed).
+  /* Returns the OpenGL buffer that contains the data in the glTF buffer
+   indicated by `buffer_index` (creating the OpenGL object as needed).
 
    Note: the buffer is created in the current active context and deleted when
    no geometry of the engine or its clones uses it anymore (see
-   RenderEngineGl::BufferUseCounts). */
-  GLuint GetOpenGlBuffer(int buffer_index, const tinygltf::Model& model) {
+   RenderEngineGl::geometry_buffers_). */
+  std::shared_ptr<const GlBuffer> GetOpenGlBuffer(
+      int buffer_index, const tinygltf::Model& model) {
     if (buffers_.contains(buffer_index)) {
       return buffers_.at(buffer_index);
     }
     const tinygltf::Buffer& buffer = model.buffers.at(buffer_index);
-    GLuint buffer_id;
-    glCreateBuffers(1, &buffer_id);
-    glNamedBufferStorage(buffer_id, ssize(buffer.data), buffer.data.data(), 0);
-    buffers_[buffer_index] = buffer_id;
-    return buffer_id;
+    auto gl_buffer = std::make_shared<const GlBuffer>();
+    glNamedBufferStorage(gl_buffer->name(), ssize(buffer.data),
+                         buffer.data.data(), 0);
+    buffers_[buffer_index] = gl_buffer;
+    return gl_buffer;
   }
 
   /* Configures the given `geometry` with the appropriate index data as
    extracted from the given primitive (`prim`). This may include creating a new
    buffer object for the primitive *indices*. Upon successful completion, the
    `geometry` will have its index_buffer, index_count, type, and mode
-   configured.
+   configured, and the index buffer is returned.
 
    @pre `prim.indices` names an accessor that can be interpreted as element
         indices.
 
    Note: the buffer is created in the current active context and deleted when
    no geometry of the engine or its clones uses it anymore (see
-   RenderEngineGl::BufferUseCounts). */
-  void ConfigureIndexBuffer(const tinygltf::Primitive& prim,
-                            const tinygltf::Model& model, int mesh_index,
-                            OpenGlGeometry* geometry) {
+   RenderEngineGl::geometry_buffers_). */
+  std::shared_ptr<const GlBuffer> ConfigureIndexBuffer(
+      const tinygltf::Primitive& prim, const tinygltf::Model& model,
+      int mesh_index, OpenGlGeometry* geometry) {
     DRAKE_DEMAND(geometry != nullptr);
     if (prim.indices == -1) {
       policy_.Error(fmt::format(
@@ -2876,21 +2865,21 @@ class RenderEngineGl::GltfMeshExtractor {
        This creates that separate (but redundant) buffer. In the future, we
        may choose to eliminate the redundancy by eliminating the index data from
        the vertex data buffer. */
-      GLuint buffer_id;
-      glCreateBuffers(1, &buffer_id);
-      glNamedBufferStorage(buffer_id, buffer_view.byteLength,
+      auto gl_buffer = std::make_shared<const GlBuffer>();
+      glNamedBufferStorage(gl_buffer->name(), buffer_view.byteLength,
                            buffer.data.data() + offset, 0);
       index_buffers_[prim.indices] = {
-          .buffer = buffer_id,
+          .buffer = std::move(gl_buffer),
           .count = static_cast<int>(accessor.count),
           .type = static_cast<GLenum>(accessor.componentType)};
     }
     const IndexBuffer& indices = index_buffers_.at(prim.indices);
-    geometry->index_buffer = indices.buffer;
+    geometry->index_buffer = indices.buffer->name();
     geometry->index_count = indices.count;
     geometry->type = indices.type;
     /* Values of gltf.mesh.primitive.mode map to the corresponding gl values. */
     geometry->mode = static_cast<GLenum>(prim.mode);
+    return indices.buffer;
   }
 
   /* Creates a transform from the given `node` data. */
@@ -3005,7 +2994,7 @@ class RenderEngineGl::GltfMeshExtractor {
 
   /* We load an entire glTF buffer into an OpenGl buffer object. This maps the
    glTF buffer (named by its index) to its OpenGl object. */
-  map<int, GLuint> buffers_;
+  map<int, std::shared_ptr<const GlBuffer>> buffers_;
 
   // Note: this class has been written with the expectation that this policy
   // *throws* on invocation of Error(). Overriding the default throwing
@@ -3202,7 +3191,9 @@ int RenderEngineGl::CreateGlGeometry(const RenderMesh& render_mesh,
       render_mesh.positions.colwise().maxCoeff().cast<float>().transpose();
 
   // Create the vertex buffer object (VBO).
-  glCreateBuffers(1, &geometry.vertex_buffer);
+  GlGeometryBuffers buffers{.vertex = std::make_shared<const GlBuffer>(),
+                            .index = std::make_shared<const GlBuffer>()};
+  geometry.vertex_buffer = buffers.vertex->name();
 
   // We're representing the vertex data as a concatenation of positions,
   // normals, and texture coordinates (i.e., (VVVNNNUU)). There should be an
@@ -3235,7 +3226,7 @@ int RenderEngineGl::CreateGlGeometry(const RenderMesh& render_mesh,
   using indices_uint_t = decltype(render_mesh.indices)::Scalar;
   static_assert(sizeof(GLuint) == sizeof(indices_uint_t),
                 "If this fails, cast from unsigned int to GLuint");
-  glCreateBuffers(1, &geometry.index_buffer);
+  geometry.index_buffer = buffers.index->name();
   // The connectivity is always NOT modifiable.
   glNamedBufferStorage(geometry.index_buffer,
                        render_mesh.indices.size() * sizeof(GLuint),
@@ -3269,23 +3260,26 @@ int RenderEngineGl::CreateGlGeometry(const RenderMesh& render_mesh,
   // clang-format on
   CreateVertexArray(&geometry);
 
-  return AddGlGeometry(geometry);
+  return AddGlGeometry(geometry, std::move(buffers));
 }
 
-int RenderEngineGl::AddGlGeometry(const OpenGlGeometry& geometry) {
+int RenderEngineGl::AddGlGeometry(const OpenGlGeometry& geometry,
+                                  GlGeometryBuffers buffers) {
   geometry.throw_if_undefined(
       "RenderEngineGl: OpenGL geometry has some invalid objects");
-  const std::array<GLuint, 2> buffers{geometry.vertex_buffer,
-                                      geometry.index_buffer};
-  buffer_use_counts_->Increment(buffers);
+  DRAKE_DEMAND(buffers.vertex != nullptr && buffers.index != nullptr);
+  DRAKE_DEMAND(buffers.vertex->name() == geometry.vertex_buffer);
+  DRAKE_DEMAND(buffers.index->name() == geometry.index_buffer);
   if (!free_geometry_indices_.empty()) {
     const int index = free_geometry_indices_.back();
     free_geometry_indices_.pop_back();
     geometries_[index] = geometry;
+    geometry_buffers_[index] = std::move(buffers);
     return index;
   }
   const int index = ssize(geometries_);
   geometries_.push_back(geometry);
+  geometry_buffers_.push_back(std::move(buffers));
   return index;
 }
 
@@ -3294,11 +3288,7 @@ void RenderEngineGl::ReleaseGlGeometry(int index) {
   OpenGlGeometry& geometry = geometries_.at(index);
   DRAKE_DEMAND(geometry.is_defined());
   glDeleteVertexArrays(1, &geometry.vertex_array);
-  // A glTF file's primitives can share a buffer, so the vertex and index
-  // buffers are counted separately.
-  const std::array<GLuint, 2> buffers{geometry.vertex_buffer,
-                                      geometry.index_buffer};
-  buffer_use_counts_->Decrement(buffers, &DeleteBuffer);
+  geometry_buffers_.at(index) = {};
   geometry = OpenGlGeometry{};
   free_geometry_indices_.push_back(index);
 }

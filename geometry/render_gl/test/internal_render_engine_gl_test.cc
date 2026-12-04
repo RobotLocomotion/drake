@@ -2136,6 +2136,8 @@ TEST_F(RenderEngineGlTest, GltfOpenGlBufferReuse) {
   const auto& geometries = tester.opengl_geometries();
   ASSERT_EQ(geometries.size(), 2);
   EXPECT_EQ(geometries[0].vertex_buffer, geometries[1].vertex_buffer);
+  // Both primitives use the same indices accessor, so they share its buffer.
+  EXPECT_EQ(geometries[0].index_buffer, geometries[1].index_buffer);
 }
 
 // A variant of MeshTest. Confirms the support for mesh files which contain
@@ -2818,7 +2820,7 @@ TEST_F(RenderEngineGlTest, MeshCacheEviction) {
 }
 
 // The primitives of a glTF file can share an OpenGL buffer. Each primitive
-// counts as a separate use of the buffer, so the buffer survives until the last
+// shares ownership of the buffer, so the buffer survives until the last
 // primitive using it (in the engine or any clone) is released.
 TEST_F(RenderEngineGlTest, MeshCacheEvictionGltfSharedBuffers) {
   Init(X_WR_, true);
@@ -2942,7 +2944,7 @@ TEST_F(RenderEngineGlTest, MeshCacheEvictionCloneLifetimes) {
   internal::OpenGlContext::ClearCurrent();
 }
 
-// An engine's destructor drops its uses of the buffers it shares with its
+// An engine's destructor drops its ownership of the buffers it shares with its
 // clones; a buffer is deleted with the last engine that uses it.
 TEST_F(RenderEngineGlTest, BuffersDeletedWithLastEngine) {
   Init(X_WR_, true);
