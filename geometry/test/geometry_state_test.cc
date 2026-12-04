@@ -1018,12 +1018,21 @@ TEST_F(GeometryStateTest, GetOwningSourceName) {
 }
 
 TEST_F(GeometryStateTest, RenameFrame) {
-  SetUpSingleSourceTree();
+  const SourceId s_id = SetUpSingleSourceTree();
   DRAKE_EXPECT_THROWS_MESSAGE(
       geometry_state_.RenameFrame(FrameId::get_new_id(), "invalid"),
       ".*Cannot rename.*invalid frame id:.*");
-  DRAKE_EXPECT_THROWS_MESSAGE(geometry_state_.RenameFrame(frames_[0], "f1"),
+  const std::string name0 = geometry_state_.GetName(frames_[0]);
+  const std::string name1 = geometry_state_.GetName(frames_[1]);
+  DRAKE_EXPECT_THROWS_MESSAGE(geometry_state_.RenameFrame(frames_[0], name1),
                               ".*already existing.*");
+  // The rejected rename leaves the frame's name, and the source's index of
+  // frame names, unchanged: registering another frame with the old name is
+  // still rejected (#25023).
+  EXPECT_EQ(geometry_state_.GetName(frames_[0]), name0);
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      geometry_state_.RegisterFrame(s_id, GeometryFrame(name0)),
+      ".*duplicate name.*");
 
   // Renaming a frame to its existing name does not cause errors.
   std::string original_name0(geometry_state_.GetName(frames_[0]));
@@ -1519,6 +1528,45 @@ TEST_F(GeometryStateTest, DuplicateFrameName) {
   DRAKE_ASSERT_THROWS_MESSAGE(
       geometry_state_.RegisterFrame(s_id, GeometryFrame(frame_->name())),
       ".*source 'default_source'.*duplicate name 'ref_frame'");
+}
+
+// Tests that a frame registration rejected for its duplicate name leaves the
+// frame topology unchanged, whether the parent is the world or another frame
+// (#25022).
+TEST_F(GeometryStateTest, DuplicateFrameNameLeavesStateUnchanged) {
+  const SourceId s_id = SetUpSingleSourceTree();
+  const auto& frames = gs_tester_.get_frames();
+  const FrameIdSet roots_before =
+      gs_tester_.get_source_root_frame_map().at(s_id);
+  const size_t num_children_before =
+      frames.at(frames_[0]).child_frames().size();
+
+  // Rejected under a non-world parent.
+  const GeometryFrame child_dupe(geometry_state_.GetName(frames_[1]));
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      geometry_state_.RegisterFrame(s_id, frames_[0], child_dupe),
+      ".*duplicate name.*");
+  EXPECT_FALSE(frames.at(frames_[0]).has_child(child_dupe.id()));
+  EXPECT_EQ(frames.at(frames_[0]).child_frames().size(), num_children_before);
+
+  // Rejected under the world.
+  const GeometryFrame root_dupe(geometry_state_.GetName(frames_[0]));
+  DRAKE_EXPECT_THROWS_MESSAGE(geometry_state_.RegisterFrame(s_id, root_dupe),
+                              ".*duplicate name.*");
+  EXPECT_EQ(gs_tester_.get_source_root_frame_map().at(s_id), roots_before);
+
+  EXPECT_FALSE(frames.contains(child_dupe.id()));
+  EXPECT_FALSE(frames.contains(root_dupe.id()));
+  EXPECT_EQ(geometry_state_.get_num_frames(), kFrameCount + 1);
+
+  // Setting the poses of exactly the registered frames still works; it used
+  // to throw while following the rejected frame as a child of frames_[0].
+  FramePoseVector<double> poses;
+  for (int f = 0; f < kFrameCount; ++f) {
+    poses.set_value(frames_[f], X_PFs_[f]);
+  }
+  EXPECT_NO_THROW(gs_tester_.SetFramePoses(
+      s_id, poses, &gs_tester_.mutable_kinematics_data()));
 }
 
 // Tests that adding another frame named "world" to the self source throws an
