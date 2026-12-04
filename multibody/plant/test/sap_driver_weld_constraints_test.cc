@@ -10,6 +10,7 @@
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/math/rigid_transform.h"
+#include "drake/math/roll_pitch_yaw.h"
 #include "drake/math/rotation_matrix.h"
 #include "drake/multibody/contact_solvers/sap/sap_contact_problem.h"
 #include "drake/multibody/contact_solvers/sap/sap_holonomic_constraint.h"
@@ -60,6 +61,9 @@ struct TestConfig {
   // This is a gtest test suffix; no underscores or spaces.
   std::string description;
   bool bodyA_anchored{};
+  // If true, body A is the world body itself (rather than a body welded to
+  // it); bodyA_anchored is ignored.
+  bool bodyA_is_world{};
 };
 
 // This provides the suffix for each test parameter: the test config
@@ -78,7 +82,8 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
   // Makes the model described in the fixture's documentation.
   // @param[in] anchor_bodyA If true, body A will be anchored to the world.
   // Otherwise body A has 6 DOFs as body B does.
-  void MakeModel(bool anchor_bodyA) {
+  // @param[in] bodyA_is_world If true, body A is the world body itself.
+  void MakeModel(bool anchor_bodyA, bool bodyA_is_world = false) {
     plant_.set_discrete_contact_approximation(
         DiscreteContactApproximation::kSap);
 
@@ -89,9 +94,10 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
     const SpatialInertia<double> M_BBcm =
         SpatialInertia<double>::SolidSphereWithMass(mass, radius);
 
-    bodyA_ = &plant_.AddRigidBody("A", M_BBcm);
+    bodyA_ = bodyA_is_world ? &plant_.world_body()
+                            : &plant_.AddRigidBody("A", M_BBcm);
     bodyB_ = &plant_.AddRigidBody("B", M_BBcm);
-    if (anchor_bodyA) {
+    if (anchor_bodyA && !bodyA_is_world) {
       plant_.WeldFrames(plant_.world_frame(), bodyA_->body_frame());
     }
 
@@ -137,16 +143,18 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
 TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   const TestConfig& config = GetParam();
 
-  MakeModel(config.bodyA_anchored);
+  MakeModel(config.bodyA_anchored, config.bodyA_is_world);
 
-  const int expected_num_velocities = config.bodyA_anchored ? 6 : 12;
+  // Body A has no DOFs if it is anchored to the world or is the world.
+  const bool bodyA_has_dofs = !config.bodyA_anchored && !config.bodyA_is_world;
+  const int expected_num_velocities = bodyA_has_dofs ? 12 : 6;
   EXPECT_EQ(plant_.num_velocities(), expected_num_velocities);
 
   // Place Bo at known offset from Ao; this does *not* satisfy the
   // constraint. We'll observe a non-zero value when evaluating the constraint
   // function.
   // Moreover, rotate both bodies A and B an arbitrary non-identity amount.
-  if (!config.bodyA_anchored) {
+  if (bodyA_has_dofs) {
     plant_.SetFloatingBaseBodyPoseInWorldFrame(
         context_.get(), *bodyA_,
         RigidTransformd(kRotationOffset_, Vector3d::Zero()));
@@ -167,11 +175,13 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   // Verify it is a SapWeldConstraint as expected.
   ASSERT_NE(constraint, nullptr);
 
-  // One clique if body A is anchored, two if not.
-  const int expected_num_cliques = config.bodyA_anchored ? 1 : 2;
+  // One clique if body A has no DOFs, two if it does.
+  const int expected_num_cliques = bodyA_has_dofs ? 2 : 1;
   EXPECT_EQ(constraint->num_cliques(), expected_num_cliques);
   if (expected_num_cliques == 1) {
-    EXPECT_EQ(constraint->first_clique(), 1);  // i.e., bodyB's tree
+    // Body B's tree. An anchored body A forms tree 0 (with no DOFs), while
+    // the world body is in no tree.
+    EXPECT_EQ(constraint->first_clique(), config.bodyA_is_world ? 0 : 1);
     EXPECT_THROW(constraint->second_clique(), std::exception);
   } else {
     EXPECT_EQ(constraint->first_clique(), 0);
@@ -282,12 +292,95 @@ std::vector<TestConfig> MakeTestCases() {
   return std::vector<TestConfig>{
       {.description = "SingleClique", .bodyA_anchored = true},
       {.description = "TwoCliques", .bodyA_anchored = false},
+      {.description = "WorldBodyA", .bodyA_is_world = true},
   };
 }
 
 INSTANTIATE_TEST_SUITE_P(SapWeldConstraintTests, TwoBodiesTest,
                          testing::ValuesIn(MakeTestCases()),
                          testing::PrintToStringParamName());
+
+namespace {
+
+// Builds a plant with one free body F and a single weld constraint between F
+// and the world body, with the world as body A (if `world_is_A`) or as body B.
+// If `anchor_body`, F is instead welded to the world. Evaluates the SAP problem
+// with F at an arbitrary pose and returns its single constraint's data.
+struct WorldConstraintResult {
+  int num_cliques{};
+  int first_clique{};
+  VectorXd g;
+  MatrixXd J;
+};
+
+WorldConstraintResult EvalConstraintWithWorld(bool world_is_A,
+                                              bool anchor_body) {
+  MultibodyPlant<double> plant(0.01);
+  plant.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
+  const RigidBody<double>& body = plant.AddRigidBody(
+      "F", SpatialInertia<double>::SolidSphereWithMass(1.5, 0.1));
+  if (anchor_body) {
+    plant.WeldFrames(plant.world_frame(), body.body_frame());
+  }
+  const RigidBody<double>& world = plant.world_body();
+  // Frame P on the world and frame Q on F.
+  const RigidTransformd X_WP(math::RollPitchYawd(0.1, 0.2, -0.3),
+                             Vector3d(1.0, -2.0, 3.0));
+  const RigidTransformd X_FQ(math::RollPitchYawd(-0.4, 0.1, 0.2),
+                             Vector3d(-0.5, 0.4, -0.6));
+  if (world_is_A) {
+    plant.AddWeldConstraint(world, X_WP, body, X_FQ);
+  } else {
+    plant.AddWeldConstraint(body, X_FQ, world, X_WP);
+  }
+  plant.Finalize();
+  auto owned_manager = std::make_unique<CompliantContactManager<double>>();
+  const CompliantContactManager<double>* manager = owned_manager.get();
+  plant.SetDiscreteUpdateManager(std::move(owned_manager));
+  auto context = plant.CreateDefaultContext();
+  if (!anchor_body) {
+    plant.SetFloatingBaseBodyPoseInWorldFrame(
+        context.get(), body,
+        RigidTransformd(math::RollPitchYawd(0.3, -0.2, 0.5),
+                        Vector3d(0.1, 0.2, 0.3)));
+  }
+  const SapContactProblem<double>& problem =
+      *SapDriverTest::EvalContactProblemCache(
+           CompliantContactManagerTester::sap_driver(*manager), *context)
+           .sap_problem;
+  EXPECT_EQ(problem.num_constraints(), 1);
+  const auto& constraint =
+      dynamic_cast<const SapWeldConstraint<double>&>(problem.get_constraint(0));
+  return {.num_cliques = constraint.num_cliques(),
+          .first_clique = constraint.first_clique(),
+          .g = constraint.constraint_function(),
+          .J = constraint.first_clique_jacobian().MakeDenseMatrix()};
+}
+
+}  // namespace
+
+// The world body may be either body of the constraint (#25294). In both cases
+// the constraint has a single clique: the free body's tree. Swapping the bodies
+// negates the constraint function and its Jacobian.
+GTEST_TEST(WeldConstraintsTests, WorldBodyAOrB) {
+  const WorldConstraintResult world_A = EvalConstraintWithWorld(true, false);
+  const WorldConstraintResult world_B = EvalConstraintWithWorld(false, false);
+  for (const WorldConstraintResult* result : {&world_A, &world_B}) {
+    EXPECT_EQ(result->num_cliques, 1);
+    EXPECT_EQ(result->first_clique, 0);
+  }
+  constexpr double kTol = 16 * std::numeric_limits<double>::epsilon();
+  EXPECT_TRUE(CompareMatrices(world_B.g, -world_A.g, kTol));
+  EXPECT_TRUE(CompareMatrices(world_B.J, -world_A.J, kTol));
+}
+
+// A weld constraint between the world and a body welded to it is rejected.
+GTEST_TEST(WeldConstraintsTests, WorldAndAnchoredBody) {
+  for (const bool world_is_A : {true, false}) {
+    DRAKE_EXPECT_THROWS_MESSAGE(EvalConstraintWithWorld(world_is_A, true),
+                                ".*both are welded to the world.*");
+  }
+}
 
 GTEST_TEST(WeldConstraintsTests, VerifyIdMapping) {
   MultibodyPlant<double> plant{0.1};
