@@ -4519,6 +4519,10 @@ class GeometrySdfParserTest : public SdfParserTest {
   void TestForParsedGeometry(const char* sdf_name, geometry::Role role) {
     const std::string full_name = FindResourceOrThrow(sdf_name);
     AddModelsFromSdfFile(full_name);
+    EXPECT_THAT(TakeWarning(),
+                MatchesRegex(".*<drake:capsule> element is deprecated.*"));
+    EXPECT_THAT(TakeWarning(),
+                MatchesRegex(".*<drake:ellipsoid> element is deprecated.*"));
     plant_.Finalize();
 
     const auto frame_id =
