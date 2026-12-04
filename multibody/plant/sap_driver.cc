@@ -527,8 +527,16 @@ void SapDriver<T>::AddDistanceConstraints(const systems::Context<T>& context,
       const bool treeB_has_dofs =
           treeB_index.is_valid() && forest.trees(treeB_index).has_dofs();
 
-      // Sanity check at least one body is not World or anchored to World.
-      DRAKE_DEMAND(treeA_has_dofs || treeB_has_dofs);
+      // TODO(joemasterjohn): Move this exception up to the plant level so that
+      // it fails as fast as possible. Currently, the earliest this can happen
+      // is in MbP::Finalize() after the topology has been finalized.
+      if (!treeA_has_dofs && !treeB_has_dofs) {
+        const std::string msg = fmt::format(
+            "Creating a distance constraint between bodies '{}' and '{}' "
+            "where both are welded to the world is not allowed.",
+            plant().get_body(bodyA).name(), plant().get_body(bodyB).name());
+        throw std::runtime_error(msg);
+      }
 
       // Both bodies A and B belong to the same tree or one of them is the
       // world.

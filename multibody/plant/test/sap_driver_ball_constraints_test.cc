@@ -10,6 +10,7 @@
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/math/rigid_transform.h"
+#include "drake/math/roll_pitch_yaw.h"
 #include "drake/multibody/contact_solvers/sap/sap_contact_problem.h"
 #include "drake/multibody/contact_solvers/sap/sap_holonomic_constraint.h"
 #include "drake/multibody/plant/compliant_contact_manager.h"
@@ -250,6 +251,85 @@ std::vector<TestConfig> MakeTestCases() {
 INSTANTIATE_TEST_SUITE_P(SapBallConstraintTests, TwoBodiesTest,
                          testing::ValuesIn(MakeTestCases()),
                          testing::PrintToStringParamName());
+
+namespace {
+
+// Builds a plant with one free body F and a single ball constraint between F
+// and the world body, with the world as body A (if `world_is_A`) or as body B.
+// If `anchor_body`, F is instead welded to the world. Evaluates the SAP problem
+// with F at an arbitrary pose and returns its single constraint's data.
+struct WorldConstraintResult {
+  int num_cliques{};
+  int first_clique{};
+  VectorXd g;
+  MatrixXd J;
+};
+
+WorldConstraintResult EvalConstraintWithWorld(bool world_is_A,
+                                              bool anchor_body) {
+  MultibodyPlant<double> plant(0.01);
+  plant.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
+  const RigidBody<double>& body = plant.AddRigidBody(
+      "F", SpatialInertia<double>::SolidSphereWithMass(1.5, 0.1));
+  if (anchor_body) {
+    plant.WeldFrames(plant.world_frame(), body.body_frame());
+  }
+  const RigidBody<double>& world = plant.world_body();
+  const Vector3d p_WP(1.0, -2.0, 3.0);   // Point P on the world.
+  const Vector3d p_FQ(-0.5, 0.4, -0.6);  // Point Q on F.
+  if (world_is_A) {
+    plant.AddBallConstraint(world, p_WP, body, p_FQ);
+  } else {
+    plant.AddBallConstraint(body, p_FQ, world, p_WP);
+  }
+  plant.Finalize();
+  auto owned_manager = std::make_unique<CompliantContactManager<double>>();
+  const CompliantContactManager<double>* manager = owned_manager.get();
+  plant.SetDiscreteUpdateManager(std::move(owned_manager));
+  auto context = plant.CreateDefaultContext();
+  if (!anchor_body) {
+    plant.SetFloatingBaseBodyPoseInWorldFrame(
+        context.get(), body,
+        RigidTransformd(math::RollPitchYawd(0.3, -0.2, 0.5),
+                        Vector3d(0.1, 0.2, 0.3)));
+  }
+  const SapContactProblem<double>& problem =
+      *SapDriverTest::EvalContactProblemCache(
+           CompliantContactManagerTester::sap_driver(*manager), *context)
+           .sap_problem;
+  EXPECT_EQ(problem.num_constraints(), 1);
+  const auto& constraint = dynamic_cast<const SapHolonomicConstraint<double>&>(
+      problem.get_constraint(0));
+  return {.num_cliques = constraint.num_cliques(),
+          .first_clique = constraint.first_clique(),
+          .g = constraint.constraint_function(),
+          .J = constraint.first_clique_jacobian().MakeDenseMatrix()};
+}
+
+}  // namespace
+
+// The world body may be either body of the constraint (#25294). In both cases
+// the constraint has a single clique: the free body's tree. Swapping the bodies
+// negates the constraint function and its Jacobian.
+GTEST_TEST(BallConstraintsTests, WorldBodyAOrB) {
+  const WorldConstraintResult world_A = EvalConstraintWithWorld(true, false);
+  const WorldConstraintResult world_B = EvalConstraintWithWorld(false, false);
+  for (const WorldConstraintResult* result : {&world_A, &world_B}) {
+    EXPECT_EQ(result->num_cliques, 1);
+    EXPECT_EQ(result->first_clique, 0);
+  }
+  constexpr double kTol = 16 * std::numeric_limits<double>::epsilon();
+  EXPECT_TRUE(CompareMatrices(world_B.g, -world_A.g, kTol));
+  EXPECT_TRUE(CompareMatrices(world_B.J, -world_A.J, kTol));
+}
+
+// A ball constraint between the world and a body welded to it is rejected.
+GTEST_TEST(BallConstraintsTests, WorldAndAnchoredBody) {
+  for (const bool world_is_A : {true, false}) {
+    DRAKE_EXPECT_THROWS_MESSAGE(EvalConstraintWithWorld(world_is_A, true),
+                                ".*both are welded to the world.*");
+  }
+}
 
 GTEST_TEST(BallConstraintsTests, VerifyIdMapping) {
   MultibodyPlant<double> plant{0.1};
