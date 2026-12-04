@@ -1089,6 +1089,54 @@ class TestYamlTypedReadAcceptance(unittest.TestCase):
         )
         self.assertDictEqual(result.value, dict(some_key=1.0))
 
+    def test_load_string_default_options(self):
+        # As in C++, allow_schema_with_no_yaml and retain_map_defaults default
+        # to true only when defaults are provided (#25315).
+        empty = "{}"
+        map_data = dedent("""
+        value:
+          some_key: 1.0
+        """)
+
+        # Without defaults, missing fields are an error ...
+        with self.assertRaisesRegex(RuntimeError, ".*missing.*"):
+            yaml_load_typed(schema=FloatStruct, data=empty)
+        # ... and a map replaces the schema's default map value(s).
+        result = yaml_load_typed(schema=MapStruct, data=map_data)
+        self.assertDictEqual(result.value, dict(some_key=1.0))
+
+        # With defaults, missing fields keep their default values, and a map
+        # merges into the default map value(s).
+        result = yaml_load_typed(
+            schema=FloatStruct, data=empty, defaults=FloatStruct(value=2.0)
+        )
+        self.assertEqual(result.value, 2.0)
+        result = yaml_load_typed(
+            schema=MapStruct, data=map_data, defaults=MapStruct()
+        )
+        self.assertDictEqual(
+            result.value, dict(nominal_float=nan, some_key=1.0)
+        )
+
+        # Explicit options take precedence either way.
+        result = yaml_load_typed(
+            schema=FloatStruct, data=empty, allow_schema_with_no_yaml=True
+        )
+        self.assertTrue(math.isnan(result.value))
+        result = yaml_load_typed(
+            schema=MapStruct, data=map_data, retain_map_defaults=True
+        )
+        self.assertDictEqual(
+            result.value, dict(nominal_float=nan, some_key=1.0)
+        )
+        with self.assertRaisesRegex(RuntimeError, ".*missing.*"):
+            yaml_load_typed(
+                schema=FloatStruct,
+                data=empty,
+                defaults=FloatStruct(),
+                allow_schema_with_no_yaml=False,
+            )
+
     def test_load_inferred_schema(self):
         data = dedent("""
         value:
