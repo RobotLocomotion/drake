@@ -247,8 +247,7 @@ TEST_F(SceneGraphParserDetail, MakeBoxFromSdfGeometry) {
 
 // Verify MakeShapeFromSdfGeometry can make a Drake capsule from an
 // sdf::Geometry.
-// TODO(azeey): We should deprecate use of <drake:capsule> per
-// https://github.com/RobotLocomotion/drake/issues/14837
+// The <drake:capsule> element is deprecated, so parsing it warns.
 TEST_F(SceneGraphParserDetail, MakeDrakeCapsuleFromSdfGeometry) {
   unique_ptr<sdf::Geometry> sdf_geometry = MakeSdfGeometryFromString(
       "<drake:capsule>"
@@ -256,6 +255,9 @@ TEST_F(SceneGraphParserDetail, MakeDrakeCapsuleFromSdfGeometry) {
       "  <length>1.2</length>"
       "</drake:capsule>");
   unique_ptr<Shape> shape = MakeShapeFromSdfGeometry(*sdf_geometry);
+  EXPECT_THAT(TakeWarning(),
+              ::testing::MatchesRegex(
+                  ".*<drake:capsule> element is deprecated.*2027-04-01.*"));
   const Capsule* capsule = dynamic_cast<const Capsule*>(shape.get());
   ASSERT_NE(capsule, nullptr);
   EXPECT_EQ(capsule->radius(), 0.5);
@@ -263,8 +265,7 @@ TEST_F(SceneGraphParserDetail, MakeDrakeCapsuleFromSdfGeometry) {
 }
 
 // Verify MakeShapeFromSdfGeometry checks for invalid capsules.
-// TODO(azeey): We should deprecate use of <drake:capsule> per
-// https://github.com/RobotLocomotion/drake/issues/14837
+// The <drake:capsule> element is deprecated, so parsing it warns.
 TEST_F(SceneGraphParserDetail, CheckInvalidDrakeCapsules) {
   unique_ptr<sdf::Geometry> no_radius_geometry = MakeSdfGeometryFromString(
       "<drake:capsule>"
@@ -273,6 +274,9 @@ TEST_F(SceneGraphParserDetail, CheckInvalidDrakeCapsules) {
   unique_ptr<Shape> shape_no_radius =
       MakeShapeFromSdfGeometry(*no_radius_geometry);
   EXPECT_EQ(shape_no_radius, nullptr);
+  EXPECT_THAT(TakeWarning(),
+              ::testing::MatchesRegex(
+                  ".*<drake:capsule> element is deprecated.*2027-04-01.*"));
   EXPECT_THAT(
       TakeError(),
       ::testing::MatchesRegex(
@@ -285,6 +289,9 @@ TEST_F(SceneGraphParserDetail, CheckInvalidDrakeCapsules) {
   unique_ptr<Shape> shape_no_length =
       MakeShapeFromSdfGeometry(*no_length_geometry);
   EXPECT_EQ(shape_no_length, nullptr);
+  EXPECT_THAT(TakeWarning(),
+              ::testing::MatchesRegex(
+                  ".*<drake:capsule> element is deprecated.*2027-04-01.*"));
   EXPECT_THAT(
       TakeError(),
       ::testing::MatchesRegex(
@@ -321,8 +328,7 @@ TEST_F(SceneGraphParserDetail, MakeCylinderFromSdfGeometry) {
 
 // Verify MakeShapeFromSdfGeometry can make a Drake ellipsoid from an
 // sdf::Geometry.
-// TODO(azeey): We should deprecate use of <drake:ellipsoid> per
-// https://github.com/RobotLocomotion/drake/issues/14837
+// The <drake:ellipsoid> element is deprecated, so parsing it warns.
 TEST_F(SceneGraphParserDetail, MakeDrakeEllipsoidFromSdfGeometry) {
   unique_ptr<sdf::Geometry> sdf_geometry = MakeSdfGeometryFromString(
       "<drake:ellipsoid>"
@@ -331,6 +337,9 @@ TEST_F(SceneGraphParserDetail, MakeDrakeEllipsoidFromSdfGeometry) {
       "  <c>0.9</c>"
       "</drake:ellipsoid>");
   unique_ptr<Shape> shape = MakeShapeFromSdfGeometry(*sdf_geometry);
+  EXPECT_THAT(TakeWarning(),
+              ::testing::MatchesRegex(
+                  ".*<drake:ellipsoid> element is deprecated.*2027-04-01.*"));
   const Ellipsoid* ellipsoid = dynamic_cast<const Ellipsoid*>(shape.get());
   ASSERT_NE(ellipsoid, nullptr);
   EXPECT_EQ(ellipsoid->a(), 0.5);
@@ -339,8 +348,7 @@ TEST_F(SceneGraphParserDetail, MakeDrakeEllipsoidFromSdfGeometry) {
 }
 
 // Verify MakeShapeFromSdfGeometry checks for invalid ellispoids.
-// TODO(azeey): We should deprecate use of <drake:ellipsoid> per
-// https://github.com/RobotLocomotion/drake/issues/14837
+// The <drake:ellipsoid> element is deprecated, so parsing it warns.
 TEST_F(SceneGraphParserDetail, CheckInvalidEllipsoids) {
   unique_ptr<sdf::Geometry> no_a_geometry = MakeSdfGeometryFromString(
       "<drake:ellipsoid>"
@@ -349,6 +357,9 @@ TEST_F(SceneGraphParserDetail, CheckInvalidEllipsoids) {
       "</drake:ellipsoid>");
   unique_ptr<Shape> shape_no_a = MakeShapeFromSdfGeometry(*no_a_geometry);
   EXPECT_EQ(shape_no_a, nullptr);
+  EXPECT_THAT(TakeWarning(),
+              ::testing::MatchesRegex(
+                  ".*<drake:ellipsoid> element is deprecated.*2027-04-01.*"));
   EXPECT_THAT(
       TakeError(),
       ::testing::MatchesRegex(
@@ -361,6 +372,9 @@ TEST_F(SceneGraphParserDetail, CheckInvalidEllipsoids) {
       "</drake:ellipsoid>");
   unique_ptr<Shape> shape_no_b = MakeShapeFromSdfGeometry(*no_b_geometry);
   EXPECT_EQ(shape_no_b, nullptr);
+  EXPECT_THAT(TakeWarning(),
+              ::testing::MatchesRegex(
+                  ".*<drake:ellipsoid> element is deprecated.*2027-04-01.*"));
   EXPECT_THAT(
       TakeError(),
       ::testing::MatchesRegex(
@@ -373,6 +387,9 @@ TEST_F(SceneGraphParserDetail, CheckInvalidEllipsoids) {
       "</drake:ellipsoid>");
   unique_ptr<Shape> shape_no_c = MakeShapeFromSdfGeometry(*no_c_geometry);
   EXPECT_EQ(shape_no_c, nullptr);
+  EXPECT_THAT(TakeWarning(),
+              ::testing::MatchesRegex(
+                  ".*<drake:ellipsoid> element is deprecated.*2027-04-01.*"));
   EXPECT_THAT(
       TakeError(),
       ::testing::MatchesRegex(
