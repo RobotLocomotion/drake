@@ -20,12 +20,12 @@ def Example_(T):
     class Impl(LeafSystem_[T]):
         """Testing example."""
 
-        def _construct(self, value, converter=None):
+        def _construct(self, value, *, converter):
             LeafSystem_[T].__init__(self, converter=converter)
             self.value = value
             self.copied_from = None
 
-        def _construct_copy(self, other, converter=None):
+        def _construct_copy(self, other, *, converter):
             Impl._construct(self, other.value, converter=converter)
             self.copied_from = other
 
@@ -40,11 +40,11 @@ def NonsymbolicExample_(T):
     class Impl(LeafSystem_[T]):
         """Testing non-symbolic example."""
 
-        def _construct(self, value, converter=None):
+        def _construct(self, value, *, converter):
             LeafSystem_[T].__init__(self, converter=converter)
             self.value = value
 
-        def _construct_copy(self, other, converter=None):
+        def _construct_copy(self, other, *, converter):
             Impl._construct(self, other.value, converter=converter)
 
     return Impl
@@ -179,10 +179,10 @@ class TestScalarConversion(unittest.TestCase):
 
         def generic_instantiation_func(T):
             class GenericInstantiation(LeafSystem_[T]):
-                def _construct(self, converter=None):
+                def _construct(self, *, converter):
                     LeafSystem_[T].__init__(self, converter)
 
-                def _construct_copy(self, other, converter=None):
+                def _construct_copy(self, other, *, converter):
                     LeafSystem_[T].__init__(self, converter)
 
             return GenericInstantiation
@@ -270,10 +270,10 @@ class TestScalarConversion(unittest.TestCase):
         @mut.TemplateSystem.define("Child_")
         def Child_(T):
             class Impl(Example_[T]):
-                def _construct(self, converter=None):
+                def _construct(self, *, converter):
                     Example_[T].__init__(self, 1000, converter=converter)
 
-                def _construct_copy(self, other, converter=None):
+                def _construct_copy(self, other, *, converter):
                     Example_[T].__init__(self, other, converter=converter)
 
             return Impl
@@ -299,10 +299,10 @@ class TestScalarConversion(unittest.TestCase):
                 def __init__(self):
                     pass
 
-                def _construct(self, converter=None):
+                def _construct(self, *, converter):
                     pass
 
-                def _construct_copy(self, converter=None):
+                def _construct_copy(self, other, *, converter):
                     pass
 
             return NoInitInstantiation
@@ -318,7 +318,7 @@ class TestScalarConversion(unittest.TestCase):
         @mut.TemplateSystem.define("NoConstructCopy_")
         def NoConstructCopy_(T):
             class NoConstructCopyInstantiation(LeafSystem_[T]):
-                def _construct(self, converter=None):
+                def _construct(self, *, converter):
                     pass
 
             return NoConstructCopyInstantiation
@@ -337,10 +337,10 @@ class TestScalarConversion(unittest.TestCase):
                 def __init__(self):
                     pass
 
-                def _construct(self, converter=None):
+                def _construct(self, *, converter):
                     pass
 
-                def _construct_copy(self, converter=None):
+                def _construct_copy(self, other, *, converter):
                     pass
 
             return BadParentingInstantiation
@@ -349,6 +349,26 @@ class TestScalarConversion(unittest.TestCase):
             BadParenting_[float]
         self.assertIn("BadParenting_[float]", str(cm.exception))
         self.assertIn("LeafSystem", str(cm.exception))
+
+    def test_missing_converter_argument(self):
+        """Tests that `_construct` and `_construct_copy` must accept the
+        `converter` keyword argument. Class definition does not check this; the
+        error arises when an instance is constructed.
+        """
+
+        @mut.TemplateSystem.define("NoConverter_")
+        def NoConverter_(T):
+            class Impl(LeafSystem_[T]):
+                def _construct(self, value):
+                    LeafSystem_[T].__init__(self)
+
+                def _construct_copy(self, other):
+                    Impl._construct(self, other.value)
+
+            return Impl
+
+        with self.assertRaisesRegex(TypeError, "converter"):
+            NoConverter_[float](1.0)
 
     def test_clone(self):
         """Tests the System.Clone bindings. This is most convenient to do in
