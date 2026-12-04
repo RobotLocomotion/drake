@@ -27,6 +27,7 @@
 #include "drake/multibody/inverse_kinematics/minimum_distance_upper_bound_constraint.h"
 #include "drake/multibody/inverse_kinematics/orientation_constraint.h"
 #include "drake/multibody/inverse_kinematics/orientation_cost.h"
+#include "drake/multibody/inverse_kinematics/orientation_vector_constraint.h"
 #include "drake/multibody/inverse_kinematics/point_to_line_distance_constraint.h"
 #include "drake/multibody/inverse_kinematics/point_to_point_distance_constraint.h"
 #include "drake/multibody/inverse_kinematics/polyhedron_constraint.h"
@@ -799,6 +800,36 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
             py::arg("plant"), py::arg("frameAbar"), py::arg("R_AbarA"),
             py::arg("frameBbar"), py::arg("R_BbarB"), py::arg("theta_bound"),
             py::arg("plant_context"),
+            // Keep alive, reference: `self` keeps `plant` alive.
+            py::keep_alive<1, 2>(),
+            // Keep alive, reference: `self` keeps `plant_context` alive.
+            py::keep_alive<1, 8>(), cls_doc.ctor.doc_autodiff);
+  }
+
+  {
+    using Class = OrientationVectorConstraint;
+    constexpr auto& cls_doc = doc.OrientationVectorConstraint;
+    using Ptr = std::shared_ptr<Class>;
+    class_<Class, Constraint, Ptr>(
+        m, "OrientationVectorConstraint", cls_doc.doc)
+        .def(py::init<const MultibodyPlant<double>*, const Frame<double>&,
+                 const math::RotationMatrix<double>&, const Frame<double>&,
+                 const math::RotationMatrix<double>&, double,
+                 systems::Context<double>*>(),
+            py::arg("plant"), py::arg("frameAbar"), py::arg("R_AbarA"),
+            py::arg("frameBbar"), py::arg("R_BbarB"),
+            py::arg("angle_tolerance"), py::arg("plant_context"),
+            // Keep alive, reference: `self` keeps `plant` alive.
+            py::keep_alive<1, 2>(),
+            // Keep alive, reference: `self` keeps `plant_context` alive.
+            py::keep_alive<1, 8>(), cls_doc.ctor.doc_double)
+        .def(py::init<const MultibodyPlant<AutoDiffXd>*,
+                 const Frame<AutoDiffXd>&, const math::RotationMatrix<double>&,
+                 const Frame<AutoDiffXd>&, const math::RotationMatrix<double>&,
+                 double, systems::Context<AutoDiffXd>*>(),
+            py::arg("plant"), py::arg("frameAbar"), py::arg("R_AbarA"),
+            py::arg("frameBbar"), py::arg("R_BbarB"),
+            py::arg("angle_tolerance"), py::arg("plant_context"),
             // Keep alive, reference: `self` keeps `plant` alive.
             py::keep_alive<1, 2>(),
             // Keep alive, reference: `self` keeps `plant_context` alive.
