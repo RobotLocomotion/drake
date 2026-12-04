@@ -298,6 +298,16 @@ class UrdfGeometryTest : public test::DiagnosticPolicyTestBase {
     DoParseUrdfGeometry();
   }
 
+  // Consumes the warnings that each plain-filename texture reference (e.g.,
+  // <texture filename="empty.png"/>) produces.
+  void TakeFilenameWarnings(int count) {
+    for (int i = 0; i < count; ++i) {
+      EXPECT_THAT(
+          TakeWarning(),
+          MatchesRegex(".*is a filename, not a URI.*Drake extension.*"));
+    }
+  }
+
   // Verifies that the property exists with the given value.
   template <typename T>
   void VerifySingleProperty(const ProximityProperties& properties,
@@ -417,6 +427,7 @@ TEST_F(UrdfGeometryTest, TestParseMaterial1) {
       FindUrdfTestResourceOrThrow("non_conflicting_materials_1.urdf");
 
   DRAKE_EXPECT_NO_THROW(ParseUrdfGeometryFile(file_no_conflict_1));
+  TakeFilenameWarnings(2);
 
   ASSERT_EQ(materials_.size(), 5);
 
@@ -587,6 +598,7 @@ TEST_F(UrdfGeometryTest, TestParseMaterialDuplicateButSame) {
   const std::string file_same_color_diff_links = FindUrdfTestResourceOrThrow(
       "duplicate_but_same_materials_with_texture.urdf");
   DRAKE_EXPECT_NO_THROW(ParseUrdfGeometryFile(file_same_color_diff_links));
+  TakeFilenameWarnings(4);
 
   ASSERT_GE(visual_instances_.size(), 1);
 
@@ -622,6 +634,7 @@ TEST_F(UrdfGeometryTest, TestWrongElementType) {
       FindUrdfTestResourceOrThrow("non_conflicting_materials_1.urdf");
 
   DRAKE_EXPECT_NO_THROW(ParseUrdfGeometryFile(file_no_conflict_1));
+  TakeFilenameWarnings(2);
 
   const XMLElement* node = xml_doc_.FirstChildElement("robot");
   ASSERT_TRUE(node);
@@ -1135,6 +1148,7 @@ TEST_F(UrdfGeometryTest, AcceptingRenderers) {
   //  name attribute when we can test using an in-memory XML.
 
   DRAKE_EXPECT_NO_THROW(ParseUrdfGeometryFile(file_no_conflict_1));
+  TakeFilenameWarnings(2);
 
   ASSERT_EQ(visual_instances_.size(), 3);
 
