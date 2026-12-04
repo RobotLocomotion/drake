@@ -1089,6 +1089,39 @@ class TestYamlTypedReadAcceptance(unittest.TestCase):
         )
         self.assertDictEqual(result.value, dict(some_key=1.0))
 
+    def test_load_string_no_defaults(self):
+        # As in C++, when no defaults are given, the yaml data must provide a
+        # value for every field of the schema.
+        data = "outer_value: 1.0"
+        with self.assertRaisesRegex(RuntimeError, ".*inner_struct.*missing"):
+            yaml_load_typed(schema=OuterStruct, data=data)
+
+        # The missing field keeps its default value when defaults are given,
+        # or when the caller opts in.
+        expected = OuterStruct(outer_value=1.0)
+        result = yaml_load_typed(
+            schema=OuterStruct, data=data, defaults=OuterStruct()
+        )
+        self.assertEqual(result, expected)
+        result = yaml_load_typed(
+            schema=OuterStruct, data=data, allow_schema_with_no_yaml=True
+        )
+        self.assertEqual(result, expected)
+
+        # Likewise, without defaults the map contents are replaced, not merged.
+        data = dedent("""
+        value:
+          some_key: 1.0
+        """)
+        result = yaml_load_typed(schema=MapStruct, data=data)
+        self.assertDictEqual(result.value, dict(some_key=1.0))
+        result = yaml_load_typed(
+            schema=MapStruct, data=data, retain_map_defaults=True
+        )
+        self.assertDictEqual(
+            result.value, dict(nominal_float=nan, some_key=1.0)
+        )
+
     def test_load_inferred_schema(self):
         data = dedent("""
         value:

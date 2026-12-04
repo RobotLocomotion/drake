@@ -24,6 +24,7 @@ integration_scheme: cenic
 integrator_params: !CenicIntegratorParameters
   explicit_external_inputs: true
 """,
+            defaults=SimulatorConfig(),
         )
         self.assertTrue(config.integrator_params.explicit_external_inputs)
         self.assertIn("!CenicIntegratorParameters", yaml_dump_typed(config))
