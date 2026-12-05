@@ -332,6 +332,22 @@ void MosekSolver::DoSolve2(const MathematicalProgram& prog,
     rescode = MSK_writedata(impl.task(), msk_writedata.value().c_str());
   }
 
+  // MOSEK's presolve may define only one of the interior-point and basic
+  // solutions (e.g., for a program whose only PSD constraints are 1x1, which
+  // MOSEK receives as an LP). Use the other one if the chosen one is undefined.
+  if (rescode == MSK_RES_OK && solution_type != MSK_SOL_ITG) {
+    MSKbooleant is_defined{};
+    rescode = MSK_solutiondef(impl.task(), solution_type, &is_defined);
+    if (rescode == MSK_RES_OK && !is_defined) {
+      const MSKsoltypee other_type =
+          solution_type == MSK_SOL_ITR ? MSK_SOL_BAS : MSK_SOL_ITR;
+      rescode = MSK_solutiondef(impl.task(), other_type, &is_defined);
+      if (rescode == MSK_RES_OK && is_defined) {
+        solution_type = other_type;
+      }
+    }
+  }
+
   MSKsolstae solution_status{MSK_SOL_STA_UNKNOWN};
   if (rescode == MSK_RES_OK) {
     rescode = MSK_getsolsta(impl.task(), solution_type, &solution_status);
