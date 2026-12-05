@@ -411,7 +411,8 @@ void QuadraticProgram4::CheckSolution(
     const MathematicalProgramResult& result) const {
   double tol = GetSolverSolutionDefaultCompareTolerance(result.get_solver_id());
   if (result.get_solver_id() == MosekSolver::id()) {
-    tol = 1E-8;
+    // MOSEK 12 stops its interior-point method at an error of about 2e-8.
+    tol = 1E-7;
   }
   EXPECT_TRUE(CompareMatrices(result.GetSolution(x_), x_expected_, tol,
                               MatrixCompareType::absolute));

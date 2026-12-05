@@ -2653,27 +2653,20 @@ GTEST_TEST(ShortestPathTest, RoundedSolution) {
               rounded_result.get_optimal_cost());
 
     const auto& edges = spp.Edges();
+    // The relaxation's optimal flows are not unique, so how they split between
+    // the two paths depends on the solver. Check only that one unit of flow
+    // leaves the source and reaches the target.
+    auto phi = [&](int ii) {
+      return relaxed_result.GetSolution(edges[ii]->phi());
+    };
+    EXPECT_NEAR(phi(0) + phi(1), 1, 1e-6);
+    EXPECT_NEAR(phi(4) + phi(5), 1, 1e-6);
     for (size_t ii = 0; ii < edges.size(); ++ii) {
-      if (ii < 6) {
-        // Some solvers do not balance the two paths as closely as other
-        // solvers. I am not sure why these solvers perform badly on this
-        // problem.
-        const double tol =
-            (relaxed_result.get_solver_id() == solvers::GurobiSolver::id())
-                ? 1e-1
-            : (relaxed_result.get_solver_id() == solvers::CsdpSolver::id())
-                ? 1e-2
-            : (relaxed_result.get_solver_id() == solvers::ClarabelSolver::id())
-                ? 1e-1  // We tried to tighten the optimality/feasibility
-                        // tolerance of Clarabel but the optimal solution still
-                        // match with the balanced solution very precisely.
-                : 1e-5;
-        EXPECT_NEAR(relaxed_result.GetSolution(edges[ii]->phi()), 0.5, tol);
-      } else if (ii < 10) {
-        EXPECT_LT(relaxed_result.GetSolution(edges[ii]->phi()), 0.5);
-        EXPECT_GT(relaxed_result.GetSolution(edges[ii]->phi()), 0);
-      } else {
-        EXPECT_NEAR(relaxed_result.GetSolution(edges[ii]->phi()), 0, 1e-6);
+      if (6 <= ii && ii < 10) {
+        EXPECT_LT(phi(ii), 0.5);
+        EXPECT_GT(phi(ii), 0);
+      } else if (ii >= 10) {
+        EXPECT_NEAR(phi(ii), 0, 1e-6);
       }
       EXPECT_TRUE(rounded_result.GetSolution(edges[ii]->phi()) == 0 ||
                   rounded_result.GetSolution(edges[ii]->phi()) == 1);
@@ -2714,9 +2707,10 @@ GTEST_TEST(ShortestPathTest, RoundedSolution) {
       auto successful_result = spp.SolveShortestPath(*source, *target, options);
       EXPECT_TRUE(successful_result.is_success());
 
-      // Test preprocessing_solver_options by setting the time limit to 0. This
-      // will cause the preprocessing to fail on every edge, tagging those edges
-      // as unusable, and thus causing the solve to fail.
+      // Test preprocessing_solver_options by setting the time limit to 0 (with
+      // presolve off, since presolve alone can solve the preprocessing
+      // programs). This will cause the preprocessing to fail on every edge,
+      // tagging those edges as unusable, and thus causing the solve to fail.
       options.preprocessing = true;
       options.convex_relaxation = true;
       options.restriction_solver_options = solvers::SolverOptions();
@@ -2725,6 +2719,8 @@ GTEST_TEST(ShortestPathTest, RoundedSolution) {
       options.preprocessing_solver_options = solvers::SolverOptions();
       options.preprocessing_solver_options->SetOption(
           solvers::MosekSolver::id(), "MSK_DPAR_OPTIMIZER_MAX_TIME", 0.0);
+      options.preprocessing_solver_options->SetOption(
+          solvers::MosekSolver::id(), "MSK_IPAR_PRESOLVE_USE", 0);
 
       auto failed_result_2 = spp.SolveShortestPath(*source, *target, options);
       EXPECT_FALSE(failed_result_2.is_success());
@@ -2757,6 +2753,8 @@ GTEST_TEST(ShortestPathTest, RoundedSolution) {
       options.preprocessing_solver_options = std::nullopt;
       options.solver_options.SetOption(solvers::MosekSolver::id(),
                                        "MSK_DPAR_OPTIMIZER_MAX_TIME", 0.0);
+      options.solver_options.SetOption(solvers::MosekSolver::id(),
+                                       "MSK_IPAR_PRESOLVE_USE", 0);
       auto failed_result_4 = spp.SolveShortestPath(*source, *target, options);
       EXPECT_FALSE(failed_result_4.is_success());
 
