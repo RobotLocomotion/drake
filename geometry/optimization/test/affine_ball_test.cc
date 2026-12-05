@@ -393,7 +393,8 @@ GTEST_TEST(AffineBallTest,
   double tol, eps;
   if (solvers::MosekSolver::is_available() &&
       solvers::MosekSolver::is_enabled()) {
-    tol = 1e-8;
+    // MOSEK 12 leaves the points about 1e-8 outside the ellipsoid.
+    tol = 1e-7;
     eps = 1e-6;
   } else {
     tol = 1e-5;
