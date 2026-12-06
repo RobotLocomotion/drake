@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import types
 import typing
+import warnings
 
 import numpy as np
 import yaml
@@ -270,8 +271,35 @@ _LoadYamlOptions = collections.namedtuple(
         "allow_yaml_with_no_schema",
         "allow_schema_with_no_yaml",
         "retain_map_defaults",
+        # Remove with deprecation 2027-04-01.
+        "warning_allow_schema_with_no_yaml",
+        "warning_retain_map_defaults",
     ],
 )
+
+
+# Remove with deprecation 2027-04-01.
+def _warn_allow_schema_with_no_yaml():
+    warnings.warn(
+        "yaml_load_typed will no longer default allow_schema_with_no_yaml to "
+        "True after 2027-04-01. To load partial YAML, change schema=MySchema "
+        "to defaults=MySchema(). (Alternatively, pass specific option flags "
+        "directly to yaml_load_typed instead of using the default options.)",
+        category=FutureWarning,
+        skip_file_prefixes=(__file__,),
+    )
+
+
+# Remove with deprecation 2027-04-01.
+def _warn_retain_map_defaults():
+    warnings.warn(
+        "yaml_load_typed will no longer default retain_map_defaults to "
+        "True after 2027-04-01. To load partial YAML, change schema=MySchema "
+        "to defaults=MySchema(). (Alternatively, pass specific option flags "
+        "directly to yaml_load_typed instead of using the default options.)",
+        category=FutureWarning,
+        skip_file_prefixes=(__file__,),
+    )
 
 
 def _enumerate_field_types(schema):
@@ -483,6 +511,12 @@ def _merge_yaml_dict_item_into_target(
         if options.retain_map_defaults:
             old_value = getter()
             new_value = copy.deepcopy(old_value)
+            if old_value and options.warning_retain_map_defaults:
+                # This warning could end up being a false positive in case the
+                # yaml ended up overwriting every defaulted key. However, a
+                # non-empty dict default is not a common use case, so we won't
+                # bother trying to fine-tune the deprecation warning.
+                _warn_retain_map_defaults()
         else:
             new_value = dict()
         for sub_key, sub_yaml_value in yaml_value.items():
@@ -635,6 +669,8 @@ def _merge_yaml_dict_into_target(*, options, yaml_dict, target, target_schema):
         raise RuntimeError(
             f"The fields {missing_yaml_names} were missing in the yaml data"
         )
+    elif missing_yaml_names and options.warning_allow_schema_with_no_yaml:
+        _warn_allow_schema_with_no_yaml()
     for name, sub_schema in static_field_map.items():
         if name in yaml_dict:
             sub_value = yaml_dict[name]
@@ -644,6 +680,9 @@ def _merge_yaml_dict_into_target(*, options, yaml_dict, target, target_schema):
             # the existing value unchanged. Otherwise, we need to affirmatively
             # to set the target to the None value.
             if options.allow_schema_with_no_yaml:
+                if options.warning_allow_schema_with_no_yaml:
+                    if getattr(target, name, None) is not None:
+                        _warn_allow_schema_with_no_yaml()
                 continue
             sub_value = None
         else:
@@ -668,8 +707,8 @@ def yaml_load_typed(
     child_name=None,
     defaults=None,
     allow_yaml_with_no_schema=False,
-    allow_schema_with_no_yaml=True,
-    retain_map_defaults=True,
+    allow_schema_with_no_yaml=None,
+    retain_map_defaults=None,
 ):
     """Loads either a ``data`` str or a ``filename`` against the given
     ``schema`` type and returns an instance of that type.
@@ -701,12 +740,19 @@ def yaml_load_typed(
         allow_schema_with_no_yaml: Allows the schema to provide more key-value
             pairs than are present in the YAML data. In other words, objects
             can have default values that are left intact unless the YAML data
-            provides a value.
+            provides a value. When not provided currently defaults to ``True``,
+            but see below.
         retain_map_defaults: If set to true, when parsing a Mapping the loader
            will merge the YAML data into the destination, instead of replacing
            the dict contents entirely. In other words, a Mapping field in a
            schema can have default values that are left intact unless the YAML
-           data provides a value *for that specific key*.
+           data provides a value *for that specific key*. When not provided
+           currently defaults to ``True``, but see below.
+
+    Currently ``allow_schema_with_no_yaml`` and ``retain_map_defaults`` default
+    to ``True``, but after 2027-04-01 they will change to ``defaults is not
+    None`` to match C++ behavior. Callers who intend to load partial YAML should
+    pass ``defaults=MySchema()`` not ``schema=MySchema``.
     """
 
     # Infer the schema when possible.
@@ -717,11 +763,26 @@ def yaml_load_typed(
             )
         schema = type(defaults)
 
-    # Choose the allow/retain setting in case none were provided.
+    # Manage the default options when not provided. On 2027-04-01 the meaning of
+    # `None` will change from `True` to `defaults is not None`, but for now we
+    # default to `True` for backwards compatibility (with deprecation warnings
+    # during loading if the user is relying on the deprecated behavior).
+    warning_allow_schema_with_no_yaml = False
+    if allow_schema_with_no_yaml is None:
+        allow_schema_with_no_yaml = True
+        if defaults is None:
+            warning_allow_schema_with_no_yaml = True
+    warning_retain_map_defaults = False
+    if retain_map_defaults is None:
+        retain_map_defaults = True
+        if defaults is None:
+            warning_retain_map_defaults = True
     options = _LoadYamlOptions(
         allow_yaml_with_no_schema=allow_yaml_with_no_schema,
         allow_schema_with_no_yaml=allow_schema_with_no_yaml,
         retain_map_defaults=retain_map_defaults,
+        warning_allow_schema_with_no_yaml=warning_allow_schema_with_no_yaml,
+        warning_retain_map_defaults=warning_retain_map_defaults,
     )
 
     # Create the result object.
