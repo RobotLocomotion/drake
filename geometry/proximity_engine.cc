@@ -1036,6 +1036,23 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     return data.collisions_exist;
   }
 
+  // The number of threads that hydroelastic queries use: the configured count,
+  // but never more than Drake's limit (Parallelism::Max()), so that a huge
+  // setting can't ask the thread library for an absurd team.
+  int NumHydroelasticThreads() const {
+    return std::min(hydroelastic_parallelism_.num_threads(),
+                    Parallelism::Max().num_threads());
+  }
+
+  // Reports whether ForEachCandidate() will run `num_items` items on multiple
+  // threads (as opposed to serially, in order).
+  bool UsesThreads(int num_items) const {
+    if constexpr (std::is_same_v<T, double>) {
+      return NumHydroelasticThreads() > 1 && num_items > 1;
+    }
+    return false;
+  }
+
   // Calls `work(k)` for each k in [0, num_items), using the configured
   // hydroelastic parallelism. Items are handed to threads dynamically, one at a
   // time, because the cost of an item (a candidate pair) varies widely and is
@@ -1048,15 +1065,20 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
   // std::async threads on every call.
   template <typename Work>
   void ForEachCandidate(int num_items, const Work& work) const {
-    const int num_threads =
-        std::min(hydroelastic_parallelism_.num_threads(), num_items);
-    if constexpr (std::is_same_v<T, double>) {
-      if (num_threads > 1) {
+    if (UsesThreads(num_items)) {
+      if constexpr (std::is_same_v<T, double>) {
+        const int num_threads = NumHydroelasticThreads();
         namespace par = common_robotics_utilities::parallelism;
+        // Always use a team of the configured size, even when there are fewer
+        // items than threads. The loop utility never uses more threads than
+        // there are items, and OpenMP is slow (tens of microseconds per
+        // thread) to bring a thread team back to full size after a region that
+        // used a smaller team. So we pad the range with no-op items.
+        const int num_padded_items = std::max(num_items, num_threads);
         par::DynamicParallelForIndexLoop(
-            par::DegreeOfParallelism(num_threads), 0, num_items,
-            [&work](const int, const int64_t k) {
-              work(static_cast<int>(k));
+            par::DegreeOfParallelism(num_threads), 0, num_padded_items,
+            [&work, num_items](const int, const int64_t k) {
+              if (k < num_items) work(static_cast<int>(k));
             },
             par::ParallelForBackend::OPENMP);
         return;
@@ -1080,7 +1102,7 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
       const std::vector<SortedPair<GeometryId>>& candidates,
       const Work& work) const {
     const int n = ssize(candidates);
-    if (hydroelastic_parallelism_.num_threads() == 1 || n < 2) {
+    if (!UsesThreads(n)) {
       ForEachCandidate(n, work);
       return;
     }
@@ -1132,15 +1154,26 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     using Maybe = typename hydroelastic::ContactCalculator<
         T>::MaybeMakeContactSurfaceResult;
     vector<Maybe> maybes(candidates.size());
-    ForEachCandidateExpensiveFirst(candidates, [&](int k) {
-      maybes[k] = calculator.MaybeMakeContactSurface(candidates[k].first(),
-                                                     candidates[k].second());
-    });
+    auto compute = [&](int k) {
+      return calculator.MaybeMakeContactSurface(candidates[k].first(),
+                                                candidates[k].second());
+    };
+    const bool threaded = UsesThreads(ssize(candidates));
+    if (threaded) {
+      ForEachCandidateExpensiveFirst(candidates, [&](int k) {
+        maybes[k] = compute(k);
+      });
+    }
     // The serial step, in candidate order, so that errors and results match the
-    // serial computation no matter how the pairs were scheduled.
+    // serial computation no matter how the pairs were scheduled. When there are
+    // no threads, each pair is computed here, so that a failure stops the
+    // computation at the first failed pair.
     vector<std::unique_ptr<ContactSurface<T>>> surface_ptrs(candidates.size());
     for (int k = 0; k < ssize(candidates); ++k) {
       const auto& [id0, id1] = candidates[k];
+      if (!threaded) {
+        maybes[k] = compute(k);
+      }
       auto& [result, surface] = maybes[k];
       if (ContactSurfaceFailed(result)) {
         ThrowOnFailedResult(result, GetFclPtr(id0), GetFclPtr(id1));

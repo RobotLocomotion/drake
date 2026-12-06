@@ -198,15 +198,23 @@ struct SceneGraphConfig {
   When greater than 1, the candidate geometry pairs are distributed across
   threads dynamically, one pair at a time, so that pairs of very different cost
   stay balanced. The results are identical to the serial results, including
-  their order. Threads are only used when Drake is built with OpenMP; otherwise
-  this setting has no effect. A value larger than the number of hardware threads
-  may perform poorly; see drake::Parallelism for how Drake limits and configures
-  thread counts.
+  their order. When the computation for a pair fails, the error names the same
+  pair as in the serial computation. (If a pair's computation instead throws an
+  unexpected exception, the exception reported may differ from the serial one.)
+  Threads are only used when Drake is built with OpenMP; otherwise this setting
+  has no effect, and only queries with `double` scalars use threads. The count
+  is capped at drake::Parallelism::Max() (which honors the DRAKE_NUM_THREADS and
+  OMP_NUM_THREADS environment variables), so a larger value is treated as if it
+  were Parallelism::Max().
+
+  @note OpenMP can be slow to bring a thread team back to full size after other
+  code in the process has run a parallel region with fewer threads. If other
+  parts of your program use OpenMP, consider giving them the same thread count.
 
   The value is copied into each Context when it is created, like the other
   settings here.
 
-  When present, the value must satisfy `contact_surface_num_threads ≥ 1`. */
+  The value must satisfy `contact_surface_num_threads ≥ 1`. */
   int contact_surface_num_threads{1};
 
   /** Throws if the values are inconsistent. */

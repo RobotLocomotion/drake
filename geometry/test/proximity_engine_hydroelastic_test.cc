@@ -465,8 +465,10 @@ TEST_F(ProximityEngineHydroelasticTest, ComputeContactSurfacesWithFallback) {
 /* Contact surface computation can use multiple threads (see
  SceneGraphConfig::contact_surface_num_threads). The results must not depend on
  the number of threads or on how the candidate pairs get scheduled: surfaces and
- point pairs must be identical and identically ordered, and failures must be
- reported for the same pair as in the serial computation.
+ point pairs must be identical and identically ordered, and failed results must
+ be reported for the same pair as in the serial computation. (Exceptions thrown
+ directly from the calculation are not covered: when threaded, the exception
+ reported may differ from the serial one.)
 
  Note: threads are only used if Drake is built with OpenMP. Without it, this
  test still passes, but it doesn't exercise any concurrency. */
@@ -509,7 +511,8 @@ TEST_F(ProximityEngineHydroelasticTest, ThreadedMatchesSerial) {
         run_with_fallback(1, representation);
     ASSERT_GT(serial_surfaces.size(), 20);
     ASSERT_EQ(serial_points.size(), 2);
-    for (int num_threads : {2, 3, 8}) {
+    // The huge count gets capped, rather than creating that many threads.
+    for (int num_threads : {2, 3, 8, 100000}) {
       const auto [surfaces, points] =
           run_with_fallback(num_threads, representation);
       ASSERT_EQ(surfaces.size(), serial_surfaces.size());
@@ -543,6 +546,43 @@ TEST_F(ProximityEngineHydroelasticTest, ThreadedMatchesSerial) {
   EXPECT_FALSE(serial_message.empty());
   for (int num_threads : {2, 3, 8}) {
     EXPECT_EQ(throw_message(num_threads), serial_message);
+  }
+}
+
+// Same as ThreadedMatchesSerial, with fewer candidate pairs than threads (down
+// to a single pair and none), which keeps a full team of threads but gives most
+// of them nothing to do.
+TEST_F(ProximityEngineHydroelasticTest, ThreadedFewerPairsThanThreads) {
+  using enum HydroelasticContactRepresentation;
+  ProximityProperties compliant;
+  AddCompliantHydroelasticProperties(0.2, 1e7, &compliant);
+
+  auto surface_areas = [this](int num_threads) {
+    engine_.set_hydroelastic_parallelism(Parallelism(num_threads));
+    engine_.UpdateWorldPoses(X_WGs_);
+    vector<double> areas;
+    for (const auto& surface :
+         engine_.ComputeContactSurfaces(kTriangle, X_WGs_)) {
+      areas.push_back(surface.total_area());
+    }
+    return areas;
+  };
+
+  // No geometry, hence no pairs.
+  EXPECT_TRUE(surface_areas(8).empty());
+
+  // Overlapping spheres in a row: one pair, then two, then three.
+  const double d = 0.9;
+  for (int num_spheres = 2; num_spheres <= 4; ++num_spheres) {
+    if (num_spheres == 2) {
+      AddDynamic(Sphere(0.5), V3(0, 0, 0), compliant);
+    }
+    AddDynamic(Sphere(0.5), V3(d * (num_spheres - 1), 0, 0), compliant);
+    const vector<double> serial = surface_areas(1);
+    ASSERT_EQ(serial.size(), num_spheres - 1);
+    for (int num_threads : {2, 3, 16}) {
+      EXPECT_EQ(surface_areas(num_threads), serial);
+    }
   }
 }
 
