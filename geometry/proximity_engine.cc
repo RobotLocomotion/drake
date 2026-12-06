@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -1066,6 +1067,54 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     }
   }
 
+  // Like ForEachCandidate(), for work on the candidate pairs `candidates`, but
+  // with the pairs that are likely to be expensive handed out first. Starting
+  // the long jobs first (longest-processing-time-first scheduling) keeps the
+  // tail of a dynamically scheduled loop short. The cost proxy is the product
+  // of the two geometries' mesh element counts. It is a crude predictor, but it
+  // needs no history and tracks the large differences between pairs. Only the
+  // schedule depends on it; results never do. `work(k)` is called with the
+  // index k of a pair in `candidates`.
+  template <typename Work>
+  void ForEachCandidateExpensiveFirst(
+      const std::vector<SortedPair<GeometryId>>& candidates,
+      const Work& work) const {
+    const int n = ssize(candidates);
+    if (hydroelastic_parallelism_.num_threads() == 1 || n < 2) {
+      ForEachCandidate(n, work);
+      return;
+    }
+    auto num_elements = [this](GeometryId id) -> double {
+      if (hydroelastic_geometries_.is_vanished(id)) return 1.0;
+      switch (hydroelastic_geometries_.hydroelastic_type(id)) {
+        case HydroelasticType::kCompliant: {
+          const auto& g = hydroelastic_geometries_.compliant_geometry(id);
+          return g.is_half_space() ? 1.0 : g.mesh().num_elements();
+        }
+        case HydroelasticType::kRigid: {
+          const auto& g = hydroelastic_geometries_.rigid_geometry(id);
+          return g.is_half_space() ? 1.0 : g.mesh().num_elements();
+        }
+        case HydroelasticType::kUndefined:
+          return 1.0;
+      }
+      DRAKE_UNREACHABLE();
+    };
+    std::vector<double> cost(n);
+    for (int k = 0; k < n; ++k) {
+      cost[k] = std::max(1.0, num_elements(candidates[k].first())) *
+                std::max(1.0, num_elements(candidates[k].second()));
+    }
+    std::vector<int> order(n);
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&cost](int a, int b) {
+      return cost[a] > cost[b];
+    });
+    ForEachCandidate(n, [&order, &work](int j) {
+      work(order[j]);
+    });
+  }
+
   template <typename T1 = T>
   typename std::enable_if_t<scalar_predicate<T1>::is_bool,
                             std::vector<ContactSurface<T>>>
@@ -1083,7 +1132,7 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     using Maybe = typename hydroelastic::ContactCalculator<
         T>::MaybeMakeContactSurfaceResult;
     vector<Maybe> maybes(candidates.size());
-    ForEachCandidate(ssize(candidates), [&](int k) {
+    ForEachCandidateExpensiveFirst(candidates, [&](int k) {
       maybes[k] = calculator.MaybeMakeContactSurface(candidates[k].first(),
                                                      candidates[k].second());
     });
@@ -1127,7 +1176,7 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     using Maybe = typename hydroelastic::ContactCalculator<
         T>::MaybeMakeContactSurfaceResult;
     vector<Maybe> maybes(candidates.size());
-    ForEachCandidate(ssize(candidates), [&](int k) {
+    ForEachCandidateExpensiveFirst(candidates, [&](int k) {
       maybes[k] = calculator.MaybeMakeContactSurface(candidates[k].first(),
                                                      candidates[k].second());
     });
