@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "drake/common/autodiff.h"
+#include "drake/common/parallelism.h"
 #include "drake/common/sorted_pair.h"
 #include "drake/geometry/geometry_ids.h"
 #include "drake/geometry/geometry_roles.h"
@@ -237,6 +238,14 @@ class ProximityEngine {
   void set_distance_tolerance(double tol);
 
   double distance_tolerance() const;
+
+  /* Sets the degree of parallelism that hydroelastic contact surface queries
+   (ComputeContactSurfaces() and ComputeContactSurfacesWithFallback()) may use.
+   The default is no parallelism. Results do not depend on this setting. Threads
+   are only used if Drake was built with OpenMP.  */
+  void set_hydroelastic_parallelism(Parallelism parallelism);
+
+  Parallelism hydroelastic_parallelism() const;
 
   //@}
 
