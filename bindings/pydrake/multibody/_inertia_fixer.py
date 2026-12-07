@@ -18,6 +18,7 @@ from __future__ import annotations
 import abc
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import math
 from pathlib import Path
 from xml.parsers import expat
 
@@ -613,11 +614,14 @@ class InertiaProcessor:
         scene_graph: SceneGraph,
         mapper: XmlInertiaMapper,
         geom_inertia_role_order: list[Role],
+        density: float | None = None,
     ):
+        _check_density(density)
         self._plant = plant
         self._scene_graph = scene_graph
         self._mapper = mapper
         self._geom_inertia_role_order = geom_inertia_role_order
+        self._density = density
 
     def _maybe_fix_inertia(self, body_index: BodyIndex) -> [
         SpatialInertia,
@@ -658,8 +662,13 @@ class InertiaProcessor:
             )
             M_BBo_B_one += M_GBo_B_one
 
-            # Rebuild the final inertia using the mass found in the input.
-            mass = old_inertia.get_mass()
+            # Rebuild the final inertia using either the mass found in the
+            # input, or the mass implied by the requested density. The unit
+            # density inertia's mass is the volume of the geometry.
+            if self._density is None:
+                mass = old_inertia.get_mass()
+            else:
+                mass = self._density * M_BBo_B_one.get_mass()
             M_BBo_B = SpatialInertia(
                 mass, M_BBo_B_one.get_com(), M_BBo_B_one.get_unit_inertia()
             )
@@ -688,6 +697,7 @@ def fix_inertia_from_string(
     input_text: str,
     file_type: str,
     geom_inertia_role_order: list[Role] = GEOM_INERTIA_ROLE_ORDER_DEFAULT,
+    density: float | None = None,
 ) -> str:
     """A pure string-processing wrapper for the tool, for testing."""
     # Parse with drake to build mbp and confirm sanity.
@@ -707,7 +717,7 @@ def fix_inertia_from_string(
 
     # Fix indicated inertias.
     processor = InertiaProcessor(
-        plant, scene_graph, mapper, geom_inertia_role_order
+        plant, scene_graph, mapper, geom_inertia_role_order, density
     )
     return processor.process()
 
@@ -732,6 +742,15 @@ def _is_unique(x):
     return len(set(x)) == len(x)
 
 
+def _check_density(density: float | None):
+    if density is None:
+        return
+    if not (math.isfinite(density) and density > 0.0):
+        raise RuntimeError(
+            f"density must be positive and finite; got {density}"
+        )
+
+
 class InertiaFixer:
     """Fixes specified inertias in a URDF or SDFormat input file, writing the
     new file contents to one of: stdout, a new file, or the original file.
@@ -744,6 +763,7 @@ class InertiaFixer:
         output_file: Path | None = None,
         in_place: bool = False,
         geom_inertia_role_order: list[Role] = GEOM_INERTIA_ROLE_ORDER_DEFAULT,
+        density: float | None = None,
     ):
         """Initialize an InertiaFixer.
 
@@ -755,6 +775,14 @@ class InertiaFixer:
             in_place: if True, write output back to the input file.
             geom_inertia_role_order: Specifies what order of geometries to try
                                      and infer geometry from for each body.
+            density: if not None, the density (kg/m^3) of a homogeneous
+                     material filling the geometry of every body that is
+                     repaired. The mass of each such body is the density times
+                     the volume of its geometry, replacing any mass found in
+                     the input file. Volumes of a body's geometries are summed,
+                     so overlapping geometries are counted more than once.
+                     Bodies without geometry keep their mass. If None, the mass
+                     found in the input file is kept.
         """
         self.input_file = input_file
         self.output_file = output_file
@@ -764,6 +792,8 @@ class InertiaFixer:
                 "geom_inertia_role_order must have unique elements"
             )
         self.geom_inertia_role_order = geom_inertia_role_order
+        _check_density(density)
+        self.density = density
 
     def fix_inertia(self):
         """Executes the inertia fixing processing and write the output as
@@ -792,7 +822,11 @@ class InertiaFixer:
 
         # Fix indicated inertias.
         processor = InertiaProcessor(
-            plant, scene_graph, mapper, self.geom_inertia_role_order
+            plant,
+            scene_graph,
+            mapper,
+            self.geom_inertia_role_order,
+            self.density,
         )
         output_text = processor.process()
 

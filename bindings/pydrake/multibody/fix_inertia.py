@@ -8,6 +8,13 @@ which has geometry defined. The roles are visited in the order specified by
 --geom_inertia_role_order, whose default order is
 "proximity illustration perception".
 
+By default, the mass of each body is the mass found in the input file. With
+--density, the mass of each body whose inertia is inferred from geometry is
+instead the given density times the volume of that geometry, replacing any mass
+found in the file. A single density is used for the whole file. The volumes of a
+body's geometries are summed, so overlapping geometries are counted more than
+once. Bodies without geometry are left unchanged.
+
 The output file should differ from the input file only by the contents of
 `<inertial>` tags. It is possible that some comments may be lost within those
 tags.
@@ -61,6 +68,17 @@ from pydrake.common import configure_logging as _configure_logging
 from pydrake.multibody import _inertia_fixer
 
 
+def _positive_finite_float(text):
+    try:
+        value = float(text)
+        _inertia_fixer._check_density(value)
+    except (ValueError, RuntimeError) as e:
+        raise argparse.ArgumentTypeError(
+            f"invalid density {text!r}: must be a positive, finite number"
+        ) from e
+    return value
+
+
 def _main():
     _configure_logging()
     geom_inertia_role_order_str_default = _inertia_fixer.role_list_to_str_list(
@@ -99,6 +117,15 @@ def _main():
         choices=geom_role_choices_str,
         default=geom_inertia_role_order_str_default,
     )
+    parser.add_argument(
+        "--density",
+        type=_positive_finite_float,
+        metavar="KG/M3",
+        help="[Optional] The density in kg/m³ of a homogeneous material filling"
+        " the geometry of each body. If given, it determines the mass of each"
+        " body that has geometry, in place of the mass found in the input"
+        " file. Bodies without geometry keep their mass.",
+    )
     args = parser.parse_args()
 
     if "BUILD_WORKSPACE_DIRECTORY" in os.environ:
@@ -112,6 +139,7 @@ def _main():
         output_file=args.output_file,
         in_place=args.in_place,
         geom_inertia_role_order=geom_inertia_role_order,
+        density=args.density,
     )
     fixer.fix_inertia()
 
