@@ -95,6 +95,15 @@ class TestInverseKinematics(unittest.TestCase):
             plant_context=self.ik_two_bodies.context(),
         )
         self.assertEqual(len(bindings), 3)
+        bindings = ik.AddMultibodyPlantConstraints(
+            plant=self.plant,
+            q=self.q,
+            prog=self.prog,
+            plant_context=self.ik_two_bodies.context(),
+            position_tolerance=0.01,
+            angle_tolerance=0.02,
+        )
+        self.assertEqual(len(bindings), 3)
 
     def test_AddPositionConstraint1(self):
         p_BQ = np.array([0.2, 0.3, 0.5])
@@ -239,6 +248,16 @@ class TestInverseKinematics(unittest.TestCase):
             R_AbarA.matrix().transpose().dot(R_AbarBbar.dot(R_BbarB.matrix()))
         )
         self.assertGreater(R_AB.trace(), 1 + 2 * math.cos(theta_bound) - 1e-6)
+
+    def test_AddOrientationVectorConstraint(self):
+        binding = self.ik_two_bodies.AddOrientationVectorConstraint(
+            frameAbar=self.body1_frame,
+            R_AbarA=RotationMatrix(),
+            frameBbar=self.body2_frame,
+            R_BbarB=RotationMatrix(),
+            angle_tolerance=0.01,
+        )
+        self.assertIsInstance(binding, mp.Binding[mp.Constraint])
 
     def test_AddOrientationCost(self):
         binding = self.ik_two_bodies.AddOrientationCost(
