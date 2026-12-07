@@ -28,6 +28,8 @@ OrientationConstraint::OrientationConstraint(
       context_autodiff_{nullptr} {
   if (plant_context == nullptr)
     throw std::invalid_argument("plant_context is nullptr.");
+  DRAKE_THROW_UNLESS(&frameAbar.GetParentPlant() == plant);
+  DRAKE_THROW_UNLESS(&frameBbar.GetParentPlant() == plant);
   if (theta_bound < 0) {
     throw std::invalid_argument(
         "OrientationConstraint: theta_bound should be non-negative.\n");
@@ -53,6 +55,8 @@ OrientationConstraint::OrientationConstraint(
       context_autodiff_{plant_context} {
   if (plant_context == nullptr)
     throw std::invalid_argument("plant_context is nullptr.");
+  DRAKE_THROW_UNLESS(&frameAbar.GetParentPlant() == plant);
+  DRAKE_THROW_UNLESS(&frameBbar.GetParentPlant() == plant);
   if (theta_bound < 0) {
     throw std::invalid_argument(
         "OrientationConstraint: theta_bound should be non-negative.\n");

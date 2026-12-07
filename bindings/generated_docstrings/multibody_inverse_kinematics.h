@@ -33,6 +33,7 @@
 // #include "drake/multibody/inverse_kinematics/minimum_distance_upper_bound_constraint.h"
 // #include "drake/multibody/inverse_kinematics/orientation_constraint.h"
 // #include "drake/multibody/inverse_kinematics/orientation_cost.h"
+// #include "drake/multibody/inverse_kinematics/orientation_vector_constraint.h"
 // #include "drake/multibody/inverse_kinematics/point_to_line_distance_constraint.h"
 // #include "drake/multibody/inverse_kinematics/point_to_point_distance_constraint.h"
 // #include "drake/multibody/inverse_kinematics/polyhedron_constraint.h"
@@ -3730,7 +3731,17 @@ users want frame A and frame B to align perfectly, they can set
 θ_bound = 0. Mathematically, this constraint is imposed as trace(R_AB)
 ≥ 2cos(θ_bound) + 1 (1) To derive (1), using Rodrigues formula R_AB =
 I + sinθ â + (1-cosθ)â² where trace(R_AB) = 2cos(θ) + 1 ≥
-2cos(θ_bound) + 1)""";
+2cos(θ_bound) + 1
+
+Note:
+    When θ_bound is zero this single equation has a zero gradient
+    where it is satisfied, and when θ_bound is small its gradient
+    there is small, which can make it hard for a solver to satisfy.
+    OrientationVectorConstraint takes the same arguments but imposes
+    three equations, and may be a better choice in that case.
+
+See also:
+    OrientationVectorConstraint for a more stable alternative.)""";
         // Symbol: drake::multibody::OrientationConstraint::OrientationConstraint
         struct /* ctor */ {
           // Source: drake/multibody/inverse_kinematics/orientation_constraint.h
@@ -3835,6 +3846,92 @@ version (using MultibodyPlant<double> and Context<double>). Except the
 gradient of the cost is computed from autodiff.)""";
         } ctor;
       } OrientationCost;
+      // Symbol: drake::multibody::OrientationVectorConstraint
+      struct /* OrientationVectorConstraint */ {
+        // Source: drake/multibody/inverse_kinematics/orientation_vector_constraint.h
+        const char* doc =
+R"""(Constrains the orientation of a frame B relative to a frame A through
+its Euler vector a_AB = θ⋅k̂. It imposes three equations,
+
+−angle_tolerance ≤ a_AB(i) ≤ angle_tolerance, i = 0, 1, 2.
+
+a_AB, also called the axis-angle vector, represents R_AB, a rotation
+by an angle θ ∈ [0, π] about a unit axis k̂, as a single vector. a_AB
+has the same components whether it is expressed in A or in B. Because
+‖a_AB‖ = θ, a zero ``angle_tolerance`` requires A and B to have the
+same orientation. A nonzero one bounds each component separately,
+which allows θ up to √3⋅angle_tolerance.
+
+This constraint takes the same constructor arguments as
+OrientationConstraint, except for the tolerance.
+OrientationConstraint's single equation can make solvers converge
+poorly when A and B must have the same or nearly the same orientation.
+These three equations converge much better, even from far away.
+
+Together with a PositionConstraint that puts B's origin at A's origin,
+this constraint imposes a weld between frames A and B with the same
+equations that MultibodyPlant uses to simulate a weld constraint (see
+MultibodyPlant∷AddWeldConstraint()). With a nonzero tolerance the rows
+are inequalities rather than equalities, which some solvers handle
+better when the equations are redundant. Note that a 3D weld
+constraint used to close a planar (2D) kinematic loop will always have
+some redundant constraints.
+
+The constraint is evaluated on the vector x = q.)""";
+        // Symbol: drake::multibody::OrientationVectorConstraint::OrientationVectorConstraint
+        struct /* ctor */ {
+          // Source: drake/multibody/inverse_kinematics/orientation_vector_constraint.h
+          const char* doc_double =
+R"""(Constructs an OrientationVectorConstraint object. The frame A is fixed
+to a frame A̅, with orientation ``R_AbarA`` measured in frame A̅. The
+frame B is fixed to a frame B̅, with orientation ``R_BbarB`` measured
+in frame B̅. We constrain each component of the Euler vector of R_AB
+to be within ±`angle_tolerance`.
+
+Parameter ``plant``:
+    The MultibodyPlant on which the constraint is imposed. ``plant``
+    should be alive during the lifetime of this constraint.
+
+Parameter ``frameAbar``:
+    The frame A̅ in the model to which frame A is fixed.
+
+Parameter ``R_AbarA``:
+    The orientation of frame A measured in frame A̅.
+
+Parameter ``frameBbar``:
+    The frame B̅ in the model to which frame B is fixed.
+
+Parameter ``R_BbarB``:
+    The orientation of frame B measured in frame B̅.
+
+Parameter ``angle_tolerance``:
+    The bound on the magnitude of each component of a_AB, in radians.
+
+Parameter ``plant_context``:
+    The Context that has been allocated for this ``plant``. We will
+    update the context when evaluating the constraint.
+    ``plant_context`` should be alive during the lifetime of this
+    constraint.
+
+Raises:
+    RuntimeError if ``plant`` is nullptr.
+
+Raises:
+    RuntimeError if ``frameAbar`` or ``frameBbar`` does not belong to
+    ``plant``.
+
+Raises:
+    RuntimeError if ``angle_tolerance`` is negative or NaN.
+
+Raises:
+    RuntimeError if ``plant_context`` is nullptr.)""";
+          // Source: drake/multibody/inverse_kinematics/orientation_vector_constraint.h
+          const char* doc_autodiff =
+R"""(Overloaded constructor. Same as the constructor with the double
+version (using MultibodyPlant<double> and Context<double>), except
+that the gradient of the constraint is computed from autodiff.)""";
+        } ctor;
+      } OrientationVectorConstraint;
       // Symbol: drake::multibody::PointToLineDistanceConstraint
       struct /* PointToLineDistanceConstraint */ {
         // Source: drake/multibody/inverse_kinematics/point_to_line_distance_constraint.h
