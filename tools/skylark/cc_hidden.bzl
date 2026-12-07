@@ -24,11 +24,11 @@ _builder.extend(
 _builder.extend("features", ["-supports_dynamic_linker"])
 _LABEL_FLAGS = LIBPNG_LABEL_FLAGS
 
-def _set_label_flags():
-    for label, value in _LABEL_FLAGS.items():
-        _builder.set(Label(label), value)
+[
+    _builder.set(Label(label), value)
+    for label, value in _LABEL_FLAGS.items()
+]
 
-_set_label_flags()
 _cc_static_hidden_library_impl, _ = _builder.build()
 
 def cc_static_hidden_library(name, **kwargs):
