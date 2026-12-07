@@ -40,4 +40,3 @@ def cc_transitioned_external_library(name, **kwargs):
         local_defines = LIBPNG_LOCAL_DEFINES,
         **kwargs
     )
-
