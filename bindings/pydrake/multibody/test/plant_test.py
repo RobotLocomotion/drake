@@ -1905,7 +1905,7 @@ class TestPlant(unittest.TestCase):
     @TemplateSystem.define("AppliedForceTestSystem_")
     def AppliedForceTestSystem_(T):
         class Impl(LeafSystem_[T]):
-            def _construct(self, nv, target_body_index, converter=None):
+            def _construct(self, nv, target_body_index, *, converter):
                 LeafSystem_[T].__init__(self, converter=converter)
                 self.set_name("applied_force_test_system")
                 self.nv = nv
@@ -1920,7 +1920,7 @@ class TestPlant(unittest.TestCase):
                     "generalized_forces", self.nv, self.DoCalcVectorOutput
                 )
 
-            def _construct_copy(self, other, converter=None):
+            def _construct_copy(self, other, *, converter):
                 Impl._construct(
                     self, other.nv, other.target_body_index, converter=converter
                 )
