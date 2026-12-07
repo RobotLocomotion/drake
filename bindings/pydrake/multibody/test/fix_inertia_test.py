@@ -225,6 +225,97 @@ class TestFixInertiaFromString(unittest.TestCase):
         output = fix_inertia_from_string(input_text, "urdf")
         self.assertEqual(expected_text, output)
 
+    def test_density_urdf(self):
+        # With a density, the mass comes from the geometry, not the file; here
+        # the file mass (1) is ignored. Sphere volume = 4/3 pi r^3, so with
+        # r = 0.1 and density = 1000, mass = 4.18879 kg. Moment of inertia is
+        # 2/5 m r^2 = 0.016755.
+        input_text = """\
+<robot name="a">
+  <link name="world"/>
+  <link name="b">
+    <inertial>
+      <mass value="1"/>
+    </inertial>
+    <collision name="sphere">
+      <geometry>
+        <sphere radius="0.1"/>
+      </geometry>
+    </collision>
+  </link>
+</robot>"""
+
+        expected_text = """\
+<robot name="a">
+  <link name="world"/>
+  <link name="b">
+    <inertial>
+      <inertia ixx="0.016755" ixy="0" ixz="0" iyy="0.016755" iyz="0" \
+izz="0.016755"/>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <mass value="4.1888"/>
+    </inertial>
+    <collision name="sphere">
+      <geometry>
+        <sphere radius="0.1"/>
+      </geometry>
+    </collision>
+  </link>
+</robot>"""
+        output = fix_inertia_from_string(input_text, "urdf", density=1000.0)
+        self.assertEqual(expected_text, output)
+
+    def test_density_multiple_geometries_urdf(self):
+        # The mass is density times the sum of the geometry volumes:
+        # 1000 * (0.1^3 + 0.2^3) = 9 kg.
+        input_text = """\
+<robot name="a">
+  <link name="world"/>
+  <link name="b">
+    <collision name="small">
+      <geometry>
+        <box size="0.1 0.1 0.1"/>
+      </geometry>
+    </collision>
+    <collision name="big">
+      <origin xyz="1 0 0"/>
+      <geometry>
+        <box size="0.2 0.2 0.2"/>
+      </geometry>
+    </collision>
+  </link>
+</robot>"""
+        output = fix_inertia_from_string(input_text, "urdf", density=1000.0)
+        self.assertIn('<mass value="9"/>', output)
+
+    def test_density_massless_sdf(self):
+        # Density also supplies a mass when the file has none.
+        input_text = """\
+<sdf version="1.9">
+  <model name="a">
+    <link name="b">
+      <collision name="sphere">
+        <geometry>
+          <sphere>
+            <radius>0.1</radius>
+          </sphere>
+        </geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>"""
+        output = fix_inertia_from_string(input_text, "sdf", density=1000.0)
+        self.assertIn("<mass>4.1888</mass>", output)
+
+    def test_density_must_be_positive(self):
+        input_text = """\
+<robot name="a">
+  <link name="world"/>
+</robot>"""
+        for bad in [0.0, -1.0, float("nan"), float("inf")]:
+            with self.assertRaisesRegex(RuntimeError, "must be positive"):
+                fix_inertia_from_string(input_text, "urdf", density=bad)
+
     def test_massless_sphere_urdf(self):
         # The URDF specification states that the default for mass is 0. See:
         # https://wiki.ros.org/urdf/XML/link
@@ -254,6 +345,58 @@ class TestFixInertiaFromString(unittest.TestCase):
         <sphere radius="0.1"/>
       </geometry>
     </collision>
+  </link>
+</robot>"""
+        output = fix_inertia_from_string(input_text, "urdf")
+        self.assertEqual(expected_text, output)
+
+    def test_geometry_required_urdf(self):
+        # Only links with geometry have their inertia modified. Link b has
+        # geometry and is rewritten; link c has none and is left untouched,
+        # despite having an odd (but valid) inertia.
+        input_text = """\
+<robot name="a">
+  <link name="world"/>
+  <link name="b">
+    <inertial>
+      <mass value="1"/>
+    </inertial>
+    <collision name="sphere">
+      <geometry>
+        <sphere radius="0.1"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="c">
+    <inertial>
+      <origin rpy="0.1 0.2 0.3" xyz="1 2 3"/>
+      <mass value="2.5"/>
+      <inertia ixx="1" ixy="0" ixz="0" iyy="2" iyz="0" izz="2.5"/>
+    </inertial>
+  </link>
+</robot>"""
+
+        expected_text = """\
+<robot name="a">
+  <link name="world"/>
+  <link name="b">
+    <inertial>
+      <inertia ixx="0.004" ixy="0" ixz="0" iyy="0.004" iyz="0" izz="0.004"/>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <mass value="1"/>
+    </inertial>
+    <collision name="sphere">
+      <geometry>
+        <sphere radius="0.1"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="c">
+    <inertial>
+      <origin rpy="0.1 0.2 0.3" xyz="1 2 3"/>
+      <mass value="2.5"/>
+      <inertia ixx="1" ixy="0" ixz="0" iyy="2" iyz="0" izz="2.5"/>
+    </inertial>
   </link>
 </robot>"""
         output = fix_inertia_from_string(input_text, "urdf")
@@ -473,6 +616,23 @@ class TestInertiaFixer(FileHandlingFixture):
             spatial_inertia.get_com(), [0.0, 0.0, 0.0]
         )
 
+    def test_density_invocation(self):
+        """Tests that density is applied and validated."""
+        result = self._temp_dir / "result.urdf"
+        InertiaFixer(
+            input_file=self._box_urdf, output_file=result, density=500.0
+        ).fix_inertia()
+        plant = MultibodyPlant(time_step=0.0)
+        scene_graph = SceneGraph()
+        plant.RegisterAsSourceForSceneGraph(scene_graph)
+        Parser(plant).AddModels(str(result))
+        M_box = plant.GetRigidBodyByName("box").default_spatial_inertia()
+        # The box in box.urdf is 0.1 x 0.2 x 0.3 m, so its volume is 0.006 m³.
+        self.assertAlmostEqual(M_box.get_mass(), 500.0 * 0.006, places=4)
+
+        with self.assertRaisesRegex(RuntimeError, "must be positive"):
+            InertiaFixer(input_file=self._box_urdf, density=0.0)
+
     def test_in_place_invocation(self):
         """Smoke tests that an in-place editing invocation works."""
         copied = self._temp_dir / "copied.urdf"
@@ -533,6 +693,7 @@ class TestFixInertiaProcess(FileHandlingFixture):
         resource,
         geom_inertia_role_order=GEOM_INERTIA_ROLE_ORDER_DEFAULT,
         geom_inertia_role_order_args=None,
+        density=None,
     ):
         model_file = FindResourceOrThrow(resource)
         file_type = Path(model_file).suffix
@@ -541,6 +702,7 @@ class TestFixInertiaProcess(FileHandlingFixture):
             input_file=model_file,
             output_file=direct_result,
             geom_inertia_role_order=geom_inertia_role_order,
+            density=density,
         ).fix_inertia()
         self.assertIn("inertial", direct_result.read_text())
 
@@ -550,6 +712,8 @@ class TestFixInertiaProcess(FileHandlingFixture):
             extra_args = [
                 "--geom_inertia_role_order"
             ] + geom_inertia_role_order_args
+        if density is not None:
+            extra_args += ["--density", str(density)]
         self.subprocess_fix_inertia(
             model_file, subprocess_result, extra_args=extra_args
         )
@@ -559,7 +723,11 @@ class TestFixInertiaProcess(FileHandlingFixture):
         self.assert_files_equal(direct_result, subprocess_result)
 
         repeat_result = self._temp_dir / "repeat"
-        self.subprocess_fix_inertia(subprocess_result, repeat_result)
+        self.subprocess_fix_inertia(
+            subprocess_result,
+            repeat_result,
+            extra_args=extra_args if density is not None else None,
+        )
         self.assertIn("inertial", repeat_result.read_text())
 
         # Repeated processing of the output gives the same result. This step
@@ -615,6 +783,28 @@ class TestFixInertiaProcess(FileHandlingFixture):
         self.do_test_model(
             "drake/multibody/parsing/test/box_package/urdfs/box.urdf"
         )
+
+    def test_density(self):
+        self.do_test_model("drake/multibody/models/box.urdf", density=250.0)
+
+    def test_density_no_geom(self):
+        # Contains links without geometry, which keep their mass.
+        self.do_test_model(
+            "drake/bindings/pydrake/multibody/test/pendulum_on_rail.sdf",
+            density=250.0,
+        )
+
+    def test_density_invalid(self):
+        # Out-of-domain values are unit-tested elsewhere; here we only need
+        # to check the string-to-float step.
+        result = subprocess.run(
+            [self._dut, self._box_urdf, "--density", "abc"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid density", result.stderr)
 
     def test_geom_inertia_role_order(self):
         self.do_test_model(
