@@ -18,7 +18,7 @@ _builder.extend(
     "copt",
     [
         "-w",
-        "-fvisibility=hidden"
+        "-fvisibility=hidden",
     ] + LIBPNG_COPTS,
 )
 _builder.extend("features", ["-supports_dynamic_linker"])
