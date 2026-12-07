@@ -9,10 +9,12 @@ from pathlib import Path
 from textwrap import dedent
 import typing
 import unittest
+import warnings
 
 import numpy as np
 
 from pydrake.common import FindResourceOrThrow
+from pydrake.common.deprecation import DrakeDeprecationWarning
 from pydrake.common.test.serialize_test_util import MyData2
 from pydrake.common.test_utilities.meta import (
     ValueParameterizedTest,
@@ -1886,3 +1888,81 @@ class TestYamlTypedReadPybind11(unittest.TestCase):
         self.assertEqual(x.some_map, dict(one=1.0))
         self.assertEqual(x.some_variant.quux, 1.0)
         self.assertEqual(yaml_dump_typed(x), data)
+
+
+class TestYamlLoadTypedDeprecationWarnings(unittest.TestCase):
+    """Remove this class on 2027-04-01. (Replace it with tests that cover the
+    revised defaulting.)
+    """
+
+    def test_deprecation_allow_schema_with_no_yaml(self):
+        # Missing non-optional field with schema= and warns.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default", DrakeDeprecationWarning)
+            x = yaml_load_typed(schema=FloatStruct, data="{}")
+        self.assertTrue(math.isnan(x.value))
+        self.assertEqual(len(caught), 1)
+        self.assertIs(caught[0].category, DrakeDeprecationWarning)
+        self.assertRegex(str(caught[0].message), "allow_schema_with_no_yaml")
+        self.assertEqual(Path(caught[0].filename).name, "yaml_typed_test.py")
+
+        # Missing optional field with a non-None default also warns.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default", DrakeDeprecationWarning)
+            x = yaml_load_typed(schema=OptionalStruct, data="{}")
+        self.assertTrue(math.isnan(x.value))
+        self.assertEqual(len(caught), 1)
+        self.assertIs(caught[0].category, DrakeDeprecationWarning)
+        self.assertRegex(str(caught[0].message), "allow_schema_with_no_yaml")
+        self.assertEqual(Path(caught[0].filename).name, "yaml_typed_test.py")
+
+        # Cases that must NOT warn:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            # Missing optional field whose default is already None.
+            x = yaml_load_typed(schema=OptionalStructNoDefault, data="{}")
+            self.assertIsNone(x.value)
+            # All fields present in YAML.
+            x = yaml_load_typed(schema=FloatStruct, data="value: 1.0")
+            self.assertEqual(x.value, 1.0)
+            # Caller passes defaults=... instead of relying on schema= alone.
+            x = yaml_load_typed(defaults=FloatStruct(), data="{}")
+            self.assertTrue(math.isnan(x.value), msg=repr(x.value))
+            # Caller explicitly passes allow_schema_with_no_yaml=True.
+            x = yaml_load_typed(
+                schema=FloatStruct, data="{}", allow_schema_with_no_yaml=True
+            )
+            self.assertTrue(math.isnan(x.value), msg=repr(x.value))
+        self.assertEqual(caught, [])
+
+    def test_deprecation_retain_map_defaults(self):
+        data = "value:\n  some_key: 1.0\n"
+
+        # Non-empty default map with schema= warns.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default", DrakeDeprecationWarning)
+            x = yaml_load_typed(schema=MapStruct, data=data)
+        self.assertEqual(x.value, dict(nominal_float=nan, some_key=1.0))
+        self.assertEqual(len(caught), 1)
+        self.assertIs(caught[0].category, DrakeDeprecationWarning)
+        self.assertRegex(str(caught[0].message), "retain_map_defaults")
+
+        # Cases that must NOT warn:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            # Empty default map.
+            x = yaml_load_typed(schema=dict[str, float], data="some_key: 1.0")
+            self.assertEqual(x, dict(some_key=1.0))
+            # Caller passes defaults=.
+            x = yaml_load_typed(defaults=MapStruct(), data=data)
+            self.assertEqual(x.value, dict(nominal_float=nan, some_key=1.0))
+            # Caller explicitly passes retain_map_defaults=.
+            x = yaml_load_typed(
+                schema=MapStruct, data=data, retain_map_defaults=True
+            )
+            self.assertEqual(x.value, dict(nominal_float=nan, some_key=1.0))
+            x = yaml_load_typed(
+                schema=MapStruct, data=data, retain_map_defaults=False
+            )
+            self.assertEqual(x.value, dict(some_key=1.0))
+        self.assertEqual(caught, [])
