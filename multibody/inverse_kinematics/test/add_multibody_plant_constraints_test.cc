@@ -2,16 +2,21 @@
 
 #include <limits>
 #include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
+#include "drake/multibody/inverse_kinematics/orientation_vector_constraint.h"
 #include "drake/multibody/inverse_kinematics/point_to_point_distance_constraint.h"
+#include "drake/multibody/inverse_kinematics/position_constraint.h"
 #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
 #include "drake/multibody/tree/prismatic_joint.h"
 #include "drake/multibody/tree/quaternion_floating_joint.h"
 #include "drake/multibody/tree/revolute_joint.h"
-#include "drake/solvers/snopt_solver.h"
+#include "drake/solvers/ipopt_solver.h"
 #include "drake/solvers/solve.h"
 
 namespace drake {
@@ -22,14 +27,10 @@ using Eigen::MatrixXd;
 using Eigen::Vector3d;
 using Eigen::VectorXd;
 using math::RigidTransformd;
+using math::RotationMatrixd;
 using systems::Context;
 
 const double kInf = std::numeric_limits<double>::infinity();
-
-bool SnoptSolverUnavailable() {
-  return !(solvers::SnoptSolver::is_available() &&
-           solvers::SnoptSolver::is_enabled());
-}
 
 class AddMultibodyPlantConstraintsTest : public ::testing::Test {
  public:
@@ -86,12 +87,13 @@ class AddMultibodyPlantConstraintsTest : public ::testing::Test {
     prog.SetInitialGuessForAllVariables(qn);
     EXPECT_TRUE(prog.CheckSatisfiedAtInitialGuess(constraints, tol));
 
-    // Except for coupler constraints (and unit quaterion constraints),
-    // AddMultibodyPlantConstraints requires a non-null plant_context.
-    // Verify that a null plant_context throws if and only if the plant
-    // has constraints that require a context.
+    // Except for coupler and tendon constraints (and unit quaterion
+    // constraints), AddMultibodyPlantConstraints requires a non-null
+    // plant_context. Verify that a null plant_context throws if and only if the
+    // plant has constraints that require a context.
     const int num_context_required_constraints =
-        plant_->num_constraints() - plant_->num_coupler_constraints();
+        plant_->num_constraints() - plant_->num_coupler_constraints() -
+        plant_->num_tendon_constraints();
     solvers::MathematicalProgram no_context_prog;
     auto no_context_q =
         no_context_prog.NewContinuousVariables(plant_->num_positions());
@@ -161,10 +163,6 @@ TEST_F(AddMultibodyPlantConstraintsTest, DistanceConstraintFiniteStiffness) {
 
 TEST_F(AddMultibodyPlantConstraintsTest, BallConstraint) {
   plant_->AddBallConstraint(*body_A_, Vector3d(0.0, 2.0, 0.0), *body_B_);
-  if (SnoptSolverUnavailable()) {
-    // IPOPT is flakey on this test.
-    return;
-  }
   CheckConstraints();
 }
 
@@ -173,13 +171,237 @@ TEST_F(AddMultibodyPlantConstraintsTest, WeldConstraint) {
       "body_C", SpatialInertia<double>::SolidBoxWithMass(1, 1, 1, 1));
   plant_->AddWeldConstraint(*body_A_, RigidTransformd(Vector3d(1, 2, 3)),
                             body_C, RigidTransformd(Vector3d(4, 5, 6)));
-  if (SnoptSolverUnavailable()) {
-    // IPOPT is flakey on this test.
-    return;
-  }
   const int expected_num_constraints =
       4;  // 1 joint limits, 1 unit quaternion, 2 for weld.
   CheckConstraints(expected_num_constraints, /* tol = */ 1e-2);
+}
+
+TEST_F(AddMultibodyPlantConstraintsTest, TendonConstraint) {
+  // 0.5 ≤ q₀ + 2⋅q₁ + 0.25 ≤ 1.0, which the cost's target q = (0, 1) violates.
+  plant_->AddTendonConstraint({world_A_->index(), A_B_->index()}, {1.0, 2.0},
+                              /* offset = */ 0.25, /* lower_limit = */ 0.5,
+                              /* upper_limit = */ 1.0);
+  CheckConstraints(/* expected_num_constraints = */ 2, /* tol = */ 1e-3);
+
+  // Check the linear constraint itself.
+  plant_context_ = plant_->CreateDefaultContext();
+  solvers::MathematicalProgram prog;
+  auto q = prog.NewContinuousVariables(plant_->num_positions());
+  auto constraints = AddMultibodyPlantConstraints(plant_, q, &prog);
+  ASSERT_EQ(prog.linear_constraints().size(), 1);
+  const auto& tendon = prog.linear_constraints().front();
+  const VectorXd a = tendon.evaluator()->GetDenseA().row(0);
+  ASSERT_EQ(tendon.variables().size(), 2);
+  for (int i = 0; i < 2; ++i) {
+    const symbolic::Variable& var = tendon.variables()[i];
+    const double expected_a =
+        var.equal_to(q[world_A_->position_start()]) ? 1.0 : 2.0;
+    EXPECT_EQ(a[i], expected_a);
+  }
+  EXPECT_EQ(tendon.evaluator()->lower_bound()[0], 0.25);
+  EXPECT_EQ(tendon.evaluator()->upper_bound()[0], 0.75);
+}
+
+// Equal limits fix the tendon's length, which is imposed as an equality.
+TEST_F(AddMultibodyPlantConstraintsTest, TendonConstraintFixedLength) {
+  // q₀ + 2⋅q₁ + 0.25 = 1.0.
+  plant_->AddTendonConstraint({world_A_->index(), A_B_->index()}, {1.0, 2.0},
+                              /* offset = */ 0.25, /* lower_limit = */ 1.0,
+                              /* upper_limit = */ 1.0);
+  CheckConstraints(/* expected_num_constraints = */ 2, /* tol = */ 1e-3);
+
+  solvers::MathematicalProgram prog;
+  auto q = prog.NewContinuousVariables(plant_->num_positions());
+  AddMultibodyPlantConstraints(plant_, q, &prog);
+  EXPECT_EQ(prog.linear_constraints().size(), 0);
+  ASSERT_EQ(prog.linear_equality_constraints().size(), 1);
+  const auto& tendon = prog.linear_equality_constraints().front();
+  EXPECT_EQ(tendon.evaluator()->lower_bound()[0], 0.75);
+  EXPECT_EQ(tendon.evaluator()->upper_bound()[0], 0.75);
+}
+
+TEST_F(AddMultibodyPlantConstraintsTest, TendonConstraintFiniteStiffness) {
+  plant_->AddTendonConstraint({world_A_->index(), A_B_->index()}, {1.0, 2.0},
+                              /* offset = */ std::nullopt,
+                              /* lower_limit = */ 0.5,
+                              /* upper_limit = */ std::nullopt,
+                              /* stiffness = */ 100);
+  plant_->Finalize();
+  solvers::MathematicalProgram prog;
+  auto q = prog.NewContinuousVariables(plant_->num_positions());
+  auto constraints = AddMultibodyPlantConstraints(plant_, q, &prog);
+  // Only the joint limits.
+  EXPECT_EQ(constraints.size(), 1);
+  EXPECT_EQ(prog.linear_constraints().size(), 0);
+}
+
+TEST_F(AddMultibodyPlantConstraintsTest, Tolerances) {
+  const Vector3d p_AP(0.1, 0.2, 0.3);
+  const Vector3d p_BQ(0.4, 0.5, 0.6);
+  const double distance = 1.5;
+  plant_->AddDistanceConstraint(*body_A_, p_AP, *body_B_, p_BQ, distance);
+  plant_->AddBallConstraint(*body_A_, p_AP, *body_B_, p_BQ);
+  const RotationMatrixd R_AP = RotationMatrixd::MakeXRotation(0.7);
+  plant_->AddWeldConstraint(*body_A_, RigidTransformd(R_AP, p_AP), *body_B_,
+                            RigidTransformd(p_BQ));
+  plant_->Finalize();
+  plant_context_ = plant_->CreateDefaultContext();
+
+  const double position_tolerance = 0.01;
+  const double angle_tolerance = 0.02;
+  solvers::MathematicalProgram prog;
+  auto q = prog.NewContinuousVariables(plant_->num_positions());
+  auto constraints =
+      AddMultibodyPlantConstraints(plant_, q, &prog, plant_context_.get(),
+                                   position_tolerance, angle_tolerance);
+  // Joint limits, distance, ball, and two for the weld.
+  ASSERT_EQ(constraints.size(), 5);
+  auto expect_bounds = [](const solvers::Binding<solvers::Constraint>& binding,
+                          const VectorXd& lower, const VectorXd& upper) {
+    EXPECT_TRUE(
+        CompareMatrices(binding.evaluator()->lower_bound(), lower, 1e-15))
+        << binding.evaluator()->get_description();
+    EXPECT_TRUE(
+        CompareMatrices(binding.evaluator()->upper_bound(), upper, 1e-15))
+        << binding.evaluator()->get_description();
+  };
+  // The distance constraint is exact. (PointToPointDistanceConstraint bounds
+  // the squared distance.)
+  expect_bounds(constraints[1], Vector1d(distance * distance),
+                Vector1d(distance * distance));
+  // The ball's and weld's position constraints bound Q's position relative to
+  // P, so their bounds don't depend on p_AP. The ball's is expressed in A, and
+  // the weld's in P.
+  const Vector3d position_slack = Vector3d::Constant(position_tolerance);
+  expect_bounds(constraints[2], -position_slack, position_slack);
+  expect_bounds(constraints[3], -position_slack, position_slack);
+  expect_bounds(constraints[4], Vector3d::Constant(-angle_tolerance),
+                Vector3d::Constant(angle_tolerance));
+  const VectorXd q_value = plant_->GetPositions(*plant_context_);
+  Vector3d p_AQ;
+  plant_->CalcPointsPositions(*plant_context_, body_B_->body_frame(), p_BQ,
+                              body_A_->body_frame(), &p_AQ);
+  EXPECT_TRUE(CompareMatrices(prog.EvalBinding(constraints[2], q_value),
+                              p_AQ - p_AP, 1e-14));
+  EXPECT_TRUE(CompareMatrices(prog.EvalBinding(constraints[3], q_value),
+                              R_AP.inverse() * (p_AQ - p_AP), 1e-14));
+
+  // Without an angle tolerance, it is the same as the position tolerance.
+  solvers::MathematicalProgram prog1;
+  auto q1 = prog1.NewContinuousVariables(plant_->num_positions());
+  constraints = AddMultibodyPlantConstraints(plant_, q1, &prog1,
+                                             plant_context_.get(), 0.03);
+  expect_bounds(constraints[4], Vector3d::Constant(-0.03),
+                Vector3d::Constant(0.03));
+
+  // Negative or NaN tolerances are rejected.
+  for (const double bad : {-1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    EXPECT_THROW(AddMultibodyPlantConstraints(plant_, q, &prog,
+                                              plant_context_.get(), bad, 0.0),
+                 std::exception);
+    EXPECT_THROW(AddMultibodyPlantConstraints(plant_, q, &prog,
+                                              plant_context_.get(), 0.0, bad),
+                 std::exception);
+  }
+}
+
+// Constraints that are inactive in the context are not imposed.
+TEST_F(AddMultibodyPlantConstraintsTest, InactiveConstraints) {
+  const Vector3d p(0, 1, 0);
+  const std::vector<MultibodyConstraintId> ids{
+      plant_->AddCouplerConstraint(*world_A_, *A_B_, 2.3),
+      plant_->AddDistanceConstraint(*body_A_, p, *body_B_, p, 1.5),
+      plant_->AddBallConstraint(*body_A_, p, *body_B_),
+      plant_->AddWeldConstraint(*body_A_, RigidTransformd(p), *body_B_,
+                                RigidTransformd()),
+      plant_->AddTendonConstraint({world_A_->index(), A_B_->index()},
+                                  {1.0, 2.0}, std::nullopt, 0.5, 1.0)};
+  plant_->Finalize();
+  plant_context_ = plant_->CreateDefaultContext();
+
+  auto num_constraints_added = [&]() {
+    solvers::MathematicalProgram prog;
+    auto q = prog.NewContinuousVariables(plant_->num_positions());
+    return std::ssize(
+        AddMultibodyPlantConstraints(plant_, q, &prog, plant_context_.get()));
+  };
+  // Joint limits, plus one for each constraint but two for the weld.
+  EXPECT_EQ(num_constraints_added(), 7);
+  // Deactivate each in turn.
+  const int expected_decrease[] = {1, 1, 1, 2, 1};
+  for (int i = 0; i < std::ssize(ids); ++i) {
+    plant_->SetConstraintActiveStatus(plant_context_.get(), ids[i], false);
+    EXPECT_EQ(num_constraints_added(), 7 - expected_decrease[i]);
+    plant_->SetConstraintActiveStatus(plant_context_.get(), ids[i], true);
+  }
+}
+
+// Each weld is imposed with a PositionConstraint and an
+// OrientationVectorConstraint. Here a weld closes a planar loop, so three of
+// its six rows are always zero. As six equalities, the rows would outnumber the
+// three unknowns, which IPOPT refuses; within a tolerance they don't trouble
+// it. The loop is 1 km from the world origin, which checks that how precisely
+// the weld is met doesn't depend on how far it is from its link's origin.
+GTEST_TEST(AdditionalTests, WeldClosingPlanarLoop) {
+  // A planar chain of three unit links, its base 1 km from the world origin.
+  const double kOffset = 1000;
+  auto plant = std::make_shared<MultibodyPlant<double>>(0.0);
+  const auto M = SpatialInertia<double>::SolidBoxWithMass(1, 1, 1, 1);
+  const RigidBody<double>* parent = &plant->world_body();
+  for (const char* name : {"link0", "link1", "link2"}) {
+    const RigidBody<double>& link = plant->AddRigidBody(name, M);
+    const double x = (parent == &plant->world_body()) ? kOffset : 1.0;
+    plant->AddJoint<RevoluteJoint>(name, *parent,
+                                   RigidTransformd(Vector3d(x, 0, 0)), link,
+                                   RigidTransformd(), Vector3d::UnitZ());
+    parent = &link;
+  }
+  // Weld the last link to the world where it is when q = q_star.
+  const Vector3d q_star(0.3, -0.6, 0.8);
+  const RigidTransformd X_WL(
+      RotationMatrixd::MakeZRotation(q_star.sum()),
+      Vector3d(kOffset + std::cos(q_star[0]) + std::cos(q_star[0] + q_star[1]),
+               std::sin(q_star[0]) + std::sin(q_star[0] + q_star[1]), 0));
+  plant->AddWeldConstraint(plant->world_body(), X_WL, *parent,
+                           RigidTransformd());
+  plant->Finalize();
+  auto context = plant->CreateDefaultContext();
+
+  // Solves with the given tolerance, or with the default tolerances if none is
+  // given.
+  auto solve = [&](std::optional<double> tolerance) {
+    solvers::MathematicalProgram prog;
+    auto q = prog.NewContinuousVariables(plant->num_positions());
+    auto constraints =
+        tolerance.has_value()
+            ? AddMultibodyPlantConstraints(plant, q, &prog, context.get(),
+                                           *tolerance, *tolerance)
+            : AddMultibodyPlantConstraints(plant, q, &prog, context.get());
+    // Joint limits, plus position and orientation for the weld.
+    EXPECT_EQ(constraints.size(), 3);
+    EXPECT_NE(dynamic_cast<const PositionConstraint*>(
+                  constraints[1].evaluator().get()),
+              nullptr);
+    EXPECT_NE(dynamic_cast<const OrientationVectorConstraint*>(
+                  constraints[2].evaluator().get()),
+              nullptr);
+    // Start from, and pull toward, a pose that isn't singular.
+    const Vector3d q0(0.9, -1.2, 1.4);
+    prog.AddQuadraticErrorCost(Eigen::Matrix3d::Identity(), q0, q);
+    const solvers::MathematicalProgramResult result =
+        solvers::IpoptSolver().Solve(prog, q0);
+    return std::make_pair(result.is_success(), result.GetSolution(q));
+  };
+
+  if (!solvers::IpoptSolver::is_available()) {
+    return;
+  }
+  // With the default tolerances.
+  const auto [success, q] = solve(std::nullopt);
+  ASSERT_TRUE(success);
+  EXPECT_TRUE(CompareMatrices(q, q_star, 1e-7));
+  // Exactly.
+  EXPECT_FALSE(solve(0.0).first);
 }
 
 // Tests the interaction between joint locking and constraints, in the simple
@@ -213,7 +435,8 @@ GTEST_TEST(AdditionalTests, QuaternionsAndJointLimitsAndLocks1) {
   plant->Finalize();
   auto context = plant->CreateDefaultContext();
 
-  // Leave joint1 unlocked.
+  // Leave joint1 unlocked, but give it an un-normalized orientation.
+  joint1.SetQuaternion(&*context, Eigen::Quaternion<double>(0, 0, 2.0, 0));
 
   // Lock body2's floating joint to an un-normalized initial value.
   joint2.SetQuaternion(&*context, Eigen::Quaternion<double>(0, 3.0, 0, 0));
@@ -233,10 +456,11 @@ GTEST_TEST(AdditionalTests, QuaternionsAndJointLimitsAndLocks1) {
   auto q = prog.NewContinuousVariables(plant->num_positions());
   AddMultibodyPlantConstraints(plant, q, &prog, context.get());
 
-  // The initial guess is set for the two quaternion floating joints.
+  // The initial guess is set for the two quaternion floating joints, from the
+  // normalized quaternions in the context.
   EXPECT_TRUE(CompareMatrices(
       prog.GetInitialGuess(q.segment(joint1.position_start(), 4)),
-      Eigen::Vector4d(1, 0, 0, 0)));
+      Eigen::Vector4d(0, 0, 1, 0)));
   const Eigen::Vector4d joint2_position(0, 1, 0, 0);
   EXPECT_TRUE(CompareMatrices(
       prog.GetInitialGuess(q.segment(joint2.position_start(), 4)),
@@ -281,11 +505,35 @@ GTEST_TEST(AdditionalTests, QuaternionsAndJointLimitsAndLocks1) {
   EXPECT_EQ(limits.evaluator()->lower_bound()[j4_start], 1.1);
   EXPECT_EQ(limits.evaluator()->upper_bound()[j4_start], 1.1);
 
-  // If we don't pass in the context, then we will not get the locked joints.
+  // If we don't pass in the context, then we will not get the locked joints,
+  // and an unlocked quaternion's initial guess is the identity.
   solvers::MathematicalProgram prog2;
   auto q2 = prog2.NewContinuousVariables(plant->num_positions());
   AddMultibodyPlantConstraints(plant, q2, &prog2);
   EXPECT_EQ(prog2.linear_equality_constraints().size(), 0);
+  EXPECT_TRUE(CompareMatrices(
+      prog2.GetInitialGuess(q2.segment(joint1.position_start(), 4)),
+      Eigen::Vector4d(1, 0, 0, 0)));
+
+  // Returns joint1's initial guess, given its quaternion in the context.
+  auto initial_guess = [&](const Eigen::Vector4d& wxyz) {
+    joint1.SetQuaternion(&*context, Eigen::Quaternion<double>(
+                                        wxyz[0], wxyz[1], wxyz[2], wxyz[3]));
+    solvers::MathematicalProgram prog3;
+    auto q3 = prog3.NewContinuousVariables(plant->num_positions());
+    AddMultibodyPlantConstraints(plant, q3, &prog3, context.get());
+    return prog3.GetInitialGuess(q3.segment(joint1.position_start(), 4)).eval();
+  };
+  // Quaternions whose squared norm would overflow or underflow still keep
+  // their orientation.
+  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d(0, 1e200, 0, 0)),
+                              Eigen::Vector4d(0, 1, 0, 0)));
+  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d(0, 1e-200, 0, 0)),
+                              Eigen::Vector4d(0, 1, 0, 0)));
+  // A zero quaternion can't be normalized, so its initial guess is the
+  // identity.
+  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d::Zero()),
+                              Eigen::Vector4d(1, 0, 0, 0)));
 }
 
 // Tests the interaction between joint locking and constraints, in the unusual

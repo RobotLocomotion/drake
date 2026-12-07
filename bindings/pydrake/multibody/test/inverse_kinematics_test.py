@@ -15,6 +15,7 @@ from pydrake.common.eigen_geometry import Quaternion
 from pydrake.math import RigidTransform, RotationMatrix
 from pydrake.multibody.parsing import Parser
 from pydrake.multibody.plant import AddMultibodyPlantSceneGraph, MultibodyPlant
+from pydrake.multibody.tree import SpatialInertia
 from pydrake.planning import RobotDiagramBuilder, SceneGraphCollisionChecker
 import pydrake.solvers as mp
 from pydrake.symbolic import Variable
@@ -95,6 +96,53 @@ class TestInverseKinematics(unittest.TestCase):
             plant_context=self.ik_two_bodies.context(),
         )
         self.assertEqual(len(bindings), 3)
+
+    def test_AddMultibodyPlantConstraints_tolerances(self):
+        # Two free bodies, welded together.
+        plant = MultibodyPlant(time_step=0.0)
+        M = SpatialInertia.SolidBoxWithMass(1.0, 1.0, 1.0, 1.0)
+        body_A = plant.AddRigidBody(name="A", M_BBo_B=M)
+        body_B = plant.AddRigidBody(name="B", M_BBo_B=M)
+        plant.AddWeldConstraint(
+            body_A=body_A,
+            X_AP=RigidTransform(),
+            body_B=body_B,
+            X_BQ=RigidTransform(),
+        )
+        plant.Finalize()
+        context = plant.CreateDefaultContext()
+
+        def weld_evaluators(**tolerances):
+            prog = mp.MathematicalProgram()
+            q = prog.NewContinuousVariables(plant.num_positions())
+            bindings = ik.AddMultibodyPlantConstraints(
+                plant=plant,
+                q=q,
+                prog=prog,
+                plant_context=context,
+                **tolerances,
+            )
+            # The weld's position constraint, then its orientation constraint.
+            weld = [
+                binding.evaluator()
+                for binding in bindings
+                if binding.evaluator().get_description().startswith("Weld")
+            ]
+            self.assertEqual(len(weld), 2)
+            return weld
+
+        position, orientation = weld_evaluators(
+            position_tolerance=0.01, angle_tolerance=0.02
+        )
+        np.testing.assert_array_equal(position.lower_bound(), [-0.01] * 3)
+        np.testing.assert_array_equal(position.upper_bound(), [0.01] * 3)
+        np.testing.assert_array_equal(orientation.lower_bound(), [-0.02] * 3)
+        np.testing.assert_array_equal(orientation.upper_bound(), [0.02] * 3)
+
+        # Without an angle tolerance, it is the same as the position tolerance.
+        position, orientation = weld_evaluators(position_tolerance=0.03)
+        np.testing.assert_array_equal(orientation.lower_bound(), [-0.03] * 3)
+        np.testing.assert_array_equal(orientation.upper_bound(), [0.03] * 3)
 
     def test_AddPositionConstraint1(self):
         p_BQ = np.array([0.2, 0.3, 0.5])
@@ -239,6 +287,40 @@ class TestInverseKinematics(unittest.TestCase):
             R_AbarA.matrix().transpose().dot(R_AbarBbar.dot(R_BbarB.matrix()))
         )
         self.assertGreater(R_AB.trace(), 1 + 2 * math.cos(theta_bound) - 1e-6)
+
+    def test_AddOrientationVectorConstraint(self):
+        angle_tolerance = 0.01
+        R_AbarA = RotationMatrix(quaternion=Quaternion(0.5, -0.5, 0.5, 0.5))
+        R_BbarB = RotationMatrix(
+            quaternion=Quaternion(1.0 / 3, 2.0 / 3, 0, 2.0 / 3)
+        )
+        binding = self.ik_two_bodies.AddOrientationVectorConstraint(
+            frameAbar=self.body1_frame,
+            R_AbarA=R_AbarA,
+            frameBbar=self.body2_frame,
+            R_BbarB=R_BbarB,
+            angle_tolerance=angle_tolerance,
+        )
+        self.assertIsInstance(binding, mp.Binding[mp.Constraint])
+
+        result = mp.Solve(self.prog)
+        self.assertTrue(result.is_success())
+        q_val = result.GetSolution(self.q)
+
+        # The solver meets the unit-norm constraints only to its tolerance, so
+        # normalize the quaternions before making rotation matrices from them.
+        body1_quat = self._body1_quat(q_val)
+        body2_quat = self._body2_quat(q_val)
+        R_WAbar = RotationMatrix(
+            quaternion=Quaternion(body1_quat / np.linalg.norm(body1_quat))
+        )
+        R_WBbar = RotationMatrix(
+            quaternion=Quaternion(body2_quat / np.linalg.norm(body2_quat))
+        )
+        R_AB = R_AbarA.inverse() @ R_WAbar.inverse() @ R_WBbar @ R_BbarB
+        angle_axis = R_AB.ToAngleAxis()
+        a_AB = angle_axis.angle() * angle_axis.axis()
+        self.assertLessEqual(np.max(np.abs(a_AB)), angle_tolerance + 1e-6)
 
     def test_AddOrientationCost(self):
         binding = self.ik_two_bodies.AddOrientationCost(

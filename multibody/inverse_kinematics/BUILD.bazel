@@ -206,7 +206,7 @@ drake_cc_googletest(
     deps = [
         ":add_multibody_plant_constraints",
         "//common/test_utilities:eigen_matrix_compare",
-        "//solvers:snopt_solver",
+        "//solvers:ipopt_solver",
         "//solvers:solve",
     ],
 )
