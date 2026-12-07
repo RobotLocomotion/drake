@@ -95,6 +95,15 @@ class TestInverseKinematics(unittest.TestCase):
             plant_context=self.ik_two_bodies.context(),
         )
         self.assertEqual(len(bindings), 3)
+        bindings = ik.AddMultibodyPlantConstraints(
+            plant=self.plant,
+            q=self.q,
+            prog=self.prog,
+            plant_context=self.ik_two_bodies.context(),
+            position_tolerance=1e-6,
+            angle_tolerance=1e-6,
+        )
+        self.assertEqual(len(bindings), 3)
 
     def test_AddPositionConstraint1(self):
         p_BQ = np.array([0.2, 0.3, 0.5])
@@ -239,6 +248,37 @@ class TestInverseKinematics(unittest.TestCase):
             R_AbarA.matrix().transpose().dot(R_AbarBbar.dot(R_BbarB.matrix()))
         )
         self.assertGreater(R_AB.trace(), 1 + 2 * math.cos(theta_bound) - 1e-6)
+
+    def test_AddOrientationVectorConstraint(self):
+        angle_tolerance = 0.01
+        R_AbarA = RotationMatrix(quaternion=Quaternion(0.5, -0.5, 0.5, 0.5))
+        R_BbarB = RotationMatrix(
+            quaternion=Quaternion(1.0 / 3, 2.0 / 3, 0, 2.0 / 3)
+        )
+        binding = self.ik_two_bodies.AddOrientationVectorConstraint(
+            frameAbar=self.body1_frame,
+            R_AbarA=R_AbarA,
+            frameBbar=self.body2_frame,
+            R_BbarB=R_BbarB,
+            angle_tolerance=angle_tolerance,
+        )
+        self.assertIsInstance(binding, mp.Binding[mp.Constraint])
+
+        result = mp.Solve(self.prog)
+        self.assertTrue(result.is_success())
+        q_val = result.GetSolution(self.q)
+
+        body1_quat = self._body1_quat(q_val)
+        body2_quat = self._body2_quat(q_val)
+        body1_rotmat = Quaternion(body1_quat).rotation()
+        body2_rotmat = Quaternion(body2_quat).rotation()
+        R_AbarBbar = body1_rotmat.transpose().dot(body2_rotmat)
+        R_AB = RotationMatrix(
+            R_AbarA.matrix().transpose().dot(R_AbarBbar.dot(R_BbarB.matrix()))
+        )
+        angle_axis = R_AB.ToAngleAxis()
+        a_AB = angle_axis.angle() * angle_axis.axis()
+        self.assertLessEqual(np.max(np.abs(a_AB)), angle_tolerance + 1e-6)
 
     def test_AddOrientationCost(self):
         binding = self.ik_two_bodies.AddOrientationCost(
