@@ -6,6 +6,10 @@ load(
     "LIBPNG_LABEL_FLAGS",
     "LIBPNG_LOCAL_DEFINES",
 )
+load(
+    "//tools/workspace/libtiff:defs.bzl",
+    "LIBTIFF_LABEL_FLAGS",
+)
 
 # cc_transitioned_external_library is a cc_library transition that recompiles
 # the libraries listed in its `deps` using only static linking and adding
@@ -25,11 +29,11 @@ _builder.extend(
     ] + LIBPNG_COPTS,
 )
 _builder.extend("features", ["-supports_dynamic_linker"])
-_LABEL_FLAGS = LIBPNG_LABEL_FLAGS
+_EXTERNAL_LABEL_FLAGS = LIBPNG_LABEL_FLAGS | LIBTIFF_LABEL_FLAGS
 
 [
     _builder.set(Label(label), value)
-    for label, value in _LABEL_FLAGS.items()
+    for label, value in _EXTERNAL_LABEL_FLAGS.items()
 ]
 
 _cc_transitioned_external_library_impl, _ = _builder.build()
