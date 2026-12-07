@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "drake/multibody/plant/multibody_plant.h"
@@ -15,13 +16,39 @@ generalized positions of the plant.
 
 Adds joint limits constraints, unit quaternion constraints, and constraints for
 any locked joints (via Joint::Lock()). Note that you must pass a valid
-`plant_context` to use joint locking.
+`plant_context` to use joint locking. A locked joint is held at its position in
+`plant_context`, even if that is outside its limits. This also sets the initial
+guess in `prog` for the positions of each locked joint, and for each unlocked
+quaternion (to the normalized quaternion in `plant_context`, or to the identity
+if there is no `plant_context`).
 
-Adds constraints for coupler, distance, ball, and weld constraints. For a
-distance constraint with infinite stiffness, it is implemented here as a hard
-kinematic constraint (i.e., d(q) == d₀), instead of a soft "spring" force; if
-the distance constraint has a finite stiffness, then no kinematic constraint
-is imposed based on the distance constraint.
+Adds constraints for coupler, distance, ball, weld, and tendon constraints. For
+a distance or tendon constraint with infinite stiffness, it is implemented here
+as a hard kinematic constraint (i.e., d(q) == d₀, or lₗ ≤ aᵀq + offset ≤ lᵤ for
+a tendon; see MultibodyPlant::AddTendonConstraint()), instead of a soft
+"spring" force; if the constraint has a finite stiffness, then no kinematic
+constraint is imposed based on it. Each weld constraint is imposed as a
+PositionConstraint plus an OrientationVectorConstraint, which together require
+the two welded frames to coincide. A constraint that is inactive in
+`plant_context` (see MultibodyPlant::SetConstraintActiveStatus()) is not
+imposed; without a `plant_context`, every constraint is imposed.
+
+Weld and ball constraints are imposed within a small tolerance rather than
+exactly: each coordinate of a weld's or ball's position error is kept within
+±`position_tolerance` meters, and each component of a weld's orientation error
+(an Euler vector; see OrientationVectorConstraint) within ±`angle_tolerance`
+radians. If `angle_tolerance` is not given, it is the same number as
+`position_tolerance`, which treats 1 meter as the characteristic length of the
+model, as is reasonable for robots. Some of these equations are always
+redundant (for example, a weld that closes a planar loop always satisfies three
+of its six), and solvers handle redundant inequalities much better than
+redundant equalities; IPOPT, for one, refuses any problem with more equality
+constraints than unknowns. The default tolerance is smaller than the default
+feasibility tolerances of IPOPT, NLopt, and SNOPT, so the constraints are still
+met as well as those solvers promise, though a solver may meet an exact
+equality more precisely. Zero tolerances impose these constraints exactly. A
+distance constraint is a single equation that is never redundant in this way,
+so it is always imposed exactly.
 
 @see AddUnitQuaternionConstraintOnPlant() for the unit quaternion constraints.
 
@@ -30,14 +57,18 @@ is imposed based on the distance constraint.
 supported by this method.
 @throws std::exception if `prog` is nullptr.
 @throws std::exception if `plant_context` is nullptr and one of the
-MultibodyPlant constraints requires it. (unit quaternion constraints and coupler
+MultibodyPlant constraints requires it. (unit quaternion, coupler, and tendon
 constraints do not).
+@throws std::exception if `position_tolerance` or `angle_tolerance` is negative
+or NaN.
 */
 std::vector<solvers::Binding<solvers::Constraint>> AddMultibodyPlantConstraints(
     const std::shared_ptr<const MultibodyPlant<double>>& plant,
     const solvers::VectorXDecisionVariable& q,
     solvers::MathematicalProgram* prog,
-    systems::Context<double>* plant_context = nullptr);
+    systems::Context<double>* plant_context = nullptr,
+    double position_tolerance = 1e-8,
+    std::optional<double> angle_tolerance = std::nullopt);
 
 }  // namespace multibody
 }  // namespace drake

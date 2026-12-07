@@ -133,6 +133,11 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
             py::arg("frameAbar"), py::arg("R_AbarA"), py::arg("frameBbar"),
             py::arg("R_BbarB"), py::arg("theta_bound"),
             cls_doc.AddOrientationConstraint.doc)
+        .def("AddOrientationVectorConstraint",
+            &Class::AddOrientationVectorConstraint, py::arg("frameAbar"),
+            py::arg("R_AbarA"), py::arg("frameBbar"), py::arg("R_BbarB"),
+            py::arg("angle_tolerance"),
+            cls_doc.AddOrientationVectorConstraint.doc)
         .def("AddOrientationCost", &Class::AddOrientationCost,
             py::arg("frameAbar"), py::arg("R_AbarA"), py::arg("frameBbar"),
             py::arg("R_BbarB"), py::arg("c"), cls_doc.AddOrientationCost.doc)
@@ -192,13 +197,16 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
       "AddMultibodyPlantConstraints",
       [](py::object plant, const solvers::VectorXDecisionVariable& q,
           solvers::MathematicalProgram* prog,
-          systems::Context<double>* plant_context) {
+          systems::Context<double>* plant_context, double position_tolerance,
+          std::optional<double> angle_tolerance) {
         return AddMultibodyPlantConstraints(
             make_shared_ptr_from_py_object<MultibodyPlant<double>>(plant), q,
-            prog, plant_context);
+            prog, plant_context, position_tolerance, angle_tolerance);
       },
       py::arg("plant"), py::arg("q"), py::arg("prog"),
       py::arg("plant_context") = py::none(),
+      py::arg("position_tolerance") = 1e-8,
+      py::arg("angle_tolerance") = py::none(),
       doc.AddMultibodyPlantConstraints.doc);
 
   {

@@ -2,7 +2,7 @@
 
 #include <utility>
 
-#include "drake/multibody/inverse_kinematics/orientation_constraint.h"
+#include "drake/multibody/inverse_kinematics/orientation_vector_constraint.h"
 #include "drake/multibody/inverse_kinematics/point_to_point_distance_constraint.h"
 #include "drake/multibody/inverse_kinematics/position_constraint.h"
 #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
@@ -48,31 +48,44 @@ void AddPlantLifetimeToBinding(
 std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
     const std::shared_ptr<const MultibodyPlant<double>>& plant,
     const solvers::VectorXDecisionVariable& q,
-    solvers::MathematicalProgram* prog,
-    systems::Context<double>* plant_context) {
+    solvers::MathematicalProgram* prog, systems::Context<double>* plant_context,
+    double position_tolerance, std::optional<double> angle_tolerance_in) {
   DRAKE_THROW_UNLESS(plant != nullptr);
   DRAKE_THROW_UNLESS(prog != nullptr);
+  DRAKE_THROW_UNLESS(position_tolerance >= 0);
+  // By default, assume a characteristic length of 1 meter.
+  const double angle_tolerance =
+      angle_tolerance_in.value_or(position_tolerance);
+  DRAKE_THROW_UNLESS(angle_tolerance >= 0);
+  const Eigen::Vector3d position_slack =
+      Eigen::Vector3d::Constant(position_tolerance);
   const MultibodyPlant<double>& plant_ref = *plant;
   if (plant_context) {
     plant_ref.ValidateContext(*plant_context);
   }
-  // AddMultibodyPlantConstraints only supports coupler, ball, distance, and
-  // weld.
+  // AddMultibodyPlantConstraints only supports coupler, ball, distance, weld,
+  // and tendon.
   int num_supported_constraints =
       plant_ref.num_coupler_constraints() + plant_ref.num_ball_constraints() +
-      plant_ref.num_distance_constraints() + plant_ref.num_weld_constraints();
+      plant_ref.num_distance_constraints() + plant_ref.num_weld_constraints() +
+      plant_ref.num_tendon_constraints();
   if (num_supported_constraints != plant_ref.num_constraints()) {
     // TODO(russt): It would be better to say something specific about the
     // unidentified constraint here, but the constraint API for MultibodyPlant
     // does not have that surface area (yet).
     throw std::runtime_error(fmt::format(
-        "plant.num_constraints() = {}, but only AddMultibodyPlantConstraints() "
+        "plant.num_constraints() = {}, but AddMultibodyPlantConstraints() "
         "only captured {} of them. This method currently supports Coupler, "
-        "Distance, Ball, and Weld multibody constraints. If you're seeing "
-        "this, MultibodyPlant must have gained a new constraint type that is "
-        "not supported here yet (but likely should be)",
+        "Distance, Ball, Weld, and Tendon multibody constraints. If you're "
+        "seeing this, MultibodyPlant must have gained a new constraint type "
+        "that is not supported here yet (but likely should be)",
         plant_ref.num_constraints(), num_supported_constraints));
   }
+  // Without a context, every constraint is considered active.
+  auto is_active = [&plant_ref, plant_context](MultibodyConstraintId id) {
+    return plant_context == nullptr ||
+           plant_ref.GetConstraintActiveStatus(*plant_context, id);
+  };
   std::vector<Binding<Constraint>> bindings;
 
   // Joint limits.
@@ -127,8 +140,13 @@ std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
             .evaluator()
             ->set_description(fmt::format(
                 "Unit quaternion constraint for joint {}", joint.name()));
-        prog->SetInitialGuess(q.segment<kSize>(start),
-                              Eigen::Vector4d{1, 0, 0, 0});
+        // Start from the context's orientation, if there is one.
+        Eigen::Vector4d quat{1, 0, 0, 0};
+        if (plant_context &&
+            current_positions.segment<kSize>(start).norm() > 0) {
+          quat = current_positions.segment<kSize>(start).normalized();
+        }
+        prog->SetInitialGuess(q.segment<kSize>(start), quat);
       }
     }
   }
@@ -137,6 +155,9 @@ std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
       ->set_description("Joint limits");
 
   for (const auto& [id, spec] : plant_ref.get_coupler_constraint_specs()) {
+    if (!is_active(id)) {
+      continue;
+    }
     const int q0_index =
         plant_ref.get_joint(spec.joint0_index).position_start();
     const int q1_index =
@@ -156,7 +177,7 @@ std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
          plant_ref.GetDistanceConstraintParams(*plant_context)) {
       // We only add the distance constraint if the stiffness is infinite (hence
       // a hard constraint).
-      if (std::isfinite(params.stiffness())) {
+      if (std::isfinite(params.stiffness()) || !is_active(id)) {
         continue;
       }
       // d(q) == d₀.
@@ -176,15 +197,24 @@ std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
       AddPlantLifetimeToBinding(plant, &bindings.back());
     }
   }
+  // Each position constraint below bounds the position of Q relative to P
+  // (expressed in A) rather than to A's origin, so that its bounds are
+  // ±position_slack wherever P is. Bounds of p_AP ± position_slack would be
+  // numbers of the size of p_AP, and some solvers loosen bounds in proportion
+  // to their size (IPOPT relaxes each bound by 1e-8⋅max(1, |bound|) by
+  // default).
   for (const auto& [id, spec] : plant_ref.get_ball_constraint_specs()) {
     DRAKE_THROW_UNLESS(plant_context != nullptr);
+    if (!is_active(id)) {
+      continue;
+    }
     bindings
         .emplace_back(prog->AddConstraint(
             std::make_shared<PositionConstraint>(
                 &plant_ref, plant_ref.get_body(spec.body_A).body_frame(),
-                spec.p_AP, spec.p_AP,
-                plant_ref.get_body(spec.body_B).body_frame(), *spec.p_BQ,
-                plant_context),
+                math::RigidTransformd(spec.p_AP), -position_slack,
+                position_slack, plant_ref.get_body(spec.body_B).body_frame(),
+                *spec.p_BQ, plant_context),
             q))
         .evaluator()
         ->set_description(
@@ -194,13 +224,15 @@ std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
   }
   for (const auto& [id, spec] : plant_ref.get_weld_constraint_specs()) {
     DRAKE_THROW_UNLESS(plant_context != nullptr);
-    // TODO(russt): Consider implementing a WeldConstraint.
+    if (!is_active(id)) {
+      continue;
+    }
     bindings
         .emplace_back(prog->AddConstraint(
             std::make_shared<PositionConstraint>(
                 &plant_ref, plant_ref.get_body(spec.body_A).body_frame(),
-                spec.X_AP.translation(), spec.X_AP.translation(),
-                plant_ref.get_body(spec.body_B).body_frame(),
+                math::RigidTransformd(spec.X_AP.translation()), -position_slack,
+                position_slack, plant_ref.get_body(spec.body_B).body_frame(),
                 spec.X_BQ.translation(), plant_context),
             q))
         .evaluator()
@@ -210,17 +242,38 @@ std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
     AddPlantLifetimeToBinding(plant, &bindings.back());
     bindings
         .emplace_back(prog->AddConstraint(
-            std::make_shared<OrientationConstraint>(
+            std::make_shared<OrientationVectorConstraint>(
                 &plant_ref, plant_ref.get_body(spec.body_A).body_frame(),
                 spec.X_AP.rotation(),
                 plant_ref.get_body(spec.body_B).body_frame(),
-                spec.X_BQ.rotation(), 0.0, plant_context),
+                spec.X_BQ.rotation(), angle_tolerance, plant_context),
             q))
         .evaluator()
         ->set_description(fmt::format(
             "Weld orientation constraint between body {} and body {}",
             spec.body_A, spec.body_B));
     AddPlantLifetimeToBinding(plant, &bindings.back());
+  }
+  for (const auto& [id, spec] : plant_ref.get_tendon_constraint_specs()) {
+    // As with distance constraints, we only add the tendon constraint if the
+    // stiffness is infinite (hence a hard constraint).
+    if (std::isfinite(spec.stiffness) || !is_active(id)) {
+      continue;
+    }
+    // lₗ ≤ aᵀq + offset ≤ lᵤ, where q holds the positions of the tendon's
+    // (single-dof) joints.
+    const int num_joints = std::ssize(spec.joints);
+    solvers::VectorXDecisionVariable q_tendon(num_joints);
+    for (int i = 0; i < num_joints; ++i) {
+      q_tendon[i] = q[plant_ref.get_joint(spec.joints[i]).position_start()];
+    }
+    bindings
+        .emplace_back(prog->AddLinearConstraint(
+            Eigen::Map<const Eigen::RowVectorXd>(spec.a.data(), num_joints),
+            spec.lower_limit - spec.offset, spec.upper_limit - spec.offset,
+            q_tendon))
+        .evaluator()
+        ->set_description(fmt::format("Tendon constraint {}", id));
   }
   return bindings;
 }
