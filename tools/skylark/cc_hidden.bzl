@@ -7,12 +7,15 @@ load(
     "LIBPNG_LOCAL_DEFINES",
 )
 
-# cc_static_hidden_library is a cc_library rule that recompiles the libraries
-# listed in its `deps` adding `copts = ["-fvisibilty=hidden"]` and using only
-# static linking.
+# cc_transitioned_external_library is a cc_library transition that recompiles
+# the libraries listed in its `deps` using only static linking and adding
+# drake-specific flags, including `copts = ["-fvisibilty=hidden"]` and other
+# library-specific flags.
 #
 # This is useful when linking third-party C libraries into libdrake.so when we
-# don't control the BUILD files (so can't directly set copts or linkstatic).
+# don't control the BUILD files (so can't directly set copts or linkstatic). The
+# same set of flags is added to all third-party libraries with this rule to
+# avoid fracturing the build graph.
 _builder = with_cfg(cc_library)
 _builder.extend(
     "copt",
@@ -29,10 +32,10 @@ _LABEL_FLAGS = LIBPNG_LABEL_FLAGS
     for label, value in _LABEL_FLAGS.items()
 ]
 
-_cc_static_hidden_library_impl, _ = _builder.build()
+_cc_transitioned_external_library_impl, _ = _builder.build()
 
-def cc_static_hidden_library(name, **kwargs):
-    _cc_static_hidden_library_impl(
+def cc_transitioned_external_library(name, **kwargs):
+    _cc_transitioned_external_library_impl(
         name = name,
         local_defines = LIBPNG_LOCAL_DEFINES,
         **kwargs
