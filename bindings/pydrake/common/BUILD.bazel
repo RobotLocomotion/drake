@@ -93,6 +93,7 @@ drake_pybind_library(
     py_srcs = [
         "_common_extra.py",
         "_eigen_geometry_extra.py",
+        "_symbolic_array.py",
         "_value_extra.py",
         "all.py",
         "compatibility.py",
