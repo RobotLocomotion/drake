@@ -102,3 +102,22 @@ def from_sympy(
 # https://docs.python.org/3/tutorial/modules.html for details.) The way to
 # designate something as a package is to define its `__path__` attribute.
 __path__ = [sys.modules["pydrake"].__path__[0] + "/symbolic"]
+
+
+# Pickles saved before ExpressionKind was renumbered hold the old values (Var
+# was 0x7FF1, Atan was 0x7FFF, and Atan2 was 0xFFF1), and unpickling calls
+# `ExpressionKind(old_value)`. Map the old values to the current members.
+# TODO(rpoyner-tri) Remove this on 2027-04-01.
+def _expression_kind_missing(cls, value):
+    if not isinstance(value, int):
+        return None
+    kinds = sorted((k for k in cls if k != cls.Constant), key=lambda k: k.value)
+    num_in_first_run = 0x7FFF - 0x7FF1 + 1  # Var through Atan.
+    if 0x7FF1 <= value <= 0x7FFF:
+        return kinds[value - 0x7FF1]
+    if 0xFFF1 <= value <= 0xFFFF:
+        return kinds[num_in_first_run + value - 0xFFF1]
+    return None
+
+
+ExpressionKind._missing_ = classmethod(_expression_kind_missing)

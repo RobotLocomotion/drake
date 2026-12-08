@@ -7,6 +7,7 @@ import warnings
 import numpy as np
 
 import pydrake.common
+from pydrake.common import _binder
 from pydrake.common.containers import EqualToDict
 from pydrake.common.deprecation import install_numpy_warning_filters
 from pydrake.common.test_utilities import numpy_compare
@@ -1047,6 +1048,27 @@ class TestSymbolicExpression(unittest.TestCase):
                 assert_pickle(
                     test=self, obj=expr, value_to_compare=lambda x: repr(x)
                 )
+
+    @unittest.skipIf(_binder == "pybind11", "Enums are not Python enums")
+    def test_unpickle_legacy_expression_kinds(self):
+        kinds = sorted(
+            (k for k in sym.ExpressionKind if k != sym.ExpressionKind.Constant),
+            key=lambda k: k.value,
+        )
+        for i, kind in enumerate(kinds):
+            legacy_value = 0x7FF1 + i if i < 15 else 0xFFF1 + i - 15
+            with self.subTest(kind=kind):
+                self.assertIs(sym.ExpressionKind(legacy_value), kind)
+
+        # An old pickle of `x + y` stored Add as the 16-bit integer 0x7FF2.
+        current = pickle.dumps(x + y, protocol=2)
+        add = sym.ExpressionKind.Add.value
+        old_pickle = current.replace(
+            b"J" + add.to_bytes(4, "little"),
+            b"M" + (0x7FF2).to_bytes(2, "little"),
+        )
+        self.assertNotEqual(old_pickle, current)
+        self.assertTrue(pickle.loads(old_pickle).EqualTo(x + y))
 
 
 class TestSymbolicFormula(unittest.TestCase):
