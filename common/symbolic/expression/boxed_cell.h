@@ -102,7 +102,7 @@ When the BoxedCell kind is a Constant, then its `value_` directly holds the
 constant value. As bits, an IEEE754 64-bit double looks like
  SEEEEEEE EEEEMMMM MMMMMMMM MMMMMMMM MMMMMMMM MMMMMMMM MMMMMMMM MMMMMMMM
 where S is the sign bit, E are the 11 exponent bits, and M are the 52 mantissa
-bits.
+bits. The most-significant mantissa bit is the "quiet" bit; we'll call it Q.
 
 When the E bits are all 1's, then the floating-point value is non-finite:
 - If M are all zero, then the value is ±infinity (based on the sign bit).
@@ -110,82 +110,44 @@ When the E bits are all 1's, then the floating-point value is non-finite:
 
 Because Expression does not allow NaN values as a Constant (instead, there is a
 cell type ExpressionNaN), we have the opportunity to re-purpose the meaning of
-the NaN bit pattern as:
- x1111111 1111xxxx PPPPPPPP PPPPPPPP PPPPPPPP PPPPPPPP PPPPPPPP PPPPPPPP
-where P is a 48-bit pointer value. Because the pointer cannot be null, we know
-for sure that the value will be not mistaken for an infinity.
+the NaN bit pattern. We use only _quiet_ NaNs (Q == 1), because arithmetic on a
+signaling NaN (including the speculative arithmetic described above) raises the
+floating-point "invalid" exception flag. That flag is sticky; callers who check
+it (e.g., NumPy, after a ufunc loop) would see spurious errors. Operations on a
+quiet NaN do not raise the flag.
 
-Note that x86_64 pointers only have 48 significant bits; see
+The layout of a non-Constant is:
+ x1111111 1111QKKK KKKKPPPP PPPPPPPP PPPPPPPP PPPPPPPP PPPPPPPP PPPPPPPP
+where Q is always 1, K are 7 bits of ExpressionKind code, and P is a 44-bit
+pointer value. Because the pointer cannot be null, we know for sure that the
+value will be not mistaken for an infinity (which has Q == 0 and M all zero).
+
+The pointer to an ExpressionCell is at least 8-byte aligned (so its lower 3 bits
+are zero), and x86_64 pointers only have 48 significant bits (47 for user space
+addresses); see
  https://en.wikipedia.org/wiki/X86-64#Architectural_features
 or
  https://www.amd.com/system/files/TechDocs/24593.pdf
 for details. The same is true of the nominal AArch64 virtual addresses used on
 macOS (running `sysctl machdep.virtual_address_size` reports 47 on Apple M1),
 and we don't expect to ever compile with "pointer authentication" (i.e., "PAC")
-enabled. (PAC lays claim to the upper bits of the pointer).
+enabled. (PAC lays claim to the upper bits of the pointer.) Therefore, we store
+`pointer >> 3` in the lowest 44 bits.
 
-With more tricks, we can also store the 16-bit ExpressionKind inline:
- KKKKKKKK KKKKKKKK PPPPPPPP PPPPPPPP PPPPPPPP PPPPPPPP PPPPPPPP PPPPPPPP
-as long as the definition of ExpressionKind has the NaN bits set:
- x1111111 1111xxxx
-Indeed, we've set up ExpressionKind in just such a way. The upper 16 bits are
-called the "pointer tag" or just "tag".
+The upper 20 bits (sign, exponent, Q, and K) are called the "tag". A tag
+identifies a non-Constant when the exponent bits and Q are all 1's:
+ -1111111 11111xxx xxxx
+(the sign bit can be anything). Any other tag means the value is a Constant
+(finite or infinite). That is a single mask-and-compare, and because
+is_kind<kind>() compares the full tag against a compile-time constant, no
+dereference of the pointer is needed to determine the kind.
 
-We have one final trick up our sleeve. Recall what an infinity looks like:
- S1111111 11110000 00000000 00000000 00000000 00000000 00000000 00000000
-When Expression holds infinity, we need to have e.get_kind() == Constant.
-We _could_ check all 64 bits for this pattern, but the x86_64 instruction for
-that requires copying it into an xmm register, whereas Expressions are usually
-manipulated within integer registers (the SystemV ABI passes them as pointers,
-not in xmm registers). Instead, we'll make an invariant that no ExpressionKind
-tag value is ever
- x1111111 11110000
-which means that e.get_kind() can be fully determined by looking only at the 16
-tag bits, not all 64 bits.
-
-Specifically, if the exponent has a zero bit anywhere ...
- -------- --------
-    tag_bits()
- -------- --------
- x0xxxxxx xxxxxxxx
- xx0xxxxx xxxxxxxx
- xxx0xxxx xxxxxxxx
- xxxx0xxx xxxxxxxx
- xxxxx0xx xxxxxxxx
- xxxxxx0x xxxxxxxx
- xxxxxxx0 xxxxxxxx
- xxxxxxxx 0xxxxxxx
- xxxxxxxx x0xxxxxx
- xxxxxxxx xx0xxxxx
- xxxxxxxx xxx0xxxx
-... then the get_kind() is Constant (and finite).
-
-Otherwise, if the lower four bits of the tag are all zero ...
- xxxxxxxx xxxx0000
-... then the get_kind() is Constant (and infinite). Note that in this case
-the exponent will necessarily have been all 1s ...
- x1111111 11110000
-... but we don't need to check for that in the matching predicate, the zero
-nibble is sufficient on its own. (This is actually a meaningful speed-up!)
-
-Otherwise, the get_kind() is exactly the tag bits (and isn't Constant) ...
- KKKKKKKK KKKKKKKK
-... keeping in mind that the middle bits are necessarily all 1s ...
- K1111111 1111KKKK
-... but we don't need to check for that in the matching predicate.
-
-Note that with this bit layout, we have used ~27 of the 31 available kinds
-that fit within this design. In case we ever need more than 31, note that
-the lower 3 bits of the pointer are always zero (because heap allocations
-always happen on >= 8 bytes boundaries), so we could store more tag bits in
-the lower 48-bit "pointer" value, either in the low-order bits directly, or
-by right-shifting the pointer to make more room at the top.
-
-A final note: the high-order bit of a NaN's mantissa is the "quiet" bit.
-When set to 0, the value is a "signaling NaN" and in theory might raise a
-floating-point trap when operated on. In practice, our supported platforms
-ignore the signaling vs quiet distinction, so we haven't bothered trying
-to keep it set to 1. */
+The 7-bit K code is derived from the numeric value of ExpressionKind (which is
+a 16-bit value with its low nibble nonzero and its sign bit possibly set) as
+ K = (kind & 0x000F) | ((kind >> 11) & 0x0010)
+which gives codes in [1, 31]. The K field has room for 127 nonzero codes, so
+supporting more than 31 kinds would need a new mapping.
+ */
 class BoxedCell {
  public:
   /* Default constructor constructs zero. */
@@ -247,24 +209,14 @@ class BoxedCell {
 
   /* Returns the contained ExpressionKind. */
   [[nodiscard]] ExpressionKind get_kind() const {
-    const std::uint16_t tag = tag_bits();
-    // When the floating-point exponent is all 1's, then the floating-point
-    // value is non-finite: either ±infinity, or NaN (which in our case is a
-    // tagged pointer). When the exponent is something _other than_ all 1's,
-    // then the floating-point value is finite, i.e., a Constant.
-    constexpr std::uint16_t non_finite_mask = 0x7FF0;
-    if ((tag & non_finite_mask) != non_finite_mask) {
+    const std::uint32_t tag = tag_bits();
+    // A non-Constant has exponent bits and Q all set to 1. Anything else is a
+    // finite value or an infinity (which has Q == 0), i.e., a Constant.
+    if ((tag & kTaggedMask) != kTaggedMask) {
       return ExpressionKind::Constant;
     }
-    // To distinguish ±infinity, it's sufficient to check the lower four bits.
-    // The ExpressionKind tagging constants were carefully assigned to never
-    // use a zero there.
-    constexpr std::uint16_t infinity_mask = 0x000F;
-    if ((tag & infinity_mask) == 0) {
-      return ExpressionKind::Constant;
-    }
-    // We're a NaN (i.e., a tagged pointer). Our tag is the ExpressionKind.
-    return static_cast<ExpressionKind>(tag);
+    // We're a quiet NaN (i.e., a tagged pointer). Decode the kind.
+    return DecodeKind(tag & kKindCodeMask);
   }
 
   /* Returns true iff get_kind() == ExpressionKind::Constant. */
@@ -275,7 +227,7 @@ class BoxedCell {
   template <ExpressionKind kind>
   [[nodiscard]] bool is_kind() const {
     static_assert(kind != ExpressionKind::Constant);
-    return tag_bits() == static_cast<std::uint16_t>(kind);
+    return tag_bits() == (kTaggedMask | EncodeKind(kind));
   }
 
   /* Returns the Constant value.
@@ -309,7 +261,7 @@ class BoxedCell {
     DRAKE_ASSERT(!is_constant());
     // Convert the bit pattern back to the `owned` pointer.
     // https://en.cppreference.com/w/cpp/language/reinterpret_cast (case 3)
-    return *reinterpret_cast<ExpressionCell*>(pointer_bits());
+    return *reinterpret_cast<ExpressionCell*>(pointer_bits() << 3);
   }
 
   /* Sets this to point at the given cell_to_share, incrementing its use_count.
@@ -331,26 +283,51 @@ class BoxedCell {
   beforehand and also deletes the cell in case the use_count reached zero. */
   void Release() noexcept;
 
+  /* The tag bits (sign, exponent, Q) that identify a non-Constant, once
+  shifted down to the 20-bit tag (ignoring the sign). */
+  static constexpr std::uint32_t kTaggedMask = 0x7FF80;
+
+  /* The bits of the tag that hold the kind code. */
+  static constexpr std::uint32_t kKindCodeMask = 0x7F;
+
+  /* The number of bits below the tag. */
+  static constexpr int kTagShift = 44;
+
+  /* Maps an ExpressionKind to its code (in the K bits of the tag). */
+  static constexpr std::uint32_t EncodeKind(ExpressionKind kind) {
+    const auto k = static_cast<std::uint32_t>(kind);
+    return (k & 0x000F) | ((k >> 11) & 0x0010);
+  }
+
+  /* The inverse of EncodeKind(). */
+  static constexpr ExpressionKind DecodeKind(std::uint32_t code) {
+    return static_cast<ExpressionKind>(0x7FF0 | (code & 0x000F) |
+                                       ((code & 0x0010) << 11));
+  }
+
   /* Returns our value_ as an unsigned integer. If this is not a Constant, then
-  the upper 16 bits are the kind and the lower 48 bits are the pointer to the
-  shared ExpressionCell. Refer to the BoxedCell class overview comment for
-  additional details. */
-  std::uintptr_t value_bits() const {
-    std::uintptr_t result;
+  the upper 20 bits are the tag (which includes the kind) and the lower 44 bits
+  are the pointer to the shared ExpressionCell, shifted right by 3. Refer to the
+  BoxedCell class overview comment for additional details. */
+  std::uint64_t value_bits() const {
+    std::uint64_t result;
     std::memcpy(&result, &value_, sizeof(result));
     return result;
   }
 
   /* Returns the tag portion of our value_. If this is not a Constant, then the
-  result will be our ExpressionKind. Refer to the BoxedCell class overview
-  comment for additional details. */
-  std::uint16_t tag_bits() const { return value_bits() >> 48; }
+  result will have kTaggedMask set and also encode our ExpressionKind. Refer to
+  the BoxedCell class overview comment for additional details. */
+  std::uint32_t tag_bits() const {
+    // The sign bit is irrelevant; it is always zero for a non-Constant.
+    return static_cast<std::uint32_t>(value_bits() >> kTagShift) & 0x7FFFF;
+  }
 
-  /* Returns the pointer portion of our value_. If this is not a Constant, then
-  the result will be the pointer to the shared ExpressionCell.  Refer to the
-  BoxedCell class overview for additional details. */
-  std::uintptr_t pointer_bits() const {
-    return value_bits() & ~(0xFFFFull << 48);
+  /* Returns the pointer portion of our value_, shifted right by 3. If this is
+  not a Constant, then the result is the shared ExpressionCell pointer shifted
+  right by 3. Refer to the BoxedCell class overview for additional details. */
+  std::uint64_t pointer_bits() const {
+    return value_bits() & ((std::uint64_t{1} << kTagShift) - 1);
   }
 
 #ifdef DRAKE_ASSERT_IS_ARMED
