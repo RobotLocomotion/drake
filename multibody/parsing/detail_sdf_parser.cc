@@ -1470,6 +1470,31 @@ bool AddMimicCouplerConstraint(
   return true;
 }
 
+// A mimic element of a joint, and the path from the joint to it (e.g.,
+// "axis/mimic").
+struct MimicElement {
+  sdf::ElementPtr node;
+  std::string path;
+};
+
+// Returns the first mimic element of the joint, if any: //joint/axis/mimic,
+// //joint/axis2/mimic, or the custom //joint/drake:mimic tag.
+std::optional<MimicElement> FindMimicElement(const sdf::Joint& joint_spec) {
+  for (int axis_index = 0; axis_index < 2; ++axis_index) {
+    const sdf::JointAxis* axis = joint_spec.Axis(axis_index);
+    if (axis != nullptr && axis->Mimic().has_value()) {
+      DRAKE_DEMAND(axis->Element() != nullptr);
+      return MimicElement{axis->Element()->GetElement("mimic"),
+                          axis_index == 0 ? "axis/mimic" : "axis2/mimic"};
+    }
+  }
+  if (joint_spec.Element()->HasElement("drake:mimic")) {
+    return MimicElement{joint_spec.Element()->GetElement("drake:mimic"),
+                        "drake:mimic"};
+  }
+  return std::nullopt;
+}
+
 // Helper method to parse SDFormat //joint/axis/mimic, //joint/axis2/mimic,
 // and the custom //joint/drake:mimic tag into coupler constraints.
 bool ParseMimicTag(const SDFormatDiagnostic& diagnostic,
@@ -3899,21 +3924,30 @@ std::vector<ModelInstanceIndex> AddModelsFromSdf(
       }
     }
 
-    // Parse mimic elements only after all joints have been added.
-    for (uint64_t joint_index = 0; joint_index < world.JointCount();
-         ++joint_index) {
-      // Get a pointer to the SDF joint, and the joint axis information.
-      const sdf::Joint& joint = *world.JointByIndex(joint_index);
-      if (!ParseMimicTag(diagnostic, joint, name_scope, workspace.plant)) {
-        return {};
-      }
-    }
-
     for (sdf::JointType joint_type : joint_types) {
       if (joint_type != sdf::JointType::FIXED) {
         std::string message =
             "Only fixed joints are permitted in world joints.";
         diagnostic.Error(world.Element(), std::move(message));
+        return {};
+      }
+    }
+
+    // A mimic needs a degree of freedom, and world joints must be fixed, so
+    // there is nothing to couple. This comes after the joint type check, so a
+    // non-fixed joint is diagnosed as such first. (The joint lives in the model
+    // instance of its child, so ParseMimicTag() couldn't find it from here
+    // anyway.)
+    for (uint64_t joint_index = 0; joint_index < world.JointCount();
+         ++joint_index) {
+      const sdf::Joint& joint = *world.JointByIndex(joint_index);
+      if (const std::optional<MimicElement> mimic = FindMimicElement(joint)) {
+        diagnostic.Error(
+            mimic->node,
+            fmt::format("Joint '{}' has a {} element, but mimic is not "
+                        "supported on world joints, which must be fixed and "
+                        "so have no degrees of freedom.",
+                        joint.Name(), mimic->path));
         return {};
       }
     }
