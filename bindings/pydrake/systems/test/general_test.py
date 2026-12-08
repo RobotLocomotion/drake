@@ -6,11 +6,11 @@ import unittest
 import numpy as np
 
 from pydrake.autodiffutils import AutoDiffXd
-from pydrake.common import RandomGenerator
+from pydrake.common import _binder, RandomGenerator
 from pydrake.common.test_utilities import numpy_compare
 from pydrake.common.value import AbstractValue, Value
 from pydrake.examples import PendulumPlant, RimlessWheel
-from pydrake.symbolic import Expression
+from pydrake.symbolic import Expression, as_symbolic_array
 from pydrake.systems.analysis import (
     GetIntegrationSchemes,
     IntegratorBase,
@@ -862,28 +862,36 @@ class TestGeneral(unittest.TestCase):
         context = system.CreateDefaultContext()
         input_port = system.get_input_port(0)
 
+        if T is Expression and _binder == "nanobind":
+            expected_type = type(as_symbolic_array(np.array([Expression(0.0)])))
+        else:
+            expected_type = np.ndarray
+
+        def check_type(value):
+            self.assertEqual(type(value), expected_type)
+
         # Fix to a scalar.
         input_port.FixValue(context, T(1.0))
         value = input_port.Eval(context)
-        self.assertEqual(type(value), np.ndarray)
+        check_type(value)
         numpy_compare.assert_equal(value, np.array([T(1.0)]))
 
         # Fix to an ndarray.
         input_port.FixValue(context, np.array([T(2.0)]))
         value = input_port.Eval(context)
-        self.assertEqual(type(value), np.ndarray)
+        check_type(value)
         numpy_compare.assert_equal(value, np.array([T(2.0)]))
 
         # Fix to a BasicVector.
         input_port.FixValue(context, BasicVector_[T]([3.0]))
         value = input_port.Eval(context)
-        self.assertEqual(type(value), np.ndarray)
+        check_type(value)
         numpy_compare.assert_equal(value, np.array([T(3.0)]))
 
         # Fix to a type-erased BasicVector.
         input_port.FixValue(context, Value(BasicVector_[T]([4.0])))
         value = input_port.Eval(context)
-        self.assertEqual(type(value), np.ndarray)
+        check_type(value)
         numpy_compare.assert_equal(value, np.array([T(4.0)]))
 
         # Fix to wrong-sized vector.
