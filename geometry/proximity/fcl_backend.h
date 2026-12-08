@@ -53,9 +53,11 @@ namespace internal DRAKE_NO_EXPORT {
  - D4 Convex hull representation. FCL's `Convex` consumes Drake's
       PolygonSurfaceMesh face encoding directly; Coal's needs the faces
       fan-triangulated into `Triangle32`, and its constructor takes a different
-      argument list. As a consequence, Coal's face count is the number of
-      triangles rather than the number of polygons. Hence FaceData and
-      MakeFaces()/CountFaces()/MakeConvex().
+      argument list (including the face count, which for Coal is the number
+      of triangles rather than the number of polygons). Hence FaceData and
+      MakeFaces()/MakeConvex(). They are separate so that a caller can convert
+      a hull's faces once and share the result among several Convex instances
+      (e.g., scaled copies of one hull).
  - D5 Broadphase callback protocol. FCL takes a function pointer plus an opaque
       `void* cdata`; Coal takes a subclass of CollisionCallBackBase /
       DistanceCallBackBase. Drake's narrowphase callbacks keep the FCL-style
@@ -103,22 +105,14 @@ struct FclBackend {
     return face_data;
   }
 
-  /* Returns the number of faces in `faces`, which for FCL is the number of
-   polygons the mesh reported rather than anything derived from `faces` (see
-   D4). */
-  static int CountFaces(const FaceData&, int num_polygons) {
-    return num_polygons;
-  }
-
-  /* Constructs a convex hull geometry. The argument list is normalized across
-   backends; FCL infers its vertex count and does not use `num_vertices` (see
-   D4). */
+  /* Constructs a convex hull geometry from its vertices and the face data
+   produced by MakeFaces(). Any counts the library's constructor requires are
+   derived from the arguments (see D4).
+   @pre `faces` was produced by MakeFaces() and references only indices into
+        `vertices`. */
   static std::shared_ptr<Convex> MakeConvex(
       std::shared_ptr<std::vector<Vector3<double>>> vertices,
-      int /* num_vertices */, std::shared_ptr<FaceData> faces, int num_faces) {
-    return std::make_shared<Convex>(std::move(vertices), num_faces,
-                                    std::move(faces));
-  }
+      std::shared_ptr<FaceData> faces);
 
   /* Returns the name Drake uses for the given node type (see D6).
 

@@ -10,7 +10,6 @@
 #include <gtest/gtest.h>
 
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
-#include "drake/geometry/proximity/fcl_backend.h"
 #include "drake/math/rigid_transform.h"
 
 namespace drake {
@@ -37,26 +36,24 @@ namespace {
 
 GTEST_TEST(MakeCharacterizationShapeTest, Box) {
   const Box box(1, 2, 3);
-  auto fcl_geometry = MakeCharacterizationShape(box).object();
-  const auto& fcl_box =
-      dynamic_cast<CharacterizationBackend::Box&>(*fcl_geometry);
+  auto geometry = MakeCharacterizationShape(box).geometry();
+  const auto& fcl_box = dynamic_cast<CharacterizationBackend::Box&>(*geometry);
   EXPECT_EQ(fcl_box.side, box.size());
 }
 
 GTEST_TEST(MakeCharacterizationShapeTest, Capsule) {
   const Capsule capsule(0.25, 0.75);
-  auto fcl_geometry = MakeCharacterizationShape(capsule).object();
+  auto geometry = MakeCharacterizationShape(capsule).geometry();
   const auto& fcl_capsule =
-      dynamic_cast<CharacterizationBackend::Capsule&>(*fcl_geometry);
+      dynamic_cast<CharacterizationBackend::Capsule&>(*geometry);
   EXPECT_EQ(fcl_capsule.radius, capsule.radius());
   EXPECT_EQ(fcl_capsule.lz, capsule.length());
 }
 
 GTEST_TEST(MakeCharacterizationShapeTest, Convex) {
-  auto fcl_geometry =
-      MakeCharacterizationShape(Convex("ignored", 1.0)).object();
+  auto geometry = MakeCharacterizationShape(Convex("ignored", 1.0)).geometry();
   const auto& fcl_convex =
-      dynamic_cast<CharacterizationBackend::Convex&>(*fcl_geometry);
+      dynamic_cast<CharacterizationBackend::Convex&>(*geometry);
   /* The convex shape is actually a box with fixed dimensions. We won't *prove*
    it's the expected box. But we'll confirm:
      - the number of faces (6) and vertices (8)
@@ -83,36 +80,36 @@ GTEST_TEST(MakeCharacterizationShapeTest, Convex) {
 
 GTEST_TEST(MakeCharacterizationShapeTest, Cylinder) {
   const Cylinder cylinder(0.25, 0.75);
-  auto fcl_geometry = MakeCharacterizationShape(cylinder).object();
+  auto geometry = MakeCharacterizationShape(cylinder).geometry();
   const auto& fcl_cylinder =
-      dynamic_cast<CharacterizationBackend::Cylinder&>(*fcl_geometry);
+      dynamic_cast<CharacterizationBackend::Cylinder&>(*geometry);
   EXPECT_EQ(fcl_cylinder.radius, cylinder.radius());
   EXPECT_EQ(fcl_cylinder.lz, cylinder.length());
 }
 
 GTEST_TEST(MakeCharacterizationShapeTest, Ellipsoid) {
   const Ellipsoid ellipsoid(0.25, 0.75, 0.6);
-  auto fcl_geometry = MakeCharacterizationShape(ellipsoid).object();
+  auto geometry = MakeCharacterizationShape(ellipsoid).geometry();
   const auto& fcl_ellipsoid =
-      dynamic_cast<CharacterizationBackend::Ellipsoid&>(*fcl_geometry);
+      dynamic_cast<CharacterizationBackend::Ellipsoid&>(*geometry);
   EXPECT_EQ(fcl_ellipsoid.radii[0], ellipsoid.a());
   EXPECT_EQ(fcl_ellipsoid.radii[1], ellipsoid.b());
   EXPECT_EQ(fcl_ellipsoid.radii[2], ellipsoid.c());
 }
 
 GTEST_TEST(MakeCharacterizationShapeTest, HalfSpace) {
-  auto fcl_geometry = MakeCharacterizationShape(HalfSpace{}).object();
+  auto geometry = MakeCharacterizationShape(HalfSpace{}).geometry();
   const auto& fcl_half_space =
-      dynamic_cast<CharacterizationBackend::Halfspace&>(*fcl_geometry);
+      dynamic_cast<CharacterizationBackend::Halfspace&>(*geometry);
   EXPECT_EQ(fcl_half_space.n, Vector3d(0, 0, 1));
   EXPECT_EQ(fcl_half_space.d, 0);
 }
 
 GTEST_TEST(MakeCharacterizationShapeTest, Sphere) {
   const Sphere sphere(0.7);
-  auto fcl_geometry = MakeCharacterizationShape(sphere).object();
+  auto geometry = MakeCharacterizationShape(sphere).geometry();
   const auto& fcl_sphere =
-      dynamic_cast<CharacterizationBackend::Sphere&>(*fcl_geometry);
+      dynamic_cast<CharacterizationBackend::Sphere&>(*geometry);
   EXPECT_EQ(fcl_sphere.radius, sphere.radius());
 }
 

@@ -1108,7 +1108,6 @@ drake_cc_library(
         "//geometry:geometry_ids",
         "//geometry:shape_specification",
         "//math:geometric_transform",
-        "@fcl_internal//:fcl",
     ],
 )
 
@@ -1195,7 +1194,6 @@ drake_cc_library(
         "//geometry:utilities",
         "//geometry/proximity:proximity_utilities",
         "//math:geometric_transform",
-        "@fcl_internal//:fcl",
         "@googletest//:gtest_for_library",
     ],
 )
@@ -1204,7 +1202,6 @@ drake_cc_googletest(
     name = "characterization_utilities_test",
     deps = [
         ":characterization_utilities",
-        ":fcl_backend",
         "//common/test_utilities:eigen_matrix_compare",
     ],
 )

@@ -35,7 +35,8 @@ namespace internal {
 
 /* The backend whose behavior the accuracy tables in query_object.h describe.
 
- These tests exist to justify those tables, and Drake publishes one backend's
+ The characterization tests built on this harness (the *_characterize_test.cc
+ files) exist to justify those tables, and Drake publishes one backend's
  numbers -- the default's. So the harness names a backend rather than being
  templated on one: nothing would ever instantiate it twice, and a template
  parameter would leak into every callback adapter and into the shared
@@ -45,7 +46,12 @@ namespace internal {
  must be re-measured at the same time. The Invoke() overrides in the
  *_characterize_test.cc files and the MakeCharacterizationShapeTest shape-member
  checks in characterization_utilities_test.cc will stop compiling until they
- are updated -- which is the intended prompt to revisit them.  */
+ are updated -- which is the intended prompt to revisit them.
+
+ MeshIsConvexInFcl() inspects a ProximityEngine. Once the engine's backend can
+ be selected at runtime, that check must construct its engine explicitly on
+ this backend rather than on the default (which may follow the environment);
+ otherwise it could vet a different library than the one being measured.  */
 using CharacterizationBackend = FclBackend;
 
 /* The base class defining a self-contained wrapper for distance-related
@@ -256,10 +262,12 @@ class DRAKE_NO_EXPORT MakeCharacterizationShape : public ShapeReifier {
   void ImplementGeometry(const Mesh& mesh, void*) final;
   void ImplementGeometry(const Sphere& sphere, void*) final;
 
-  std::shared_ptr<typename Backend::Geometry> object() const { return object_; }
+  std::shared_ptr<typename Backend::Geometry> geometry() const {
+    return geometry_;
+  }
 
  private:
-  std::shared_ptr<typename Backend::Geometry> object_{};
+  std::shared_ptr<typename Backend::Geometry> geometry_{};
 };
 
 /* Reports if the Mesh shape is represented as a convex hull under the hood.

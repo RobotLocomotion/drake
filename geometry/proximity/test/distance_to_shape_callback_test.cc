@@ -55,6 +55,15 @@ fcl::DistanceRequestd MakeProximityEngineRequest() {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
+GTEST_TEST(BackendUtilitiesTest, TranslatedSphereAabb) {
+  const RigidTransformd X_WG(Vector3d(1.0, 2.0, 3.0));
+  const auto object = MakeBackendObject<FclBackend>(
+      Sphere(0.5), GeometryId::get_new_id(), /* is_dynamic= */ true, X_WG);
+
+  EXPECT_TRUE(CompareMatrices(object->getTranslation(), X_WG.translation()));
+  EXPECT_TRUE(CompareMatrices(object->getAABB().center(), X_WG.translation()));
+}
+
 // Tests that an unsupported geometry causes the callback to throw.
 GTEST_TEST(SignedDistanceCallbackTests, ExpressionUnsupported) {
   // Add two geometries that can't be queried.

@@ -277,13 +277,13 @@ MakeCharacterizationShape::MakeCharacterizationShape(const Shape& shape)
 }
 
 void MakeCharacterizationShape::ImplementGeometry(const Box& box, void*) {
-  object_ = std::make_shared<typename Backend::Box>(box.size());
+  geometry_ = std::make_shared<typename Backend::Box>(box.size());
 }
 
 void MakeCharacterizationShape::ImplementGeometry(const Capsule& capsule,
                                                   void*) {
-  object_ = std::make_shared<typename Backend::Capsule>(capsule.radius(),
-                                                        capsule.length());
+  geometry_ = std::make_shared<typename Backend::Capsule>(capsule.radius(),
+                                                          capsule.length());
 }
 
 void MakeCharacterizationShape::ImplementGeometry(const Convex&, void*) {
@@ -327,25 +327,24 @@ void MakeCharacterizationShape::ImplementGeometry(const Convex&, void*) {
 
   auto backend_faces =
       std::make_shared<typename Backend::FaceData>(Backend::MakeFaces(*faces));
-  const int num_faces = Backend::CountFaces(*backend_faces, 6);
-  object_ = Backend::MakeConvex(vertices, ssize(*vertices),
-                                std::move(backend_faces), num_faces);
+  geometry_ = Backend::MakeConvex(vertices, std::move(backend_faces));
 }
 
 void MakeCharacterizationShape::ImplementGeometry(const Cylinder& cylinder,
                                                   void*) {
-  object_ = std::make_shared<typename Backend::Cylinder>(cylinder.radius(),
-                                                         cylinder.length());
+  geometry_ = std::make_shared<typename Backend::Cylinder>(cylinder.radius(),
+                                                           cylinder.length());
 }
 
 void MakeCharacterizationShape::ImplementGeometry(const Ellipsoid& ellipsoid,
                                                   void*) {
-  object_ = std::make_shared<typename Backend::Ellipsoid>(
+  geometry_ = std::make_shared<typename Backend::Ellipsoid>(
       ellipsoid.a(), ellipsoid.b(), ellipsoid.c());
 }
 
 void MakeCharacterizationShape::ImplementGeometry(const HalfSpace&, void*) {
-  object_ = std::make_shared<typename Backend::Halfspace>(Vector3d{0, 0, 1}, 0);
+  geometry_ =
+      std::make_shared<typename Backend::Halfspace>(Vector3d{0, 0, 1}, 0);
 }
 
 void MakeCharacterizationShape::ImplementGeometry(const Mesh&, void*) {
@@ -361,7 +360,7 @@ void MakeCharacterizationShape::ImplementGeometry(const Mesh&, void*) {
 }
 
 void MakeCharacterizationShape::ImplementGeometry(const Sphere& sphere, void*) {
-  object_ = std::make_shared<typename Backend::Sphere>(sphere.radius());
+  geometry_ = std::make_shared<typename Backend::Sphere>(sphere.radius());
 }
 
 /* Allow a sneak peek into ProximityEngine's inner workings so we can detect
@@ -531,11 +530,11 @@ void CharacterizeResultTest<T>::RunCharacterization(
     const QueryInstance& query, const Shape& shape_A, const Shape& shape_B,
     const vector<Configuration<T>>& configs, bool is_symmetric) {
   typename Backend::Object object_A =
-      MakeCharacterizationShape(shape_A).object();
+      MakeCharacterizationShape(shape_A).geometry();
   const GeometryId id_A = EncodeData(&object_A);
 
   typename Backend::Object object_B =
-      MakeCharacterizationShape(shape_B).object();
+      MakeCharacterizationShape(shape_B).geometry();
   const GeometryId id_B = EncodeData(&object_B);
 
   const auto& X_WAs = this->X_WAs();

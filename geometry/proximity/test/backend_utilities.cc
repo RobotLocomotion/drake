@@ -24,9 +24,7 @@ std::shared_ptr<typename Backend::Convex> MakeConvex(const Convex& convex) {
   }
   auto faces = std::make_shared<typename Backend::FaceData>(
       Backend::MakeFaces(hull.face_data()));
-  const int num_faces = Backend::CountFaces(*faces, hull.num_elements());
-  return Backend::MakeConvex(std::move(vertices), hull.num_vertices(),
-                             std::move(faces), num_faces);
+  return Backend::MakeConvex(std::move(vertices), std::move(faces));
 }
 
 }  // namespace
@@ -70,6 +68,8 @@ std::unique_ptr<typename Backend::Object> MakeBackendObject(
   auto object = std::make_unique<typename Backend::Object>(geometry);
   EncodedData(id, is_dynamic).write_to<Backend>(object.get());
   object->setTransform(Backend::ToTransform(X_WG));
+  // setTransform() doesn't update the cached world-space AABB.
+  object->computeAABB();
   return object;
 }
 

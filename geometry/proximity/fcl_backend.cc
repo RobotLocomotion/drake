@@ -1,10 +1,25 @@
 #include "drake/geometry/proximity/fcl_backend.h"
 
+#include <iterator>
+#include <utility>
+
 #include "drake/common/drake_assert.h"
 
 namespace drake {
 namespace geometry {
 namespace internal {
+
+std::shared_ptr<FclBackend::Convex> FclBackend::MakeConvex(
+    std::shared_ptr<std::vector<Vector3<double>>> vertices,
+    std::shared_ptr<FaceData> faces) {
+  // FCL wants the polygon count; walk the [count, v0, v1, ...] encoding.
+  int num_faces = 0;
+  for (int i = 0; i < std::ssize(*faces); i += (*faces)[i] + 1) {
+    ++num_faces;
+  }
+  return std::make_shared<Convex>(std::move(vertices), num_faces,
+                                  std::move(faces));
+}
 
 std::string_view FclBackend::NodeTypeName(NodeType node_type) {
   switch (node_type) {
