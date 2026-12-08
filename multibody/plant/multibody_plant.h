@@ -5000,47 +5000,65 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// v ≜ [v₁ ... vₙ]ᵀ (n = nv = number of generalized velocities).
   /// For readability, J𝑠_V_ABp_E is abbreviated J𝑠_E below.
   /// <pre>
-  ///   HJ𝑠_V_ABp_E ≜ [ D₁(J𝑠_V_ABp_E), ... Dₙ(J𝑠_V_ABp_E) ]   (n is nq or nv)
-  ///   Dᵢ(J𝑠_V_ABp_E) ≜ ∂(ᴱd/dt J𝑠_V_ABp_E)/∂𝑠ᵢ         (i = 1 … n)
-  ///                  = ᴱ∂(J𝑠_V_ABp_E)/∂qᵢ              when 𝑠 = q̇
-  ///                  = Σₖ ᴱ∂(J𝑠_V_ABp_E)/∂qₖ ⋅ Nₖᵢ(q)  when 𝑠 = v (k = 1 … nq)
+  ///   HJ𝑠_V_ABp_E ≜ [ D₁(J𝑠_E), ... Dₙ(J𝑠_E) ]   (n is nq or nv)      (1)
+  ///   Dᵢ(J𝑠_E) ≜ ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ         (i = 1 … n)                (2)
+  ///            = Σₖ ᴱ∂(J𝑠_E)/∂qₖ ⋅ Nₖᵢ     when 𝑠 = v (k = 1 … nq)    (3)
+  ///            = ᴱ∂(J𝑠_E)/∂qᵢ              when 𝑠 = q̇                 (4)
   /// </pre>
-  /// where q̇ = N(q)⋅v and Nₖᵢ(q) is element (k, i) of N(q) (if N(q) exists).
-  /// Dᵢ(J𝑠_V_ABp_E) is a "directional derivative" equivalent to evaluating
-  /// ᴱd/dt(J𝑠_V_ABp_E) at 𝑠ᵢ = 1 with all other speeds zero, so it exists even
-  /// where N(q) does not (e.g., at a roll-pitch-yaw gimbal lock).
-  /// The first two expressions above define HJ𝑠_V_ABp_E and Dᵢ(J𝑠_V_ABp_E).
-  /// The two that follow them relate Dᵢ(J𝑠_V_ABp_E) to the partial derivatives
-  /// ᴱ∂(J𝑠_V_ABp_E)/∂qₖ. See the @note below for why HJ is "Hessian-like".
+  /// where q̇ = N(q)⋅v and Nₖᵢ is element (k, i) of N(q) (if N(q) exists).
+  /// Dᵢ(J𝑠_E) is a "directional derivative", equivalent to evaluating
+  /// ᴱd/dt(J𝑠_E) at 𝑠ᵢ = 1 with all other speeds zero, so it exists even where
+  /// N(q) does not exist (e.g., at a roll-pitch-yaw gimbal lock).
+  /// Equations (1) and (2) above define HJ𝑠_V_ABp_E and Dᵢ(J𝑠_E), whereas
+  /// equations (3) and (4) relate Dᵢ(J𝑠_E) to the partial derivatives
+  /// ᴱ∂(J𝑠_E)/∂qₖ. See the @note below for why HJ is "Hessian-like".
   ///
-  /// HJ𝑠_V_ABp_E is related to Bp's spatial acceleration in A. When E = A
-  /// (or when frame E's orientation in A is independent of q):
+  /// Equations (3) and (4) follow from definition (2). Since J𝑠_E = J𝑠_E(q)
+  /// depends only on q, its time derivative in E is linear in q̇, and each
+  /// ᴱ∂(J𝑠_E)/∂qₖ is unaffected by a partial derivative with respect to 𝑠ᵢ:
   /// <pre>
-  ///        V_ABp = J𝑠_V_ABp 𝑠
-  /// ᴬd/dt(V_ABp) = J𝑠_V_ABp 𝑠̇ + (ᴬd/dt J𝑠_V_ABp) 𝑠
-  ///              = J𝑠_V_ABp 𝑠̇ + (Σᵢ 𝑠ᵢ Dᵢ(J𝑠_V_ABp)) 𝑠
-  ///              = J𝑠_V_ABp 𝑠̇ + 𝑠ᵀ D 𝑠  where Dᵢⱼ ≜ column j of Dᵢ(J𝑠_V_ABp)
-  ///              = J𝑠_V_ABp 𝑠̇ + 𝑠ᵀ S 𝑠  where Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ), so Sᵢⱼ = Sⱼᵢ
-  ///              = J𝑠_V_ABp 𝑠̇ + A𝑠Bias_ABp
+  /// ᴱd/dt(J𝑠_E)       = Σₖ ᴱ∂(J𝑠_E)/∂qₖ q̇ₖ             (k = 1 … nq)
+  /// ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ = Σₖ ᴱ∂(J𝑠_E)/∂qₖ ∂q̇ₖ/∂𝑠ᵢ
+  ///                   = Σₖ ᴱ∂(J𝑠_E)/∂qₖ ⋅ Nₖᵢ  when 𝑠 = v (∂q̇ₖ/∂vᵢ = Nₖᵢ)
+  ///                   = ᴱ∂(J𝑠_E)/∂qᵢ           when 𝑠 = q̇ (∂q̇/∂q̇ = identity)
   /// </pre>
+  /// Because ᴱd/dt(J𝑠_E) is linear in q̇ and q̇ is linear in 𝑠, ᴱd/dt(J𝑠_E) is
+  /// linear in 𝑠, so ᴱd/dt(J𝑠_E) = Σᵢ ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ 𝑠ᵢ. With (2), this is
+  /// <pre>
+  ///   ᴱd/dt(J𝑠_E) = Σᵢ Dᵢ(J𝑠_E) 𝑠ᵢ                                    (5)
+  /// </pre>
+  ///
+  /// HJ𝑠_V_ABp_E is related to Bp's spatial acceleration in A.
+  /// When frame E = A:
+  /// <pre>
+  ///        V_ABp = J𝑠_A 𝑠   Note: J𝑠_V_ABp_E is abbreviated J𝑠_A when E = A.
+  /// ᴬd/dt(V_ABp) = J𝑠_A 𝑠̇ + (ᴬd/dt J𝑠_A) 𝑠
+  ///              = J𝑠_A 𝑠̇ + (Σᵢ 𝑠ᵢ Dᵢ(J𝑠_A)) 𝑠   from equation (5)
+  ///              = J𝑠_A 𝑠̇ + 𝑠ᵀ D 𝑠  where Dᵢⱼ ≜ column j of Dᵢ(J𝑠_A)
+  ///              = J𝑠_A 𝑠̇ + 𝑠ᵀ S 𝑠  where Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ), so Sᵢⱼ = Sⱼᵢ
+  ///              = J𝑠_A 𝑠̇ + A𝑠Bias_ABp
+  /// </pre>
+  /// If frame E's orientation in A is independent of q, these equations also
+  /// hold with every quantity expressed in E (e.g., J𝑠_E and Dᵢ(J𝑠_E) replace
+  /// J𝑠_A and Dᵢ(J𝑠_A)), because Dᵢ(J𝑠_E) is then Dᵢ(J𝑠_A) re-expressed in E.
   /// A𝑠Bias_ABp (Bp's bias acceleration in A) is the part of ᴬd/dt(V_ABp)
   /// that is quadratic in 𝑠 (e.g., centripetal and Coriolis accelerations).
   /// For 𝑠 = v, CalcBiasSpatialAcceleration() computes it more efficiently.
   /// Sizes and definitions of the symbols used above:
   /// <pre>
-  ///   Quantity        Size       Definition
+  ///   Quantity        Size       Definition (reminder: J𝑠_E ≜ J𝑠_V_ABp_E)
   ///   𝑠               n × 1      q̇ (n = nq) or v (n = nv)
   ///   V_ABp_E         6 × 1      Bp's spatial velocity in A, expressed in E
   ///   J𝑠_V_ABp_E      6 × n      ∂(V_ABp_E)/∂𝑠, so V_ABp_E = J𝑠_V_ABp_E ⋅ 𝑠
-  ///   Dᵢ(J𝑠_V_ABp_E)  6 × n      ∂(ᴱd/dt J𝑠_V_ABp_E)/∂𝑠ᵢ   (i = 1 … n)
-  ///   HJ𝑠_V_ABp_E     n × 6 × n  [ D₁(J𝑠_V_ABp_E), ... Dₙ(J𝑠_V_ABp_E) ]
-  ///   Dᵢⱼ             6 × 1      column j of Dᵢ(J𝑠_V_ABp_E)
+  ///   Dᵢ(J𝑠_E)        6 × n      ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ   (i = 1 … n)
+  ///   HJ𝑠_V_ABp_E     n × 6 × n  [ D₁(J𝑠_E), ... Dₙ(J𝑠_E) ]
+  ///   Dᵢⱼ             6 × 1      column j of Dᵢ(J𝑠_E)
   ///   D               n × n × 6  n × n array whose (i, j) entry is Dᵢⱼ
   ///   When E = A (expressed-in frame omitted, so it is A):
-  ///   ᴬd/dt J𝑠_V_ABp  6 × n      Σᵢ 𝑠ᵢ Dᵢ(J𝑠_V_ABp)
+  ///   ᴬd/dt J𝑠_A      6 × n      Σᵢ 𝑠ᵢ Dᵢ(J𝑠_A)
   ///   S (symmetric)   n × n × 6  Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ) = ½∂²(ᴬd/dt V_ABp)/∂𝑠ᵢ∂𝑠ⱼ
   ///   𝑠ᵀ D 𝑠          6 × 1      Σᵢ Σⱼ 𝑠ᵢ Dᵢⱼ 𝑠ⱼ  (= 𝑠ᵀ S 𝑠)
-  ///   A𝑠Bias_ABp      6 × 1      (ᴬd/dt J𝑠_V_ABp) 𝑠 = 𝑠ᵀ D 𝑠 = 𝑠ᵀ S 𝑠
+  ///   A𝑠Bias_ABp      6 × 1      (ᴬd/dt J𝑠_A) 𝑠  (= 𝑠ᵀ D 𝑠 = 𝑠ᵀ S 𝑠)
   /// </pre>
   /// HJ𝑠_V_ABp_E (n × 6 × n) and D (n × n × 6) hold the same 6n² numbers in
   /// different orders.
@@ -5050,16 +5068,15 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// - Calculations using partial derivatives of J𝑠_V_ABp_E with respect to q,
   ///   e.g., Newton steps in inverse kinematics, gradients of manipulability,
   ///   trajectory-optimization constraints, and partial derivatives of the
-  ///   mass matrix or generalized forces Jᵀ F such as [(J𝑠_V_ABp_E)ᵀ F_Bp_E].
-  ///   For 𝑠 = q̇, ᴱ∂(Jq̇_V_ABp_E)/∂qᵢ = Dᵢ(Jq̇_V_ABp_E).
+  ///   mass matrix or generalized forces Jᵀ⋅F such as [(J𝑠_V_ABp_E)ᵀ F_Bp_E].
+  ///   For 𝑠 = q̇, ᴱ∂(Jq̇_V_ABp_E)/∂qᵢ = Dᵢ(Jq̇_V_ABp_E),  from equation (4).
   ///   For 𝑠 = v, ᴱ∂(Jv_V_ABp_E)/∂qₖ = Σᵢ Dᵢ(Jv_V_ABp_E) ⋅ N⁺ᵢₖ(q),
   ///   where N⁺(q) is returned by MakeQDotToVelocityMap() (valid for unit
   ///   quaternions and for roll-pitch-yaw angles away from gimbal lock).
   /// - Calculations needing partial derivatives of a Jacobian in a frame other
   ///   than A, e.g., the end-effector or body frame B used by many controllers.
-  /// - Task-space controllers use the matrix ᴬd/dt(J𝑠_V_ABp), e.g., for the
-  ///   time derivative of a null-space projector. To compute it, use E = A in
-  ///   ᴱd/dt(J𝑠_V_ABp_E) = Σᵢ Dᵢ(J𝑠_V_ABp_E) ⋅ 𝑠ᵢ.
+  /// - Task-space controllers use ᴬd/dt(J𝑠_A), e.g., for the time derivative of
+  ///   a null-space projector. To compute it, use frame E = A in equation (5).
   /// - Linearizing ᴬd/dt(V_ABp) with respect to 𝑠 (e.g., for model-predictive
   ///   control) uses ∂(ᴬd/dt V_ABp)/∂𝑠ⱼ = 2 Σᵢ 𝑠ᵢ Sᵢⱼ (E = A, j = 1 … n).
   ///   Unlike the other uses above, which need Dᵢⱼ (not Sᵢⱼ), this use needs
