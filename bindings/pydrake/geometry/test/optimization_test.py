@@ -386,7 +386,8 @@ class TestGeometryOptimization(unittest.TestCase):
         self.assertEqual(loaded.A().shape, (0, 0))
         # Like C++, an Nx0 A loads as 0x0.
         loaded = yaml_load_typed(
-            schema=mut.HPolyhedron, data="ambient_dimension: 0\nA: [[], []]"
+            schema=mut.HPolyhedron,
+            data="ambient_dimension: 0\nA: [[], []]\nb: []",
         )
         self.assertEqual(loaded.A().shape, (0, 0))
 
