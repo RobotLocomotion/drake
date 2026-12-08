@@ -261,9 +261,7 @@ if __name__ == '__main__':
     # TODO(eric.cousineau): Move this into `main()` to leverage argparse if we
     # can simplify the custom parsing logic (e.g. not have to import source
     # modules).
-    # Avoid re-executing if run under kcov; it defeats kcov's instrumentation.
-    if "--nostdout_to_stderr" not in sys.argv \
-       and 'DRAKE_KCOV_COMMAND' not in os.environ:
+    if "--nostdout_to_stderr" not in sys.argv:
         reexecute_if_unbuffered()
         # N.B. If execv is called by `reexecute_if_unbuffered`, then `main`
         # will not be called by this current process image; instead, it will be
