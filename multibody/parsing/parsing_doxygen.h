@@ -1003,8 +1003,10 @@ drake::multibody::LinearSpringDamper() as the `damping` parameter.
 Constructs a drake::geometry::Capsule of the given radius (meters) and length
 (meters), and adds it to either the visual or collision geometry of the model.
 
-SDFormat note: `drake:capsule` is proposed for deprecation; see
-[issue #14387](https://github.com/RobotLocomotion/drake/issues/14837).
+SDFormat note: `drake:capsule` is deprecated, and will be removed from Drake on
+or after 2027-04-01. Use the standard `//geometry/capsule` instead, which has
+the same `radius` and `length`. See
+[issue #14837](https://github.com/RobotLocomotion/drake/issues/14837).
 
 URDF note: Drake supports both `drake:capsule`, and a non-standard
 (non-prefixed) `capsule` tag with the same syntax and semantics.
@@ -1234,6 +1236,11 @@ link.
 Constructs a drake::geometry::Ellipsoid with the given half-axis length
 parameters `a`, `b`, and `c` (all in units of meters), and adds it to either
 the visual or collision geometry of the model.
+
+SDFormat note: `drake:ellipsoid` is deprecated, and will be removed from Drake
+on or after 2027-04-01. Use the standard `//geometry/ellipsoid` instead, giving
+the half-axis lengths `a`, `b`, and `c` as its `radii`: `<radii>a b c</radii>`.
+See [issue #14837](https://github.com/RobotLocomotion/drake/issues/14837).
 
 @subsection tag_drake_gear_ratio drake:gear_ratio
 
