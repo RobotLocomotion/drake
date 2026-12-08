@@ -144,6 +144,24 @@ struct pydrake_numpy_dtype_object_type_caster {
       }
     }
 
+    // Scalars whose `==` doesn't return bool (i.e., the symbolic scalars) get
+    // pydrake.common._symbolic_array.SymbolicArray, a numpy.ndarray subclass
+    // whose comparison operators return arrays of Formula. The user can opt
+    // out via pydrake.symbolic.set_symbolic_array_subclass_enabled.
+    if constexpr (!std::is_same_v<decltype(std::declval<PlainScalar>() ==
+                                           std::declval<PlainScalar>()),
+                      bool>) {
+      try {
+        object module = module_::import_("pydrake.common._symbolic_array");
+        if (nanobind::cast<bool>(module.attr("_enabled"))) {
+          result = result.attr("view")(module.attr("SymbolicArray"));
+        }
+      } catch (const python_error&) {
+        // Fall back to the plain array; we must not let the exception escape a
+        // noexcept function.
+      }
+    }
+
     return result.release();
   }
 };

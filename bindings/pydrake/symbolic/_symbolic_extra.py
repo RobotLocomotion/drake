@@ -19,6 +19,44 @@ def logical_or(*formulas):
     return functools.reduce(__logical_or, formulas)
 
 
+def as_symbolic_array(x):
+    """Returns a view of the given NumPy array of symbolic scalars whose
+    comparison operators (e.g., ``a == b``) return arrays of ``Formula``, like
+    the arrays that Drake's functions return.
+
+    The array must have ``dtype=object``, and every element must be a
+    ``Variable``, ``Expression``, ``Polynomial`` or ``RationalFunction``;
+    otherwise a ``TypeError`` is raised. This works even if
+    ``set_symbolic_array_subclass_enabled(False)`` was called.
+
+    Use this on arrays that were not returned by Drake, e.g.,
+    ``np.array([x0, x1])``, which is a plain ``numpy.ndarray`` whose
+    comparison operators fail.
+    """
+    from pydrake.common import _symbolic_array
+
+    return _symbolic_array.as_symbolic_array(x)
+
+
+def set_symbolic_array_subclass_enabled(enabled: bool):
+    """Selects the type of NumPy arrays of ``Variable``, ``Expression``,
+    ``Polynomial`` and ``RationalFunction`` that Drake returns (nanobind
+    bindings only; this has no effect with pybind11).
+
+    When enabled (the default), the arrays are a subclass of ``numpy.ndarray``
+    whose comparison operators (e.g., ``x == y``) return arrays of ``Formula``.
+    When disabled, they are plain ``numpy.ndarray`` objects, as in Drake
+    v1.59.0 and earlier.
+
+    This is a temporary escape hatch. If enabling the subclass breaks your
+    code, please file a Drake issue. This function will be removed no earlier
+    than 2027-04-01, once the subclass has had time to prove itself.
+    """
+    from pydrake.common import _symbolic_array
+
+    _symbolic_array._enabled = bool(enabled)
+
+
 def _reduce_add(*args):
     return functools.reduce(operator.add, args)
 
