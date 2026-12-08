@@ -1076,15 +1076,17 @@ class TestYamlTypedRead(unittest.TestCase, metaclass=ValueParameterizedTest):
         mechanism it tests is Python-only.
         """
         # Both bounds are set together, so moving both is valid.
-        x = yaml_load_typed(schema=SetFieldsStruct, data="{lo: 2.0, hi: 3.0}")
+        x = yaml_load_typed(
+            defaults=SetFieldsStruct(), data="{lo: 2.0, hi: 3.0}"
+        )
         self.assertEqual(x, SetFieldsStruct(lo=2.0, hi=3.0))
         # Only the fields that the yaml mentions are passed; the others keep
         # their default values.
-        x = yaml_load_typed(schema=SetFieldsStruct, data="hi: 0.5")
+        x = yaml_load_typed(defaults=SetFieldsStruct(), data="hi: 0.5")
         self.assertEqual(x, SetFieldsStruct(lo=0.0, hi=0.5))
         self.assertEqual(x.set_fields, ["hi"])
         with self.assertRaisesRegex(ValueError, "lo=2.0 > hi=1.0"):
-            yaml_load_typed(schema=SetFieldsStruct, data="lo: 2.0")
+            yaml_load_typed(defaults=SetFieldsStruct(), data="lo: 2.0")
         x = yaml_load_typed(
             schema=SetFieldsStruct,
             data="lo: 5.0",
@@ -1104,7 +1106,7 @@ class TestYamlTypedRead(unittest.TestCase, metaclass=ValueParameterizedTest):
         self.assertEqual(x.scale, 3.0)
         with self.assertRaisesRegex(ValueError, "lo=2.0 > hi=1.0"):
             yaml_load_typed(
-                schema=OuterSetFieldsStruct, data="inner: {lo: 2.0}"
+                defaults=OuterSetFieldsStruct(), data="inner: {lo: 2.0}"
             )
         # The hook also applies to the values of a dict.
         x = yaml_load_typed(
@@ -1114,12 +1116,14 @@ class TestYamlTypedRead(unittest.TestCase, metaclass=ValueParameterizedTest):
         # The checks for missing and extra fields still apply.
         with self.assertRaisesRegex(RuntimeError, "missing"):
             yaml_load_typed(
-                schema=SetFieldsStruct,
+                defaults=SetFieldsStruct(),
                 data="lo: 0.5",
                 allow_schema_with_no_yaml=False,
             )
         with self.assertRaisesRegex(RuntimeError, "unknown"):
-            yaml_load_typed(schema=SetFieldsStruct, data="{lo: 0.5, mid: 0.7}")
+            yaml_load_typed(
+                defaults=SetFieldsStruct(), data="{lo: 0.5, mid: 0.7}"
+            )
 
 
 class TestYamlTypedReadAcceptance(unittest.TestCase):
