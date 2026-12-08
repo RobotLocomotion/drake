@@ -783,9 +783,12 @@ class TestSymbolicExpression(unittest.TestCase):
         with self.assertRaises(RuntimeError) as cm:
             bool(e_x == e_x)
         message = str(cm.exception)
-        self.assertTrue(
-            all(s in message for s in ["__nonzero__", "EqualToDict"]), message
-        )
+        for name in ["__nonzero__", "EqualToDict", "EqualTo()", "pydrake.math"]:
+            self.assertIn(name, message)
+        # The vectorized comparisons that the message recommends must exist.
+        for name in ["eq", "ne", "lt", "le", "gt", "ge"]:
+            self.assertRegex(message, rf"\b{name}\b")
+            self.assertTrue(hasattr(drake_math, name), name)
         # Ensure that compound formulas fail (#8536).
         with self.assertRaises(RuntimeError):
             (0 < e_y < e_y)  # noqa: B015
@@ -795,7 +798,7 @@ class TestSymbolicExpression(unittest.TestCase):
         # N.B. In some versions of NumPy, `!=` for dtype=object implies ID
         # comparison (e.g. `is`).
         # - All false.
-        with self.assertRaisesRegex(RuntimeError, "__nonzero__"):
+        with self.assertRaisesRegex(RuntimeError, "__nonzero__.*pydrake.math"):
             (e_xv == e_yv)  # noqa: B015
         # - True + False.
         with self.assertRaisesRegex(RuntimeError, "__nonzero__"):
