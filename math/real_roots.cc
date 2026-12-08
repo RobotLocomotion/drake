@@ -5,6 +5,7 @@
 #include <limits>
 #include <utility>
 
+#include "drake/common/drake_assert.h"
 #include "drake/common/drake_throw.h"
 
 namespace drake {
@@ -36,7 +37,6 @@ std::array<double, 2> SortFiniteRoots(double x0, double x1) {
  @pre The coefficients are finite, not all zero, and scaled as described. */
 std::array<double, 2> FindScaledQuadraticRealRoots(double a, double b,
                                                    double c) {
-  using std::abs;
   using std::copysign;
   using std::sqrt;
 
@@ -46,8 +46,9 @@ std::array<double, 2> FindScaledQuadraticRealRoots(double a, double b,
     if (b == 0) {
       return {NaN, NaN};
     }
-    // Linear case.
-    return SortFiniteRoots(-c / b, NaN);
+    // Linear case. Adding +0.0 maps a -0.0 quotient (e.g., c = 0, b > 0) to
+    // +0.0, so that zero roots are consistently +0.0.
+    return SortFiniteRoots(-c / b + 0.0, NaN);
   }
   if (b == 0) {
     // Double root at x = 0.
@@ -58,11 +59,12 @@ std::array<double, 2> FindScaledQuadraticRealRoots(double a, double b,
     if (std::signbit(a) == std::signbit(c)) {
       return {NaN, NaN};
     }
-    // The ratio -c/a can overflow or underflow even when its square root is
-    // comfortably representable; then take the ratio of square roots instead.
+    // The scaling in FindQuadraticRealRootsImpl() keeps -c/a normal: unscaled
+    // coefficients put it in [2⁻⁹⁵⁰, 2⁹⁵⁰], and rescaling makes a and c
+    // comparable.
     const double x0_sq = -c / a;
-    const double x0 =
-        std::isnormal(x0_sq) ? sqrt(x0_sq) : sqrt(abs(c)) / sqrt(abs(a));
+    DRAKE_ASSERT(std::isnormal(x0_sq));
+    const double x0 = sqrt(x0_sq);
     return {-x0, x0};
   }
   if (c == 0) {
@@ -87,9 +89,11 @@ std::array<double, 2> FindScaledQuadraticRealRoots(double a, double b,
   // a real root requires either b² ≥ 4ac or ac < 0, and in the latter case
   // |q| ≥ √|ac|, so |c/q| ≤ √|c/a|.
   const double q = -0.5 * (b + copysign(sqrt(discriminant), b));
+  // The scaling also keeps q/a finite: |q/a| < ~2⁹⁵¹ for unscaled
+  // coefficients, and rescaling keeps |a| ≳ 2⁻¹⁰⁰¹ with |q| ≲ 4.
   const double x0 = q / a;
   const double x1 = c / q;
-  if (!std::isfinite(x0)) return {x1, NaN};
+  DRAKE_ASSERT(std::isfinite(x0));
   if (x0 < x1) return {x0, x1};
   return {x1, x0};
 }

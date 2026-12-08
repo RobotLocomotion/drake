@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 #include <fmt/format.h>
 #include <gtest/gtest.h>
@@ -42,6 +43,14 @@ GTEST_TEST(FindQuadraticRealRootsTest, LinearCase) {
   ASSERT_TRUE(isfinite(roots[0]));
   EXPECT_EQ(roots[0], 6.0 / 2.0);
   EXPECT_TRUE(isnan(roots[1]));
+
+  // A zero root is +0.0, regardless of the sign of b.
+  for (const double b : {1.0, -1.0}) {
+    const std::array<double, 2> zero = FindQuadraticRealRoots(0.0, b, 0.0);
+    EXPECT_EQ(zero[0], 0.0);
+    EXPECT_FALSE(std::signbit(zero[0]));
+    EXPECT_TRUE(isnan(zero[1]));
+  }
 }
 
 GTEST_TEST(FindQuadraticRealRootsTest, DoubleRootAtZero) {
@@ -62,8 +71,8 @@ GTEST_TEST(FindQuadraticRealRootsTest, SymmetricNonZeroRootsFromBSymmetric) {
   const std::array<double, 2> roots = FindQuadraticRealRoots(1.0, 0.0, -4.0);
   ASSERT_TRUE(isfinite(roots[0]));
   ASSERT_TRUE(isfinite(roots[1]));
-  EXPECT_NEAR(roots[0], -2.0, kTol);
-  EXPECT_NEAR(roots[1], 2.0, kTol);
+  EXPECT_EQ(roots[0], -2.0);
+  EXPECT_EQ(roots[1], 2.0);
 }
 
 GTEST_TEST(FindQuadraticRealRootsTest, CZeroNegativeFirst) {
@@ -93,17 +102,18 @@ GTEST_TEST(FindQuadraticRealRootsTest, GeneralTwoRealRootsAscendingOrder) {
   const std::array<double, 2> roots = FindQuadraticRealRoots(1.0, -5.0, 6.0);
   ASSERT_TRUE(isfinite(roots[0]));
   ASSERT_TRUE(isfinite(roots[1]));
-  EXPECT_NEAR(roots[0], 2.0, kTol);
-  EXPECT_NEAR(roots[1], 3.0, kTol);
+  EXPECT_EQ(roots[0], 2.0);
+  EXPECT_EQ(roots[1], 3.0);
 }
 
 GTEST_TEST(FindQuadraticRealRootsTest, GeneralTwoRealRootsAlreadyInOrder) {
-  // b > 0 branch: x^2 + x - 6 = 0 -> roots -3 and 2.
+  // x^2 + x - 6 = 0 -> roots -3 and 2. With b > 0, q < 0, so the root q/a is
+  // already the smaller one (no swap); the previous test, with b < 0, swaps.
   const std::array<double, 2> roots = FindQuadraticRealRoots(1.0, 1.0, -6.0);
   ASSERT_TRUE(isfinite(roots[0]));
   ASSERT_TRUE(isfinite(roots[1]));
-  EXPECT_NEAR(roots[0], -3.0, kTol);
-  EXPECT_NEAR(roots[1], 2.0, kTol);
+  EXPECT_EQ(roots[0], -3.0);
+  EXPECT_EQ(roots[1], 2.0);
 }
 
 GTEST_TEST(FindQuadraticRealRootsTest, ScaledCoefficients) {
@@ -119,6 +129,11 @@ GTEST_TEST(FindQuadraticRealRootsTest, ScaledCoefficients) {
         FindQuadraticRealRoots(s, -4 * s, 3 * s);
     EXPECT_EQ(roots[0], 1.0);
     EXPECT_EQ(roots[1], 3.0);
+    // s⋅(x - 1)² has a non-zero repeated root; the discriminant must come out
+    // exactly zero.
+    const std::array<double, 2> repeated = FindQuadraticRealRoots(s, -2 * s, s);
+    EXPECT_EQ(repeated[0], 1.0);
+    EXPECT_EQ(repeated[1], 1.0);
     // s⋅(x² + x + 1) has no real roots.
     EXPECT_TRUE(AreBothNaN(FindQuadraticRealRoots(s, s, s)));
   }
@@ -132,8 +147,9 @@ GTEST_TEST(FindQuadraticRealRootsTest, ScaledCoefficients) {
 }
 
 GTEST_TEST(FindQuadraticRealRootsTest, RootsOfExtremeMagnitude) {
-  /* With b = 0, the roots are ±√(-c/a). The ratio -c/a can overflow or
-   underflow even though its square root is representable. */
+  /* With b = 0, the roots are ±√(-c/a). The ratio -c/a of the original
+   coefficients can overflow or underflow even though its square root is
+   representable; rescaling x keeps the ratio representable. */
   // x² - 2⁻¹⁰⁶⁰ = 0 (subnormal c) → x = ±2⁻⁵³⁰.
   std::array<double, 2> roots = FindQuadraticRealRoots(1, 0, -0x1p-1060);
   EXPECT_EQ(roots[0], -0x1p-530);
