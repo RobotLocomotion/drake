@@ -129,6 +129,25 @@ def use_native_cpp_logging():
     _drake_logger._tied_to_cxx_logger = False
 
 
+def set_symbolic_array_subclass_enabled(enabled: bool):
+    """Selects the type of NumPy arrays of ``Variable``, ``Expression``,
+    ``Polynomial`` and ``RationalFunction`` that Drake returns (nanobind
+    bindings only; this has no effect with pybind11).
+
+    When enabled (the default), the arrays are a subclass of ``numpy.ndarray``
+    whose comparison operators (e.g., ``x == y``) return arrays of ``Formula``.
+    When disabled, they are plain ``numpy.ndarray`` objects, as in earlier
+    releases.
+
+    This is a temporary escape hatch. If enabling the subclass breaks your
+    code, please file a Drake issue; this function will be removed once the
+    subclass has had time to prove itself.
+    """
+    from pydrake.common import _symbolic_array
+
+    _symbolic_array.set_enabled(enabled)
+
+
 def _wrap_to_match_input_shape(f):
     # See docstring for `WrapToMatchInputShape` in `eigen_pybind.h` for more
     # details.
