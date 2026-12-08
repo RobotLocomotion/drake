@@ -11,8 +11,24 @@ type_caster<> specializations between C++ Eigen matrices and Python numpy arrays
 where the numpy dtype=object, i.e., the Eigen::Scalar type is not a primitive
 type. */
 
+namespace drake {
+namespace symbolic {
+class Expression;
+class Polynomial;
+class RationalFunction;
+class Variable;
+}  // namespace symbolic
+}  // namespace drake
+
 namespace nanobind {
 namespace detail {
+
+/* Returns pydrake.common._symbolic_array.SymbolicArray, the numpy.ndarray
+subclass whose comparison operators return arrays of Formula. */
+inline object pydrake_symbolic_array_class() {
+  return module_::import_("pydrake.common._symbolic_array")
+      .attr("SymbolicArray");
+}
 
 /* Base class for PYDRAKE_NUMPY_OBJECT_DTYPE casters.
 @tparam T is the Eigen matrix type (e.g., MatrixX<AutoDiffXd>)*/
@@ -144,6 +160,21 @@ struct pydrake_numpy_dtype_object_type_caster {
       }
     }
 
+    // Arrays of symbolic scalars (those whose `==` yields a Formula) use a
+    // subclass of numpy.ndarray, so that the
+    // comparison operators (e.g., `x == y`) return arrays of Formula.
+    if constexpr (std::is_same_v<PlainScalar, drake::symbolic::Variable> ||
+                  std::is_same_v<PlainScalar, drake::symbolic::Expression> ||
+                  std::is_same_v<PlainScalar, drake::symbolic::Polynomial> ||
+                  std::is_same_v<PlainScalar,
+                      drake::symbolic::RationalFunction>) {
+      try {
+        result = result.attr("view")(pydrake_symbolic_array_class());
+      } catch (const python_error&) {
+        // Fall back to the plain array; we must not let the exception escape a
+        // noexcept function.
+      }
+    }
     return result.release();
   }
 };
