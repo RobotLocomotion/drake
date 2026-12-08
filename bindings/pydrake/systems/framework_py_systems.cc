@@ -1395,7 +1395,11 @@ void DoScalarIndependentDefinitions(py::module_ m) {
         .def("numeric_parameter_ticket", &Class::numeric_parameter_ticket,
             py::arg("index"), cls_doc.numeric_parameter_ticket.doc)
         .def("get_cache_entry", &Class::get_cache_entry, py::arg("index"),
-            py_rvp::reference_internal, cls_doc.get_cache_entry.doc);
+            // Use ref_cycle rather than the implicit keep-alive of
+            // reference_internal, so that a system that stores the entry is
+            // still collectible.
+            internal::ref_cycle<0, 1>(), py_rvp::reference,
+            cls_doc.get_cache_entry.doc);
     // N.B. Since this method has template overloads, we must specify the types
     // `overload_cast_explicit`; we must also specify Class. We do not use
     // `static_cast<>` to avoid accidental type mixing.
@@ -1408,7 +1412,10 @@ void DoScalarIndependentDefinitions(py::module_ m) {
         .def("DeclareCacheEntry", DeclareCacheEntry,
             // The cache entry holds a copy of the producer's callbacks, which
             // are borrowed from the Python ValueProducer object.
-            internal::ref_cycle<1, 3>(), py_rvp::reference_internal,
+            internal::ref_cycle<1, 3>(),
+            // The returned entry refers to the system and vice versa; see
+            // get_cache_entry().
+            internal::ref_cycle<0, 1>(), py_rvp::reference,
             py::arg("description"), py::arg("value_producer"),
             py::arg("prerequisites_of_calc") =
                 std::set<DependencyTicket>{Class::all_sources_ticket()},
