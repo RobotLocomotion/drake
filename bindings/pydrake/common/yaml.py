@@ -654,14 +654,40 @@ def _merge_yaml_dict_item_into_target(
     setter(new_value)
 
 
+class _StagedFields(dict):
+    """The new field values within a `_merge_yaml_dict_into_target`. A missing
+    name reads the field's old value from the `target`. Calling `apply()`
+    writes back all contained fields into the original `target`.
+    """
+
+    def __init__(self, target):
+        super().__init__()
+        self._target = target
+
+    def __missing__(self, name):
+        return _yaml_dump_get_attribute(obj=self._target, name=name)
+
+    def apply(self):
+        if hasattr(self._target, "_yaml_load_set_fields"):
+            self._target._yaml_load_set_fields(dict(self))
+        else:
+            for name, value in self.items():
+                setattr(self._target, name, value)
+
+
 def _merge_yaml_dict_into_target(*, options, yaml_dict, target, target_schema):
     """Merges the given yaml_dict into the given target (of given type).
     The target must be an instance of some dataclass or pybind11 class.
     The yaml_dict must be typed like the result of calling yaml_load (i.e.,
     raw strings, dictionaries, lists, etc.).
+
+    If the target has a _yaml_load_set_fields(fields) method, the new values
+    of only the fields that the yaml_dict sets are passed to it in one call,
+    instead of being set one by one.
     """
     assert isinstance(yaml_dict, collections.abc.Mapping), yaml_dict
     assert target is not None
+    staged_fields = _StagedFields(target)
     static_field_map = _enumerate_field_types(target_schema)
     schema_names = list(static_field_map.keys())
     schema_optionals = {
@@ -709,9 +735,10 @@ def _merge_yaml_dict_into_target(*, options, yaml_dict, target, target_schema):
             options=options,
             name=name,
             yaml_value=sub_value,
-            target=target,
+            target=staged_fields,
             value_schema=sub_schema,
         )
+    staged_fields.apply()
 
 
 def yaml_load_typed(
