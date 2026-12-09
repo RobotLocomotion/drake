@@ -42,6 +42,15 @@ same rules as for SDFormat; see @ref sdf_joint_dry_friction. A `free` joint adds
 no Joint to the MultibodyPlant, so a non-zero `frictionloss` on it is ignored,
 and a warning reports that fact.
 
+@subsection mjcf_inertial Invalid inertial properties
+
+The `//body/inertial` tag follows the same rules as URDF for physically invalid
+mass properties; see @ref urdf_optional_inertial. Drake warns and substitutes
+plausible mass properties: a solid sphere of 1 kg with the density of water,
+centered at the inertial frame's origin. With strict parsing, the warning is an
+error. A `mass` of zero together with zero inertia is valid, and means the body
+is massless.
+
 @subsection mjcf_camera MuJoCo camera support
 
 The MuJoCo camera element is supported (with any unsupported attributes
