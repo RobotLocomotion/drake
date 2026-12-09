@@ -18,6 +18,9 @@ void DefineVisualizationConfig(py::module_ m);
 /* Defines bindings per visualization_py_image_systems.cc. */
 void DefineVisualizationImageSystems(py::module_ m);
 
+/* Defines bindings per visualization_py_inertia.cc. */
+void DefineVisualizationInertia(py::module_ m);
+
 /* Defines bindings per visualization_py_sliders.cc. */
 void DefineVisualizationSliders(py::module_ m);
 

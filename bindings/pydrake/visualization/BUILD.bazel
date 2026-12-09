@@ -26,13 +26,16 @@ drake_pybind_library(
     cc_deps = [
         "//bindings/generated_docstrings:visualization",
         "//bindings/pydrake/common:default_scalars_pybind",
+        "//bindings/pydrake/common:ref_cycle_pybind",
         "//bindings/pydrake/common:serialize_pybind",
+        "//bindings/pydrake/systems:builder_life_support_pybind",
     ],
     cc_so_name = "__init__",
     cc_srcs = [
         "visualization_py.cc",
         "visualization_py_config.cc",
         "visualization_py_image_systems.cc",
+        "visualization_py_inertia.cc",
         "visualization_py_sliders.cc",
         "visualization_py.h",
     ],
@@ -127,6 +130,14 @@ drake_py_unittest(
     deps = [
         ":visualization",
         "//bindings/pydrake/common/test_utilities:numpy_compare_py",
+    ],
+)
+
+drake_py_unittest(
+    name = "inertia_test",
+    deps = [
+        ":visualization",
+        "//bindings/pydrake/common/test_utilities",
     ],
 )
 
