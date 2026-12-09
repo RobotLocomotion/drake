@@ -4998,7 +4998,29 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// (see CalcJacobianSpatialVelocity()). "Speeds" 𝑠 is either
   /// q̇ ≜ [q̇₁ ... q̇ₙ]ᵀ (n = nq = number of generalized positions) or
   /// v ≜ [v₁ ... vₙ]ᵀ (n = nv = number of generalized velocities).
-  /// For readability, J𝑠_V_ABp_E is abbreviated J𝑠_E below.
+  /// For readability, J𝑠_V_ABp_E is abbreviated J𝑠_E below (J𝑠_A when E = A).
+  /// The following table shows sizes and definitions of symbols used below.
+  /// <pre>
+  ///   Quantity        Size       Definition
+  ///   𝑠               n × 1      q̇ (n = nq) or v (n = nv)
+  ///   V_ABp_E         6 × 1      Bp's spatial velocity in A, expressed in E
+  ///   J𝑠_V_ABp_E      6 × n      ∂(V_ABp_E)/∂𝑠, so V_ABp_E = J𝑠_V_ABp_E ⋅ 𝑠
+  ///   Dᵢ(J𝑠_E)        6 × n      ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ   (i = 1 … n)
+  ///   HJ𝑠_V_ABp_E     n × 6 × n  [ D₁(J𝑠_E), ... Dₙ(J𝑠_E) ]
+  ///   Dᵢⱼ             6 × 1      column j of Dᵢ(J𝑠_E)
+  ///   D               n × n × 6  n × n array whose (i, j) entry is Dᵢⱼ
+  ///   When E = A (expressed-in frame omitted, so it is A):
+  ///   ᴬd/dt J𝑠_A      6 × n      Σᵢ 𝑠ᵢ Dᵢ(J𝑠_A)
+  ///   S (symmetric)   n × n × 6  Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ) = ½∂²(ᴬd/dt V_ABp)/∂𝑠ᵢ∂𝑠ⱼ
+  ///   𝑠ᵀ D 𝑠          6 × 1      Σᵢ Σⱼ 𝑠ᵢ Dᵢⱼ 𝑠ⱼ  (= 𝑠ᵀ S 𝑠)
+  ///   A𝑠Bias_ABp      6 × 1      (ᴬd/dt J𝑠_A) 𝑠  (= 𝑠ᵀ D 𝑠 = 𝑠ᵀ S 𝑠)
+  /// </pre>
+  /// HJ𝑠_V_ABp_E (n × 6 × n) and D (n × n × 6) hold the same 6n² numbers in
+  /// different orders.
+  ///
+  /// Equations (1) and (2) below define HJ𝑠_V_ABp_E and Dᵢ(J𝑠_E), whereas
+  /// equations (3) and (4) relate Dᵢ(J𝑠_E) to the partial derivatives
+  /// ᴱ∂(J𝑠_E)/∂qₖ. The note below explains why HJ is "Hessian-like".
   /// <pre>
   ///   HJ𝑠_V_ABp_E ≜ [ D₁(J𝑠_E), ... Dₙ(J𝑠_E) ]   (n is nq or nv)      (1)
   ///   Dᵢ(J𝑠_E) ≜ ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ         (i = 1 … n)                (2)
@@ -5009,9 +5031,6 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// Dᵢ(J𝑠_E) is a "directional derivative", equivalent to evaluating
   /// ᴱd/dt(J𝑠_E) at 𝑠ᵢ = 1 with all other speeds zero, so it exists even where
   /// N(q) does not exist (e.g., at a roll-pitch-yaw gimbal lock).
-  /// Equations (1) and (2) above define HJ𝑠_V_ABp_E and Dᵢ(J𝑠_E), whereas
-  /// equations (3) and (4) relate Dᵢ(J𝑠_E) to the partial derivatives
-  /// ᴱ∂(J𝑠_E)/∂qₖ. See the @note below for why HJ is "Hessian-like".
   ///
   /// Equations (3) and (4) follow from definition (2). Since J𝑠_E = J𝑠_E(q)
   /// depends only on q, its time derivative in E is linear in q̇, and each
@@ -5031,37 +5050,24 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// HJ𝑠_V_ABp_E is related to Bp's spatial acceleration in A.
   /// When frame E = A:
   /// <pre>
-  ///        V_ABp = J𝑠_A 𝑠   Note: J𝑠_V_ABp_E is abbreviated J𝑠_A when E = A.
+  ///        V_ABp = J𝑠_A 𝑠
   /// ᴬd/dt(V_ABp) = J𝑠_A 𝑠̇ + (ᴬd/dt J𝑠_A) 𝑠
   ///              = J𝑠_A 𝑠̇ + (Σᵢ 𝑠ᵢ Dᵢ(J𝑠_A)) 𝑠   from equation (5)
   ///              = J𝑠_A 𝑠̇ + 𝑠ᵀ D 𝑠  where Dᵢⱼ ≜ column j of Dᵢ(J𝑠_A)
-  ///              = J𝑠_A 𝑠̇ + 𝑠ᵀ S 𝑠  where Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ), so Sᵢⱼ = Sⱼᵢ
+  ///              = J𝑠_A 𝑠̇ + 𝑠ᵀ S 𝑠  where Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ), so Sᵢⱼ = Sⱼᵢ (6)
   ///              = J𝑠_A 𝑠̇ + A𝑠Bias_ABp
   /// </pre>
+  /// To prove (6), note that 𝑠ᵀ D 𝑠 means the 6-vector Σᵢⱼ 𝑠ᵢ Dᵢⱼ 𝑠ⱼ.
+  /// Swapping the dummy indices i and j gives the same sum as Σᵢⱼ 𝑠ᵢ Dⱼᵢ 𝑠ⱼ,
+  /// since 𝑠ᵢ and 𝑠ⱼ are scalars. Averaging these two expressions gives
+  /// ½ Σᵢⱼ 𝑠ᵢ Dᵢⱼ 𝑠ⱼ + ½ Σᵢⱼ 𝑠ᵢ Dⱼᵢ 𝑠ⱼ = Σᵢⱼ 𝑠ᵢ [½(Dᵢⱼ + Dⱼᵢ)] 𝑠ⱼ = 𝑠ᵀ S 𝑠.
+  ///
   /// If frame E's orientation in A is independent of q, these equations also
   /// hold with every quantity expressed in E (e.g., J𝑠_E and Dᵢ(J𝑠_E) replace
   /// J𝑠_A and Dᵢ(J𝑠_A)), because Dᵢ(J𝑠_E) is then Dᵢ(J𝑠_A) re-expressed in E.
   /// A𝑠Bias_ABp (Bp's bias acceleration in A) is the part of ᴬd/dt(V_ABp)
   /// that is quadratic in 𝑠 (e.g., centripetal and Coriolis accelerations).
   /// For 𝑠 = v, CalcBiasSpatialAcceleration() computes it more efficiently.
-  /// Sizes and definitions of the symbols used above:
-  /// <pre>
-  ///   Quantity        Size       Definition (reminder: J𝑠_E ≜ J𝑠_V_ABp_E)
-  ///   𝑠               n × 1      q̇ (n = nq) or v (n = nv)
-  ///   V_ABp_E         6 × 1      Bp's spatial velocity in A, expressed in E
-  ///   J𝑠_V_ABp_E      6 × n      ∂(V_ABp_E)/∂𝑠, so V_ABp_E = J𝑠_V_ABp_E ⋅ 𝑠
-  ///   Dᵢ(J𝑠_E)        6 × n      ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ   (i = 1 … n)
-  ///   HJ𝑠_V_ABp_E     n × 6 × n  [ D₁(J𝑠_E), ... Dₙ(J𝑠_E) ]
-  ///   Dᵢⱼ             6 × 1      column j of Dᵢ(J𝑠_E)
-  ///   D               n × n × 6  n × n array whose (i, j) entry is Dᵢⱼ
-  ///   When E = A (expressed-in frame omitted, so it is A):
-  ///   ᴬd/dt J𝑠_A      6 × n      Σᵢ 𝑠ᵢ Dᵢ(J𝑠_A)
-  ///   S (symmetric)   n × n × 6  Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ) = ½∂²(ᴬd/dt V_ABp)/∂𝑠ᵢ∂𝑠ⱼ
-  ///   𝑠ᵀ D 𝑠          6 × 1      Σᵢ Σⱼ 𝑠ᵢ Dᵢⱼ 𝑠ⱼ  (= 𝑠ᵀ S 𝑠)
-  ///   A𝑠Bias_ABp      6 × 1      (ᴬd/dt J𝑠_A) 𝑠  (= 𝑠ᵀ D 𝑠 = 𝑠ᵀ S 𝑠)
-  /// </pre>
-  /// HJ𝑠_V_ABp_E (n × 6 × n) and D (n × n × 6) hold the same 6n² numbers in
-  /// different orders.
   ///
   /// Some uses for the result returned by this function include:
   ///
@@ -5071,8 +5077,7 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   ///   mass matrix or generalized forces Jᵀ⋅F such as [(J𝑠_V_ABp_E)ᵀ F_Bp_E].
   ///   For 𝑠 = q̇, ᴱ∂(Jq̇_V_ABp_E)/∂qᵢ = Dᵢ(Jq̇_V_ABp_E),  from equation (4).
   ///   For 𝑠 = v, ᴱ∂(Jv_V_ABp_E)/∂qₖ = Σᵢ Dᵢ(Jv_V_ABp_E) ⋅ N⁺ᵢₖ(q),
-  ///   where N⁺(q) is returned by MakeQDotToVelocityMap() (valid for unit
-  ///   quaternions and for roll-pitch-yaw angles away from gimbal lock).
+  ///   where N⁺(q) is returned by MakeQDotToVelocityMap().
   /// - Calculations needing partial derivatives of a Jacobian in a frame other
   ///   than A, e.g., the end-effector or body frame B used by many controllers.
   /// - Task-space controllers use ᴬd/dt(J𝑠_A), e.g., for the time derivative of
@@ -5106,8 +5111,8 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// @param[out] HJs_V_ABp_E On output, a list of n matrices (resized as
   /// needed), where n is the number of elements in 𝑠, whose iᵗʰ element is
   /// `Dᵢ(J𝑠_V_ABp_E)`, a `6 x n` matrix with the same rows and columns as
-  /// `J𝑠_V_ABp_E`. The result is a function of only generalized positions q
-  /// (which are pulled from the context).
+  /// `J𝑠_V_ABp_E`. The result depends on q and the model parameters in the
+  /// context (e.g., a FixedOffsetFrame's pose), but not on its speeds 𝑠.
   /// @see See @ref Jacobian_functions "Jacobian functions" for related
   /// functions.
   /// @throws std::exception if `HJs_V_ABp_E` is nullptr.
