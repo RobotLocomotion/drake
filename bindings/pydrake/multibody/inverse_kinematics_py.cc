@@ -111,6 +111,8 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
             },
             py::arg("frameB"), py::arg("p_BQ"), py::arg("frameA"),
             py::arg("p_AQ_lower"), py::arg("p_AQ_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPositionConstraint.doc_5args)
         .def(
             "AddPositionConstraint",
@@ -125,63 +127,96 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
             },
             py::arg("frameB"), py::arg("p_BQ"), py::arg("frameAbar"),
             py::arg("X_AbarA"), py::arg("p_AQ_lower"), py::arg("p_AQ_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPositionConstraint.doc_6args)
         .def("AddPositionCost", &Class::AddPositionCost, py::arg("frameA"),
             py::arg("p_AP"), py::arg("frameB"), py::arg("p_BQ"), py::arg("C"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPositionCost.doc)
         .def("AddOrientationConstraint", &Class::AddOrientationConstraint,
             py::arg("frameAbar"), py::arg("R_AbarA"), py::arg("frameBbar"),
             py::arg("R_BbarB"), py::arg("theta_bound"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddOrientationConstraint.doc)
         .def("AddOrientationVectorConstraint",
             &Class::AddOrientationVectorConstraint, py::arg("frameAbar"),
             py::arg("R_AbarA"), py::arg("frameBbar"), py::arg("R_BbarB"),
             py::arg("angle_tolerance"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddOrientationVectorConstraint.doc)
         .def("AddOrientationCost", &Class::AddOrientationCost,
             py::arg("frameAbar"), py::arg("R_AbarA"), py::arg("frameBbar"),
-            py::arg("R_BbarB"), py::arg("c"), cls_doc.AddOrientationCost.doc)
+            py::arg("R_BbarB"), py::arg("c"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
+            cls_doc.AddOrientationCost.doc)
         .def("AddManipulabilityCost", &Class::AddManipulabilityCost,
             py::arg("frameA"), py::arg("frameB"), py::arg("c"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddManipulabilityCost.doc)
         .def("AddGazeTargetConstraint", &Class::AddGazeTargetConstraint,
             py::arg("frameA"), py::arg("p_AS"), py::arg("n_A"),
             py::arg("frameB"), py::arg("p_BT"), py::arg("cone_half_angle"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddGazeTargetConstraint.doc)
         .def("AddAngleBetweenVectorsConstraint",
             &Class::AddAngleBetweenVectorsConstraint, py::arg("frameA"),
             py::arg("na_A"), py::arg("frameB"), py::arg("nb_B"),
             py::arg("angle_lower"), py::arg("angle_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddAngleBetweenVectorsConstraint.doc)
         .def("AddAngleBetweenVectorsCost", &Class::AddAngleBetweenVectorsCost,
             py::arg("frameA"), py::arg("na_A"), py::arg("frameB"),
             py::arg("nb_B"), py::arg("c"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddAngleBetweenVectorsCost.doc)
         .def("AddMinimumDistanceLowerBoundConstraint",
             &Class::AddMinimumDistanceLowerBoundConstraint, py::arg("bound"),
             py::arg("influence_distance_offset") = 0.01,
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddMinimumDistanceLowerBoundConstraint.doc)
         .def("AddMinimumDistanceUpperBoundConstraint",
             &Class::AddMinimumDistanceUpperBoundConstraint, py::arg("bound"),
             py::arg("influence_distance_offset"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddMinimumDistanceUpperBoundConstraint.doc)
         .def("AddDistanceConstraint", &Class::AddDistanceConstraint,
             py::arg("geometry_pair"), py::arg("distance_lower"),
-            py::arg("distance_upper"), cls_doc.AddDistanceConstraint.doc)
+            py::arg("distance_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
+            cls_doc.AddDistanceConstraint.doc)
         .def("AddPointToLineDistanceConstraint",
             &Class::AddPointToLineDistanceConstraint, py::arg("frame_point"),
             py::arg("p_B1P"), py::arg("frame_line"), py::arg("p_B2Q"),
             py::arg("n_B2"), py::arg("distance_lower"),
             py::arg("distance_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPointToLineDistanceConstraint.doc)
         .def("AddPointToPointDistanceConstraint",
             &Class::AddPointToPointDistanceConstraint, py::arg("frame1"),
             py::arg("p_B1P1"), py::arg("frame2"), py::arg("p_B2P2"),
             py::arg("distance_lower"), py::arg("distance_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPointToPointDistanceConstraint.doc)
         .def("AddPolyhedronConstraint", &Class::AddPolyhedronConstraint,
             py::arg("frameF"), py::arg("frameG"), py::arg("p_GP"), py::arg("A"),
-            py::arg("b"), cls_doc.AddPolyhedronConstraint.doc)
+            py::arg("b"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
+            cls_doc.AddPolyhedronConstraint.doc)
         .def("q", &Class::q, cls_doc.q.doc)
         .def("prog", &Class::prog, internal::ref_cycle<0, 1>(),
             py_rvp::reference, cls_doc.prog.doc)
