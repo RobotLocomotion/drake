@@ -689,11 +689,19 @@ void DefineSymbolicMonolith(py::module_ m) {
       .def_static("True_", &Formula::True, doc_expr.Formula.True.doc)
       .def_static("False_", &Formula::False, doc_expr.Formula.False.doc)
       .def("__nonzero__", [](const Formula&) {
+        // N.B. The retry logic in pydrake/math/_math_extra.py matches the first
+        // sentence of this message verbatim; keep them in sync.
         throw std::runtime_error(
             "You should not call `__bool__` / `__nonzero__` on `Formula`. "
+            "If this came from comparing NumPy arrays of `Expression` (or "
+            "other symbolic types), e.g., `a == b` or `a <= b`, please use the "
+            "vectorized comparisons `eq`, `ne`, `lt`, `le`, `gt`, `ge` from "
+            "`pydrake.math` instead, which return arrays of `Formula`. "
+            "If you want to know whether two scalar symbolic values are "
+            "structurally identical, please use their `EqualTo()` method. "
             "If you are trying to make a map with `Variable`, `Expression`, "
             "or `Polynomial` as keys (and then access the map in Python), "
-            "please use pydrake.common.containers.EqualToDict`.");
+            "please use `pydrake.common.containers.EqualToDict`.");
       });
   formula_cls.attr("__bool__") = formula_cls.attr("__nonzero__");
   py::implicitly_convertible<bool, Formula>();
