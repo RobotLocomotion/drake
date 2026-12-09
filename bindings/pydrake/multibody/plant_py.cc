@@ -696,7 +696,13 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
         .def("CalcHessianSpatialVelocity", CalcHessianSpatialVelocity,
             py::arg("context"), py::arg("with_respect_to"), py::arg("frame_B"),
             py::arg("p_BoBp_B"), py::arg("frame_A"), py::arg("frame_E"),
-            cls_doc.CalcHessianSpatialVelocity.doc)
+            (std::string(cls_doc.CalcHessianSpatialVelocity.doc) + R"""(
+
+Note: The above is for the C++ documentation. In Python, this function
+returns the n matrices as one array of shape (n, 6, n), where n is nq
+for JacobianWrtVariable.kQDot and nv for JacobianWrtVariable.kV. Since
+Python indices start at 0, ``result[i - 1]`` is Dᵢ(J𝑠_V_ABp_E).)""")
+                .c_str())
         .def(
             "CalcJacobianAngularVelocity",
             [](const Class* self, const Context<T>& context,
