@@ -305,7 +305,7 @@ void DoScalarIndependentDefinitions(py::module_ m) {
   {
     using Class = CacheEntry;
     constexpr auto& cls_doc = doc.CacheEntry;
-    class_<Class>(m, "CacheEntry", cls_doc.doc)
+    class_<Class>(m, "CacheEntry", py::dynamic_attr(), cls_doc.doc)
         .def("prerequisites", &Class::prerequisites, cls_doc.prerequisites.doc)
         .def("EvalAbstract", &Class::EvalAbstract, py::arg("context"),
             py_rvp::reference_internal, cls_doc.EvalAbstract.doc)
