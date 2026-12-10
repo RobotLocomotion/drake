@@ -77,14 +77,16 @@ void Throw(const char* condition, const char* func, const char* file, int line,
     }
     what << fmt::format(" {}.", fmt::join(pairs, ", "));
   }
-  throw assertion_error(what.str().c_str());
+  throw std::runtime_error(what.str().c_str());
 }
 
 // Declared in drake_assert.h.
 void AssertionFailed(const char* condition, const char* func, const char* file,
                      int line) {
   if (AssertionConfig::singleton().assertion_failures_are_exceptions) {
-    Throw(condition, func, file, line);
+    std::ostringstream what;
+    PrintFailureDetailTo(what, condition, func, file, line);
+    throw assertion_error(what.str().c_str());
   } else {
     Abort(condition, func, file, line);
   }

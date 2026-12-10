@@ -4227,7 +4227,7 @@ class TestPlant(unittest.TestCase):
         self.assertEqual(contact_results.num_deformable_contacts(), 0)
         # Complains about index out of range.
         with self.assertRaisesRegex(
-            SystemExit, ".*i < num_deformable_contacts().*"
+            RuntimeError, ".*i < num_deformable_contacts().*"
         ):
             contact_results.deformable_contact_info(0)
 
