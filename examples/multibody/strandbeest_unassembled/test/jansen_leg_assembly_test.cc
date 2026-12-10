@@ -4,24 +4,25 @@
 
 #include <gtest/gtest.h>
 
-#include "drake/examples/multibody/four_bar/assemble_welds.h"
 #include "drake/math/rigid_transform.h"
+#include "drake/multibody/inverse_kinematics/satisfy_multibody_plant_constraints.h"
 #include "drake/multibody/parsing/parser.h"
 #include "drake/multibody/plant/multibody_plant.h"
 #include "drake/multibody/tree/revolute_joint.h"
+#include "drake/solvers/ipopt_solver.h"
 
 namespace drake {
 namespace examples {
 namespace strandbeest_unassembled {
 namespace {
 
-using drake::examples::multibody::four_bar::AssembleWelds;
 using drake::multibody::BodyIndex;
 using drake::multibody::Frame;
 using drake::multibody::Link;
 using drake::multibody::MultibodyPlant;
 using drake::multibody::Parser;
 using drake::multibody::RevoluteJoint;
+using drake::multibody::SatisfyMultibodyPlantConstraints;
 using Eigen::Vector2d;
 using math::RigidTransformd;
 using systems::Context;
@@ -89,8 +90,10 @@ GTEST_TEST(JansenLegAssemblyTest, AssemblesOnTheIntendedBranch) {
   plant.GetJointByName<RevoluteJoint>("leg1_bde_f")
       .set_angle(context.get(), 110 * M_PI / 180);
 
+  // Assemble the leg as the program does, with IPOPT.
+  const solvers::IpoptSolver ipopt;
   const solvers::MathematicalProgramResult result =
-      AssembleWelds(plant, context.get());
+      SatisfyMultibodyPlantConstraints(plant, context.get(), &ipopt);
   ASSERT_TRUE(result.is_success());
 
   // Every shadow link now coincides with the link it was split from.
