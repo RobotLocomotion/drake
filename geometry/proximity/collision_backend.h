@@ -3,20 +3,39 @@
 #include <tuple>
 
 #include "drake/common/default_scalars.h"
+#include "drake/geometry/collision_backend.h"
 #include "drake/geometry/proximity/coal_backend.h"
 #include "drake/geometry/proximity/fcl_backend.h"
 
 /* @file
- Lists the collision backend policies and defines macros for instantiating
- templates on each policy. See fcl_backend.h for the policy contract.
+ Lists the collision backend policies, reports which one new ProximityEngine
+ instances use, and defines macros for instantiating templates on each policy.
+ See fcl_backend.h for the policy contract.
 
- To add a backend, include its policy header here, add its target to this
- library's deps, and add it to each macro below. These follow the patterns in
+ To add a backend, give it an enumerator in drake/geometry/collision_backend.h,
+ include its policy header here, add its target to this library's deps, and
+ add it to each macro below. The macros follow the patterns in
  drake/common/default_scalars.h but enumerate backend policies, not scalars.
 
  Use these macros in .cc files containing the template definitions. There are
  no DECLARE counterparts: an extern-template declaration would pull a concrete
  backend -- and its collision library -- into the header. */
+
+namespace drake {
+namespace geometry {
+namespace internal {
+
+/* Returns the backend that newly-constructed ProximityEngine instances will
+ be built on.
+
+ On the first call this is initialized from the DRAKE_PROXIMITY_BACKEND
+ environment variable; an unset or empty variable selects FCL, and an
+ unrecognized value logs a warning once and selects FCL. */
+CollisionBackend GetDefaultCollisionBackend();
+
+}  // namespace internal
+}  // namespace geometry
+}  // namespace drake
 
 // clang-format off
 
