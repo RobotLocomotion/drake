@@ -10,14 +10,12 @@ namespace drake {
 namespace symbolic {
 
 /** Kinds of symbolic expressions.
-@internal The constants here are carefully chosen to support nanboxing. For all
-elements except Constant, the bit pattern must have have 0x7FF0 bits set but
-must not be exactly 0x7FF0 nor 0xFFF0 (reserved for ±infinity). Refer to the
-details in boxed_cell.h for more information. */
-enum class ExpressionKind : std::uint16_t {
+@internal The constants here are carefully chosen to support nanboxing. Refer to
+the details in boxed_cell.h for more information. */
+enum class ExpressionKind : std::uint32_t {
   // clang-format off
   Constant = 0,           ///< constant (double)
-  Var = 0x7FF1u,          ///< variable
+  Var = 0x7FFC1u,         ///< variable
   Add,                    ///< addition (+)
   Mul,                    ///< multiplication (*)
   Div,                    ///< division (/)
@@ -32,9 +30,7 @@ enum class ExpressionKind : std::uint16_t {
   Asin,                   ///< arcsine
   Acos,                   ///< arccosine
   Atan,                   ///< arctangent
-  // Here we have Atan = 0x7FFFu, but we can't overflow to 0x8000 for Atan2 so
-  // restart numbering at the next available value (0xFFF1).
-  Atan2 = 0xFFF1u,        ///< arctangent2 (atan2(y,x) = atan(y/x))
+  Atan2,                  ///< arctangent2 (atan2(y,x) = atan(y/x))
   Sinh,                   ///< hyperbolic sine
   Cosh,                   ///< hyperbolic cosine
   Tanh,                   ///< hyperbolic tangent
@@ -45,13 +41,14 @@ enum class ExpressionKind : std::uint16_t {
   IfThenElse,             ///< if then else
   NaN,                    ///< NaN
   UninterpretedFunction,  ///< Uninterpreted function
+  // When adding a kind, revisit the kLastBoxedTag check in boxed_cell.cc.
   // TODO(soonho): add Integral
   // clang-format on
 };
 
 /** Total ordering between ExpressionKinds. */
 inline bool operator<(ExpressionKind k1, ExpressionKind k2) {
-  return static_cast<std::uint16_t>(k1) < static_cast<std::uint16_t>(k2);
+  return static_cast<std::uint32_t>(k1) < static_cast<std::uint32_t>(k2);
 }
 
 }  // namespace symbolic
