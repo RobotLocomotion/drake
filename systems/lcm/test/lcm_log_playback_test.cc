@@ -20,13 +20,13 @@ const int kDim = 1;
 
 void SetInput(double time, const std::string& name, double val,
               const InputPort<double>& input_port, Context<double>* context) {
-  lcmt_drake_signal msg;
-  msg.dim = kDim;
-  msg.val.resize(kDim, val);
-  msg.coord.resize(kDim, name);
-  msg.timestamp = time * 1e6;
+  lcmt_drake_signal message;
+  message.dim = kDim;
+  message.val.resize(kDim, val);
+  message.coord.resize(kDim, name);
+  message.timestamp = time * 1e6;
   context->SetTime(time);
-  input_port.FixValue(context, msg);
+  input_port.FixValue(context, message);
 }
 
 class DummySys : public LeafSystem<double> {
@@ -39,8 +39,8 @@ class DummySys : public LeafSystem<double> {
                                 &DummySys::SaveMessage);
   }
 
-  const std::vector<lcmt_drake_signal>& get_received_msgs() const {
-    return received_msgs_;
+  const std::vector<lcmt_drake_signal>& get_received_messages() const {
+    return received_messages_;
   }
 
   // This returns the context's time when a new message has arrived.
@@ -53,18 +53,19 @@ class DummySys : public LeafSystem<double> {
 
  private:
   EventStatus SaveMessage(const Context<double>& context) const {
-    const lcmt_drake_signal& msg =
+    const lcmt_drake_signal& message =
         this->get_input_port(0).Eval<lcmt_drake_signal>(context);
 
-    bool is_new_msg = false;
-    if (received_msgs_.empty() && msg.timestamp != 0) is_new_msg = true;
-    if (!received_msgs_.empty() &&
-        (msg.timestamp != received_msgs_.back().timestamp)) {
-      is_new_msg = true;
+    bool is_new_message = false;
+    if (received_messages_.empty() && message.timestamp != 0)
+      is_new_message = true;
+    if (!received_messages_.empty() &&
+        (message.timestamp != received_messages_.back().timestamp)) {
+      is_new_message = true;
     }
 
-    if (is_new_msg) {
-      received_msgs_.push_back(msg);
+    if (is_new_message) {
+      received_messages_.push_back(message);
 
       // The diagram that this system is embedded in works the following way:
       // The LCM Subscriber system receives a message and then requests an
@@ -82,7 +83,7 @@ class DummySys : public LeafSystem<double> {
   }
 
   const double publish_freq_{100.0};  // In Hz.
-  mutable std::vector<lcmt_drake_signal> received_msgs_;
+  mutable std::vector<lcmt_drake_signal> received_messages_;
   mutable std::vector<double> received_time_{0};
 };
 
@@ -121,21 +122,21 @@ void GenerateLog() {
 void CheckLog(const std::vector<double>& expected_times,
               const std::vector<double>& expected_vals,
               const std::string& expected_name,
-              const std::vector<lcmt_drake_signal>& msgs,
+              const std::vector<lcmt_drake_signal>& messages,
               const std::vector<double>& times) {
-  EXPECT_EQ(msgs.size(), expected_times.size());
+  EXPECT_EQ(messages.size(), expected_times.size());
   EXPECT_EQ(times.size(), expected_times.size());
   DRAKE_DEMAND(expected_vals.size() == expected_times.size());
   for (size_t i = 0; i < expected_times.size(); i++) {
-    const lcmt_drake_signal& msg = msgs[i];
-    EXPECT_EQ(msg.dim, kDim);
-    EXPECT_EQ(msg.val.size(), kDim);
-    EXPECT_EQ(msg.val[0], expected_vals[i]);
-    EXPECT_EQ(msg.coord.size(), kDim);
-    EXPECT_EQ(msg.coord[0], expected_name);
+    const lcmt_drake_signal& message = messages[i];
+    EXPECT_EQ(message.dim, kDim);
+    EXPECT_EQ(message.val.size(), kDim);
+    EXPECT_EQ(message.val[0], expected_vals[i]);
+    EXPECT_EQ(message.coord.size(), kDim);
+    EXPECT_EQ(message.coord[0], expected_name);
 
-    // msg.timestamp is generated with the shifted time.
-    EXPECT_NEAR(msg.timestamp, expected_times[i] * 1e6, 1e-12);
+    // message.timestamp is generated with the shifted time.
+    EXPECT_NEAR(message.timestamp, expected_times[i] * 1e6, 1e-12);
     EXPECT_NEAR(times[i], expected_times[i], 1e-12);
   }
 }
@@ -168,17 +169,17 @@ void CheckLog() {
   Simulator<double> sim(*diagram);
   sim.AdvanceTo(0.5);
 
-  // printer0 should have msg at t = [0.1, 0.3], with val = [1, 5].
-  CheckLog({0.1, 0.3}, {1, 5}, "Ch0", printer0->get_received_msgs(),
+  // printer0 should have message at t = [0.1, 0.3], with val = [1, 5].
+  CheckLog({0.1, 0.3}, {1, 5}, "Ch0", printer0->get_received_messages(),
            printer0->get_received_times());
 
-  // printer1 should have the exact same msg as print0.
-  CheckLog({0.1, 0.3}, {1, 5}, "Ch0", printer1->get_received_msgs(),
+  // printer1 should have the exact same message as print0.
+  CheckLog({0.1, 0.3}, {1, 5}, "Ch0", printer1->get_received_messages(),
            printer1->get_received_times());
 
-  // printer2 should have msg at t = [0.1, 0.3], with val = [2, 6, 7].
-  CheckLog({0.22, 0.3, 0.4}, {2, 6, 7}, "Ch1", printer2->get_received_msgs(),
-           printer2->get_received_times());
+  // printer2 should have message at t = [0.1, 0.3], with val = [2, 6, 7].
+  CheckLog({0.22, 0.3, 0.4}, {2, 6, 7}, "Ch1",
+           printer2->get_received_messages(), printer2->get_received_times());
 }
 
 // Generates a log named test.log that contains two channels: "Ch0" and "Ch1".

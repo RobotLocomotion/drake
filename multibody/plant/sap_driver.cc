@@ -615,11 +615,11 @@ void SapDriver<T>::AddBallConstraints(
       // it fails as fast as possible. Currently, the earliest this can happen
       // is in MbP::Finalize() after the topology has been finalized.
       if (!treeA_has_dofs && !treeB_has_dofs) {
-        const std::string msg = fmt::format(
+        const std::string message = fmt::format(
             "Creating a ball Constraint between bodies '{}' and '{}' where "
             "both are welded to the world is not allowed.",
             body_A.name(), body_B.name());
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
 
       // Both bodies A and B belong to the same tree or one of them is the
@@ -719,11 +719,11 @@ void SapDriver<T>::AddWeldConstraints(
       //  that it fails as fast as possible. Currently, the earliest this can
       //  happen is in MbP::Finalize() after the topology has been finalized.
       if (!treeA_has_dofs && !treeB_has_dofs) {
-        const std::string msg = fmt::format(
+        const std::string message = fmt::format(
             "Creating a weld constraint between bodies '{}' and '{}' where "
             "both are welded to the world is not allowed.",
             bodyA.name(), bodyB.name());
-        throw std::logic_error(msg);
+        throw std::logic_error(message);
       }
 
       // Both bodies A and B belong to the same tree or one of them is the
@@ -1138,7 +1138,7 @@ void SapDriver<T>::CalcSapSolverResults(
   }
 
   if (status != SapSolverStatus::kSuccess) {
-    const std::string msg = fmt::format(
+    const std::string message = fmt::format(
         "The SAP solver failed to converge at simulation time = {}. "
         "Reasons for divergence and possible solutions include:\n"
         "  1. Externally applied actuation values diverged due to external "
@@ -1158,7 +1158,7 @@ void SapDriver<T>::CalcSapSolverResults(
         "  5. Some other cause. You may want to use Stack Overflow (#drake "
         "     tag) to request some assistance.\n",
         context.get_time());
-    throw std::runtime_error(msg);
+    throw std::runtime_error(message);
   }
 }
 

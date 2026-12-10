@@ -127,8 +127,8 @@ def _guess_files(
         ]
 
     else:
-        msg_fmt = "'install' given unknown '%s' value '%s'"
-        fail(msg_fmt % (attr_name, scope), scope)
+        message_fmt = "'install' given unknown '%s' value '%s'"
+        fail(message_fmt % (attr_name, scope), scope)
 
 #------------------------------------------------------------------------------
 def _install_action(
