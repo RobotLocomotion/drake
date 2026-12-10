@@ -33,6 +33,7 @@
 #include "drake/multibody/inverse_kinematics/polyhedron_constraint.h"
 #include "drake/multibody/inverse_kinematics/position_constraint.h"
 #include "drake/multibody/inverse_kinematics/position_cost.h"
+#include "drake/multibody/inverse_kinematics/satisfy_multibody_plant_constraints.h"
 #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
 
 namespace drake {
@@ -208,6 +209,11 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
       py::arg("position_tolerance") = 1e-8,
       py::arg("angle_tolerance") = py::none(),
       doc.AddMultibodyPlantConstraints.doc);
+
+  m.def("SatisfyMultibodyPlantConstraints", &SatisfyMultibodyPlantConstraints,
+      py::arg("plant"), py::arg("plant_context"),
+      py::arg("solver") = py::none(), py::arg("solver_options") = py::none(),
+      doc.SatisfyMultibodyPlantConstraints.doc);
 
   {
     using Class = AngleBetweenVectorsConstraint;

@@ -105,6 +105,20 @@ class TestInverseKinematics(unittest.TestCase):
         )
         self.assertEqual(len(bindings), 3)
 
+    def test_SatisfyMultibodyPlantConstraints(self):
+        plant_context = self.plant.CreateDefaultContext()
+        result = ik.SatisfyMultibodyPlantConstraints(
+            plant=self.plant, plant_context=plant_context
+        )
+        self.assertTrue(result.is_success())
+        result = ik.SatisfyMultibodyPlantConstraints(
+            plant=self.plant,
+            plant_context=plant_context,
+            solver=mp.IpoptSolver(),
+            solver_options=mp.SolverOptions(),
+        )
+        self.assertTrue(result.is_success())
+
     def test_AddPositionConstraint1(self):
         p_BQ = np.array([0.2, 0.3, 0.5])
         p_AQ_lower = np.array([-0.1, -0.2, -0.3])
