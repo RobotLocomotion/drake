@@ -85,12 +85,31 @@ void CalcDistanceFallback<double>(const fcl::CollisionObjectd& a,
   pair_data->p_BCb = X_WB.inverse() * p_WCb;
 
   // Setting the normal.
-  if (std::abs(result.min_distance) < kTouchingTolerance) {
+  const double abs_distance = std::abs(result.min_distance);
+  if (abs_distance < kTouchingTolerance) {
     pair_data->nhat_BA_W = CalcGradientWhenTouching(
         a, X_WA, b, X_WB, pair_data->p_ACa, pair_data->p_BCb);
-  } else {
-    pair_data->nhat_BA_W = (p_WCa - p_WCb) / result.min_distance;
+    return;
   }
+  // FCL reports the distance and witness points in World frame, so their
+  // rounding error grows with the geometries' distance from the World origin.
+  // Far from the origin, a touching pair's reported distance can be rounding
+  // noise larger than kTouchingTolerance, and dividing the noisy witness
+  // vector by it gives a meaningless gradient. So we also try the touching
+  // gradient up to a tolerance that scales with that distance (#25199). If
+  // CalcGradientWhenTouching() doesn't support the pair (it returns NaN), we
+  // keep the formula below, as for any pair outside kTouchingTolerance.
+  const double scale =
+      std::max({1.0, X_WA.translation().norm(), X_WB.translation().norm()});
+  if (abs_distance < kTouchingTolerance * scale) {
+    const Eigen::Vector3d nhat_BA_W = CalcGradientWhenTouching(
+        a, X_WA, b, X_WB, pair_data->p_ACa, pair_data->p_BCb);
+    if (nhat_BA_W.allFinite()) {
+      pair_data->nhat_BA_W = nhat_BA_W;
+      return;
+    }
+  }
+  pair_data->nhat_BA_W = (p_WCa - p_WCb) / result.min_distance;
 }
 
 bool RequiresFallback(const fcl::CollisionObjectd& a,

@@ -30,6 +30,7 @@
 #include "drake/math/autodiff.h"
 #include "drake/math/autodiff_gradient.h"
 #include "drake/math/rigid_transform.h"
+#include "drake/math/roll_pitch_yaw.h"
 #include "drake/math/rotation_matrix.h"
 
 namespace drake {
@@ -1357,6 +1358,56 @@ TEST_F(ProximityEngineTests, ComputeSignedDistancePairwiseClosestPoints) {
 
   Note: the sequence of this test is important -- state accumulates and each
   assertion is reliant on the successful execution of the previous assertion. */
+// Two touching boxes far from the World origin get the touching gradient, not
+// one computed from the rounding noise in FCL's World-frame distance (#25199).
+// Box B is rotated so that one of its vertices touches the interior of box A's
+// top (+Az) face, so the expected gradient nhat_BA_W is -Az. We sweep several
+// rotations of B, since rounding only spoils some of them.
+TEST_F(ProximityEngineTests, TouchingBoxesFarFromOriginGradient) {
+  const Box box_A(2.0, 3.0, 1.0);
+  const Box box_B(0.4, 0.5, 0.6);
+  const GeometryId id_A = AddDynamic(box_A);
+  const GeometryId id_B = AddDynamic(box_B);
+  const math::RotationMatrixd R_WA =
+      math::RotationMatrixd::MakeFromOneVector(Vector3d(1, 2, 3), 2);
+
+  for (const double offset : {0.0, 1e3, 1e4}) {
+    for (int i = 0; i < 10; ++i) {
+      const math::RotationMatrixd R_AB(
+          math::RollPitchYawd(0.3 + 0.7 * i, 0.2 + 0.5 * i, 0.1 + 0.9 * i));
+      // Place B so that its lowest vertex (in frame A) touches A's top face.
+      double min_z = std::numeric_limits<double>::infinity();
+      for (const double x : {-1.0, 1.0}) {
+        for (const double y : {-1.0, 1.0}) {
+          for (const double z : {-1.0, 1.0}) {
+            const Vector3d p_BV =
+                0.5 * Vector3d(x * box_B.width(), y * box_B.depth(),
+                               z * box_B.height());
+            min_z = std::min(min_z, (R_AB * p_BV).z());
+          }
+        }
+      }
+      const Vector3d p_AB(0.1, -0.2, 0.5 * box_A.height() - min_z);
+      const math::RigidTransformd X_WA(R_WA, Vector3d(offset, offset, 0));
+      const math::RigidTransformd X_WB =
+          X_WA * math::RigidTransformd(R_AB, p_AB);
+      X_WGs_[id_A] = X_WA;
+      X_WGs_[id_B] = X_WB;
+      engine_.UpdateWorldPoses(X_WGs_);
+
+      const std::vector<SignedDistancePair<double>> results =
+          engine_.ComputeSignedDistancePairwiseClosestPoints(X_WGs_, 0.1);
+      ASSERT_EQ(results.size(), 1);
+      const SignedDistancePair<double>& result = results[0];
+      // nhat_BA_W points out of the result's geometry B, into its geometry A.
+      const Vector3d expected_nhat_BA_W =
+          (result.id_A == id_A ? -1.0 : 1.0) * R_WA.col(2);
+      EXPECT_TRUE(CompareMatrices(result.nhat_BA_W, expected_nhat_BA_W, 1e-10))
+          << fmt::format("offset = {}, i = {}", offset, i);
+    }
+  }
+}
+
 TEST_F(ProximityEngineTests, ComputeSignedDistancePairClosestPoints) {
   const Sphere sphere{0.5};
   // Place the spheres apart (not colliding) so the distance query is valid.

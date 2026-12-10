@@ -22,8 +22,9 @@ namespace shape_distance {
 
 /* Two geometries are considered touching when the magnitude of their signed
  distance is less than this. CalcDistanceFallback() uses it to decide when to
- call CalcGradientWhenTouching(), and the touching computations derive their
- tolerances from it. */
+ call CalcGradientWhenTouching() (scaled up for geometries far from the World
+ origin; see there), and the touching computations derive their tolerances
+ from it. */
 inline constexpr double kTouchingTolerance = 1e-14;
 
 // clang-format off
