@@ -20,13 +20,14 @@ shows; Run() tells the same story in code. */
 #include <gflags/gflags.h>
 
 #include "drake/common/trajectories/piecewise_polynomial.h"
-#include "drake/examples/multibody/four_bar/assemble_welds.h"
 #include "drake/geometry/collision_filter_declaration.h"
 #include "drake/geometry/scene_graph.h"
 #include "drake/math/rigid_transform.h"
 #include "drake/math/rotation_matrix.h"
+#include "drake/multibody/inverse_kinematics/satisfy_multibody_plant_constraints.h"
 #include "drake/multibody/parsing/parser.h"
 #include "drake/multibody/tree/revolute_joint.h"
+#include "drake/solvers/ipopt_solver.h"
 #include "drake/solvers/mathematical_program_result.h"
 #include "drake/systems/analysis/simulator.h"
 #include "drake/systems/analysis/simulator_gflags.h"
@@ -41,7 +42,6 @@ using Eigen::MatrixXd;
 using Eigen::Vector2d;
 using Eigen::Vector3d;
 using Eigen::VectorXd;
-using examples::multibody::four_bar::AssembleWelds;
 using geometry::SceneGraph;
 using math::RigidTransformd;
 using multibody::AddMultibodyPlantSceneGraph;
@@ -56,6 +56,7 @@ using multibody::ModelInstanceIndex;
 using multibody::MultibodyPlant;
 using multibody::Parser;
 using multibody::RevoluteJoint;
+using multibody::SatisfyMultibodyPlantConstraints;
 using solvers::MathematicalProgramResult;
 using systems::Context;
 using systems::Diagram;
@@ -440,8 +441,13 @@ void StrandbeestUnassembledDemo::FindLegs() {
 /* Assembles the active parts of the model, holding locked joints, or throws
 an error mentioning `what` was being assembled. */
 void StrandbeestUnassembledDemo::AssembleOrThrow(const std::string& what) {
-  const MathematicalProgramResult result =
-      AssembleWelds(*strandbeest_, &mutable_plant_context());
+  // Find the configuration nearest this one that satisfies all of the plant's
+  // constraints, including the welds that close the loops and the locks. To
+  // get the same assembly in every build, use IPOPT rather than letting Drake
+  // choose a solver, since its choice depends on the build.
+  const solvers::IpoptSolver ipopt;
+  const MathematicalProgramResult result = SatisfyMultibodyPlantConstraints(
+      *strandbeest_, &mutable_plant_context(), &ipopt);
   if (!result.is_success()) {
     throw std::runtime_error(fmt::format(
         "Failed to assemble {}: {} reported {}.", what,
