@@ -47,7 +47,10 @@ class ExpressionCell {
   std::atomic<int>& use_count() const { return use_count_; }
 
   /* Returns expression kind. */
-  [[nodiscard]] ExpressionKind get_kind() const { return kind_; }
+  [[nodiscard]] ExpressionKind get_kind() const {
+    return static_cast<ExpressionKind>(
+        static_cast<std::uint32_t>(ExpressionKind::Var) + kind_offset_);
+  }
 
   /* Sends all hash-relevant bytes for this ExpressionCell type into the given
    * hasher, per the @ref hash_append concept -- except for get_kind(), because
@@ -114,7 +117,9 @@ class ExpressionCell {
 
  private:
   mutable std::atomic<int> use_count_{0};
-  const ExpressionKind kind_{};
+  // Stored as an offset from ExpressionKind::Var, because the full kind would
+  // grow every cell by 8 bytes.
+  const std::uint8_t kind_offset_{};
   const bool is_polynomial_{false};
   bool is_expanded_{false};
 };
