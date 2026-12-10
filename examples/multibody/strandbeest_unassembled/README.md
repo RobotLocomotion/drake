@@ -11,10 +11,9 @@ trigonometry. Drake does the rest:
   that the pins form, three per leg, and models each one with a weld
   constraint. See [Loops in the body-joint graph][loops] for more about how
   Drake models loops.
-* `AssembleWelds()`, from the [`four_bar_unassembled`][four_bar_unassembled]
-  example, assembles the legs by optimization: it finds the configuration
-  nearest the unassembled one that satisfies every weld. Nothing in it is
-  specific to either example, so you can adapt it for your own models.
+* `SatisfyMultibodyPlantConstraints()` assembles the legs by optimization: it
+  finds the configuration nearest the unassembled one that satisfies all of
+  the plant's constraints, including every weld.
 * Motors that the program adds turn each leg's crank to its phase on the
   crankshaft, in simulation, and the cranks are locked there.
 * Finally the crankshaft turns, and the legs walk the machine along the ground.
@@ -56,12 +55,12 @@ time:
    specified the same way (or as its mirror image), with its crank lined up
    with the others, and some parts' holes are away from the pins they belong
    on.
-2. Once the legs are assembled, with all of their cranks lined up. This step
-   is not simulated: `AssembleWelds()` solves a `MathematicalProgram` for the
-   assembled configuration directly. The optimizer doesn't say how the legs got
-   there, so the program just interpolates their joint angles from their
-   specified configuration to their assembled one, over three seconds, so that
-   you can watch.
+2. Once the legs are assembled, with all of their cranks lined up. This step is
+   not simulated: `SatisfyMultibodyPlantConstraints()` solves a
+   `MathematicalProgram` for the assembled configuration directly. The optimizer
+   doesn't say how the legs got there, so the program just interpolates their
+   joint angles from their specified configuration to their assembled one, over
+   three seconds, so that you can watch.
 3. Once each crank has been turned to its phase on the crankshaft and locked
    there. This step is simulated: motors turn the cranks while the weld
    constraints keep the legs assembled.
@@ -195,10 +194,10 @@ which forces a model to be described already assembled. See
 ## How the machine is assembled
 
 A linkage with loops can usually be assembled in more than one way, and
-`AssembleWelds()` finds the way nearest where it starts. So the model file
-specifies each leg as it looks with its crank pointing straight away from it,
-and the program assembles every leg with its crank there, at zero. That puts
-every leg on the intended branch at once.
+`SatisfyMultibodyPlantConstraints()` finds the way nearest where it starts. So
+the model file specifies each leg as it looks with its crank pointing straight
+away from it, and the program assembles every leg with its crank there, at zero.
+That puts every leg on the intended branch at once.
 
 There is one exception: for drama, the model file specifies bar f horizontally,
 far from where it hangs in the assembled leg, so the program turns f most of
@@ -213,7 +212,7 @@ legs over and over with the optimizer. Meanwhile, the chassis and the
 crankshaft stay locked.
 
 `Run()`, at the top of `strandbeest_unassembled.cc`, tells this story in
-order. `AssembleWelds()` is in `../four_bar/assemble_welds.h` and `.cc`.
+order.
 
 `test/jansen_leg_assembly_test.cc` checks that the one-leg model assembles the
 way Jansen designed it, rather than in one of the other ways its parts can fit
