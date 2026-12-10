@@ -39,6 +39,7 @@
 // #include "drake/multibody/inverse_kinematics/polyhedron_constraint.h"
 // #include "drake/multibody/inverse_kinematics/position_constraint.h"
 // #include "drake/multibody/inverse_kinematics/position_cost.h"
+// #include "drake/multibody/inverse_kinematics/satisfy_multibody_plant_constraints.h"
 // #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
 
 // Symbol: pydrake_doc_multibody_inverse_kinematics
@@ -59,10 +60,11 @@ Adds joint limits constraints, unit quaternion constraints, and
 constraints for any locked joints (via Joint∷Lock()). Note that you
 must pass a valid ``plant_context`` to use joint locking. A locked
 joint is held at its position in ``plant_context``, even if that is
-outside its limits. This also sets the initial guess in ``prog`` for
-the positions of each locked joint, and for each unlocked quaternion
-(to the normalized quaternion in ``plant_context``, or to the identity
-if there is no ``plant_context``).
+outside its limits, except that a quaternion is held at its normalized
+value. This also sets the initial guess in ``prog`` for the positions
+of each locked joint, and for each quaternion (to the normalized
+quaternion in ``plant_context``, or to the identity if there is no
+``plant_context`` or that quaternion is zero).
 
 Adds constraints for coupler, distance, ball, weld, and tendon
 constraints. For a distance or tendon constraint with infinite
@@ -86,9 +88,18 @@ met as well as those solvers promise, though a solver may meet an
 exact equality more precisely. Zero tolerances impose these
 constraints exactly. Distance constraints are always imposed exactly.
 
+To move the positions in a context to the nearest configuration that
+satisfies all of these constraints, for example to assemble a model
+with kinematic loops before simulating it, you can use
+SatisfyMultibodyPlantConstraints(), which sets up and solves that
+program for you.
+
 See also:
     AddUnitQuaternionConstraintOnPlant() for the unit quaternion
     constraints.
+
+See also:
+    SatisfyMultibodyPlantConstraints() to assemble a plant.
 
 Precondition:
     plant.is_finalized() == true.
@@ -4336,6 +4347,87 @@ version (using MultibodyPlant<double> and Context<double>). Except the
 gradient of the cost is computed from autodiff.)""";
         } ctor;
       } PositionCost;
+      // Symbol: drake::multibody::SatisfyMultibodyPlantConstraints
+      struct /* SatisfyMultibodyPlantConstraints */ {
+        // Source: drake/multibody/inverse_kinematics/satisfy_multibody_plant_constraints.h
+        const char* doc =
+R"""(Performs "assembly" by finding joint coordinates that satisfy every
+kinematic constraint that AddMultibodyPlantConstraints() imposes. That
+includes the weld constraints that MultibodyPlant∷Finalize() adds to
+close kinematic loops, so a model can be defined unassembled and then
+assembled this way before it is simulated.
+
+We look for the nearest feasible configuration from the starting
+configuration in the given ``plant_context``. ("Nearest" is in a
+least-squares sense over the joint coordinates q.) There are two
+adjustments: an unlocked joint that is outside its position limits
+counts as starting at the limit it violates, and each quaternion is
+normalized (or replaced by the identity if it is zero). A locked joint
+is held where it is, even if it is outside its limits.
+
+The search is local. A mechanism with kinematic loops can usually be
+assembled in more than one way. From a far-away start, the solver may
+find one that isn't the nearest. Which one it finds can then depend on
+the solver, and different builds of Drake may have different default
+solvers. To get the same assembly in every build of Drake, specify
+``solver``. A solver reports success once it meets the constraints to
+within its own feasibility tolerance, and weld and ball constraints
+are imposed within the default tolerances of
+AddMultibodyPlantConstraints().
+
+If the solver fails, ``plant_context`` is left holding the positions
+at which it stopped, if the solver reports them (see ``plant_context``
+below). Visualizing that configuration can help you debug a model that
+won't assemble, because it often shows which constraints couldn't be
+satisfied; typically some of them conflict with each other, or with a
+locked joint or a joint limit. You may find it helpful to perform a
+difficult assembly in stages, first with some joints locked or
+constraints disabled.
+
+Parameter ``plant``:
+    The plant to be assembled.
+
+Parameter ``plant_context``:
+    On entry, the starting configuration, along with which joints are
+    locked and which constraints are active. On return, it holds the
+    positions at which the solver finished, as result.GetSolution()
+    reports them: the assembled configuration on success, and on
+    failure the configuration at which the solver stopped. If the
+    solver stopped without reporting any positions, they are left as
+    they were. They are also left as they were on failure whenever
+    every constraint is linear (there are no kinematic loops, unlocked
+    quaternions, or distance, ball, or weld constraints), since the
+    program is then convex, and solvers for convex programs report no
+    such positions.
+
+Parameter ``solver``:
+    The solver to use. If null, Drake chooses one, as solvers∷Solve()
+    does.
+
+Parameter ``solver_options``:
+    Options for the solver, or null to use its defaults.
+
+Returns:
+    The solver's result.
+
+Raises:
+    RuntimeError if ``plant_context`` is null or is not a context for
+    ``plant``.
+
+Raises:
+    RuntimeError if ``plant`` has constraints that
+    AddMultibodyPlantConstraints() does not support.
+
+Raises:
+    RuntimeError if ``solver`` is unavailable or cannot solve this
+    kind of program.
+
+See also:
+    AddMultibodyPlantConstraints(), Joint∷Lock()
+
+See also:
+    MultibodyPlant∷SetConstraintActiveStatus())""";
+      } SatisfyMultibodyPlantConstraints;
       // Symbol: drake::multibody::SelectDataForCollisionConstraintFunction
       struct /* SelectDataForCollisionConstraintFunction */ {
         // Source: drake/multibody/inverse_kinematics/differential_inverse_kinematics_system.h

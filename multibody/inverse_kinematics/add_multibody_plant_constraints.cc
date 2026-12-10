@@ -117,15 +117,25 @@ std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
     if (joint.type_name() == QuaternionFloatingJoint<double>::kTypeName) {
       const int start = joint.position_start();
       constexpr int kSize = 4;
+      // The context's quaternion, normalized, or the identity if there is no
+      // context or its quaternion is zero. Dividing by the largest component
+      // first keeps the norm from overflowing or underflowing.
+      Eigen::Vector4d quat{1, 0, 0, 0};  // Use Drake ordering, not Eigen's.
+      if (plant_context) {
+        const Eigen::Vector4d context_quat =
+            current_positions.segment<kSize>(start);
+        const double largest = context_quat.cwiseAbs().maxCoeff();
+        if (largest > 0) {
+          quat = (context_quat / largest).normalized();
+        }
+      }
+      prog->SetInitialGuess(q.segment<kSize>(start), quat);
       if (plant_context && is_locked.segment<kSize>(start).any()) {
         // Sanity check the MultibodyTree invariant.
         DRAKE_DEMAND(is_locked.segment<kSize>(start).all());
         // Lock to the normalized value, in lieu of a unit norm constraint.
-        const Eigen::Vector4d quat =
-            current_positions.segment<kSize>(start).normalized();
         lb.segment<kSize>(start) = quat;
         ub.segment<kSize>(start) = quat;
-        prog->SetInitialGuess(q.segment<kSize>(start), quat);
       } else {
         // TODO(russt): Probably the joint limits should be [-1, 1] coming
         // right out of the MultibodyPlant.
@@ -139,16 +149,6 @@ std::vector<Binding<Constraint>> AddMultibodyPlantConstraints(
             .evaluator()
             ->set_description(fmt::format(
                 "Unit quaternion constraint for joint {}", joint.name()));
-        // Start from the context's orientation, if there is one. Unlike
-        // normalized(), stableNormalized() also works for a quaternion whose
-        // squared norm would overflow or underflow.
-        Eigen::Vector4d quat{1, 0, 0, 0};  // Use Drake ordering, not Eigen's.
-        const Eigen::Vector4d context_quat =
-            current_positions.segment<kSize>(start);
-        if (plant_context && context_quat.cwiseAbs().maxCoeff() > 0) {
-          quat = context_quat.stableNormalized();
-        }
-        prog->SetInitialGuess(q.segment<kSize>(start), quat);
       }
     }
   }
