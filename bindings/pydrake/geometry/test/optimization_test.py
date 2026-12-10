@@ -428,7 +428,7 @@ class TestGeometryOptimization(unittest.TestCase):
         ]:
             with (
                 self.subTest(data=data),
-                self.assertRaisesRegex(SystemExit, message),
+                self.assertRaisesRegex(RuntimeError, message),
             ):
                 yaml_load_typed(
                     schema=mut.HPolyhedron, data=data, defaults=defaults

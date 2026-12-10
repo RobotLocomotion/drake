@@ -263,7 +263,7 @@ class TestSensors(unittest.TestCase):
                 try:
                     image.at(x, y)[c]
                     self.assertTrue(False)
-                except SystemExit:
+                except RuntimeError:
                     pass
                 except IndexError:
                     pass
