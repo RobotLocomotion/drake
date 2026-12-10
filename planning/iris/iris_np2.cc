@@ -585,7 +585,7 @@ HPolyhedron IrisNp2(const SceneGraphCollisionChecker& checker,
   bool do_debugging_visualization =
       options.sampled_iris_options.meshcat && nq <= 3;
 
-  const std::string seed_point_msg =
+  const std::string seed_point_message =
       "IrisNp2: terminating iterations because the seed point is no longer in "
       "the region.";
 
@@ -1031,7 +1031,7 @@ HPolyhedron IrisNp2(const SceneGraphCollisionChecker& checker,
             const bool seed_point_requirement =
                 A.row(num_constraints - 1) * seed <= b(num_constraints - 1);
             if (!seed_point_requirement) {
-              log()->info(seed_point_msg);
+              log()->info(seed_point_message);
               return P;
             }
           }

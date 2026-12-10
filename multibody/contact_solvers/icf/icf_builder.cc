@@ -518,11 +518,11 @@ void IcfBuilder<T>::SetWeldConstraints(const systems::Context<T>& context,
     //  a weld constraint to bodies connected already by a weld joint) and
     //  decide whether we need to do anything about them.
     if (A_anchored && B_anchored) {
-      const std::string msg = fmt::format(
+      const std::string message = fmt::format(
           "Creating a weld constraint between bodies '{}' and '{}' where "
           "both are welded to the world is not allowed.",
           body_A.name(), body_B.name());
-      throw std::logic_error(msg);
+      throw std::logic_error(message);
     }
 
     // If B is anchored but A is not, swap roles so that the "B" body in the
@@ -595,11 +595,11 @@ void IcfBuilder<T>::SetBallConstraints(const systems::Context<T>& context,
     //  that it fails as fast as possible. Currently, the earliest this can
     //  happen is in MbP::Finalize() after the topology has been finalized.
     if (A_anchored && B_anchored) {
-      const std::string msg = fmt::format(
+      const std::string message = fmt::format(
           "Creating a ball constraint between bodies '{}' and '{}' where "
           "both are welded to the world is not allowed.",
           body_A.name(), body_B.name());
-      throw std::logic_error(msg);
+      throw std::logic_error(message);
     }
 
     // If B is anchored but A is not, swap roles so that the "B" body in the

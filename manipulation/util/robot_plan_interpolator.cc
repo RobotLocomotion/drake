@@ -29,7 +29,7 @@ struct RobotPlanInterpolator::PlanData {
   PlanData() {}
 
   double start_time{0};
-  std::vector<char> encoded_msg;
+  std::vector<char> encoded_message;
   PiecewisePolynomial<double> pp;
   PiecewisePolynomial<double> pp_deriv;
   PiecewisePolynomial<double> pp_double_deriv;
@@ -169,13 +169,13 @@ systems::EventStatus RobotPlanInterpolator::UpdatePlanOnNewMessage(
   // I (sammy-tri) wish I could think of a more effective way to
   // determine that a new message has arrived, but unfortunately
   // this is the best I've got.
-  std::vector<char> encoded_msg(plan_input.getEncodedSize());
-  plan_input.encode(encoded_msg.data(), 0, encoded_msg.size());
-  if (encoded_msg == plan.encoded_msg) {
+  std::vector<char> encoded_message(plan_input.getEncodedSize());
+  plan_input.encode(encoded_message.data(), 0, encoded_message.size());
+  if (encoded_message == plan.encoded_message) {
     return systems::EventStatus::DidNothing();
   }
 
-  plan.encoded_msg.swap(encoded_msg);
+  plan.encoded_message.swap(encoded_message);
   if (plan_input.num_states == 0) {
     // The plan is empty.  Encode a plan for the current planned position.
     const double current_plan_time = context.get_time() - plan.start_time;

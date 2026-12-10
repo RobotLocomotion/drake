@@ -129,16 +129,16 @@ TEST_F(AffineSystemTest, UpdateCoefficients) {
 
   // Tests output dependency consistency.
   auto dut_zero_C = AffineSystem<double>(A_, B_, f0_, C_zero, D_, y0_);
-  const std::string error_msg_regex =
+  const std::string error_message_regex =
       ".*This would change the dependencies of the output port.*";
   DRAKE_EXPECT_THROWS_MESSAGE(
       dut_zero_C.UpdateCoefficients(new_A, new_B, new_f0, new_C, new_D, new_y0),
-      error_msg_regex);
+      error_message_regex);
 
   auto dut_zero_D = AffineSystem<double>(A_, B_, f0_, C_, D_zero, y0_);
   DRAKE_EXPECT_THROWS_MESSAGE(
       dut_zero_D.UpdateCoefficients(new_A, new_B, new_f0, new_C, new_D, new_y0),
-      error_msg_regex);
+      error_message_regex);
 }
 
 TEST_F(AffineSystemTest, UpdateCoefficientsButWrongSize) {
@@ -149,21 +149,27 @@ TEST_F(AffineSystemTest, UpdateCoefficientsButWrongSize) {
   const Eigen::Matrix4d new_D = Eigen::Matrix4d::Zero();
   const Eigen::Vector4d new_y0 = Eigen::Vector4d::Zero();
 
-  const std::string error_msg_regrex =
+  const std::string error_message_regex =
       "^New and current .* have different sizes\\.$";
 
   DRAKE_EXPECT_THROWS_MESSAGE(
-      dut_->UpdateCoefficients(new_A, B_, f0_, C_, D_, y0_), error_msg_regrex);
+      dut_->UpdateCoefficients(new_A, B_, f0_, C_, D_, y0_),
+      error_message_regex);
   DRAKE_EXPECT_THROWS_MESSAGE(
-      dut_->UpdateCoefficients(A_, new_B, f0_, C_, D_, y0_), error_msg_regrex);
+      dut_->UpdateCoefficients(A_, new_B, f0_, C_, D_, y0_),
+      error_message_regex);
   DRAKE_EXPECT_THROWS_MESSAGE(
-      dut_->UpdateCoefficients(A_, B_, new_f0, C_, D_, y0_), error_msg_regrex);
+      dut_->UpdateCoefficients(A_, B_, new_f0, C_, D_, y0_),
+      error_message_regex);
   DRAKE_EXPECT_THROWS_MESSAGE(
-      dut_->UpdateCoefficients(A_, B_, f0_, new_C, D_, y0_), error_msg_regrex);
+      dut_->UpdateCoefficients(A_, B_, f0_, new_C, D_, y0_),
+      error_message_regex);
   DRAKE_EXPECT_THROWS_MESSAGE(
-      dut_->UpdateCoefficients(A_, B_, f0_, C_, new_D, y0_), error_msg_regrex);
+      dut_->UpdateCoefficients(A_, B_, f0_, C_, new_D, y0_),
+      error_message_regex);
   DRAKE_EXPECT_THROWS_MESSAGE(
-      dut_->UpdateCoefficients(A_, B_, f0_, C_, D_, new_y0), error_msg_regrex);
+      dut_->UpdateCoefficients(A_, B_, f0_, C_, D_, new_y0),
+      error_message_regex);
 }
 
 TEST_F(AffineSystemTest, DefaultAndRandomState) {

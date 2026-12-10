@@ -266,16 +266,16 @@ class ContactResultMaker final : public LeafSystem<double> {
         query_object.ComputeContactSurfaces(contact_representation);
     const int num_contacts = static_cast<int>(contacts.size());
 
-    auto& msg = *results;
-    msg.timestamp = context.get_time() * 1e6;  // express in microseconds.
-    msg.num_point_pair_contacts = 0;
-    msg.point_pair_contact_info.resize(msg.num_point_pair_contacts);
-    msg.num_hydroelastic_contacts = num_contacts;
-    msg.hydroelastic_contacts.resize(num_contacts);
+    auto& message = *results;
+    message.timestamp = context.get_time() * 1e6;  // express in microseconds.
+    message.num_point_pair_contacts = 0;
+    message.point_pair_contact_info.resize(message.num_point_pair_contacts);
+    message.num_hydroelastic_contacts = num_contacts;
+    message.hydroelastic_contacts.resize(num_contacts);
 
     for (int i = 0; i < num_contacts; ++i) {
       lcmt_hydroelastic_contact_surface_for_viz& surface_message =
-          msg.hydroelastic_contacts[i];
+          message.hydroelastic_contacts[i];
       const ContactSurface<double>& surface = contacts[i];
 
       // TODO(SeanCurtis-TRI): This currently skips the full naming and doesn't

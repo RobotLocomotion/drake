@@ -21,14 +21,14 @@ GTEST_TEST(LcmLogTest, LcmLogTestSaveAndRead) {
   auto w_log = std::make_unique<DrakeLcmLog>("test.log", true);
   const std::string channel_name("test_channel");
 
-  lcmt_drake_signal msg{};
-  msg.dim = 1;
-  msg.val.push_back(0.1);
-  msg.coord.push_back("test");
-  msg.timestamp = 1234;
+  lcmt_drake_signal message{};
+  message.dim = 1;
+  message.val.push_back(0.1);
+  message.coord.push_back("test");
+  message.timestamp = 1234;
 
   const double log_time = 111;
-  Publish(w_log.get(), channel_name, msg, log_time);
+  Publish(w_log.get(), channel_name, message, log_time);
   // Finish writing.
   w_log.reset();
 
@@ -38,8 +38,8 @@ GTEST_TEST(LcmLogTest, LcmLogTestSaveAndRead) {
   std::vector<lcmt_drake_signal> messages(3, lcmt_drake_signal{});
   for (int i = 0; i < 3; i++) {
     Subscribe(r_log.get(), channel_name,
-              std::function{[i, &messages](const lcmt_drake_signal& message) {
-                messages[i] = message;
+              std::function{[i, &messages](const lcmt_drake_signal& x) {
+                messages[i] = x;
               }});
   }
 
@@ -57,13 +57,13 @@ GTEST_TEST(LcmLogTest, LcmLogTestSaveAndRead) {
   r_log->DispatchMessageAndAdvanceLog(r_time);
 
   for (int i = 0; i < 3; i++) {
-    const auto& decoded_msg = messages[i];
-    EXPECT_EQ(msg.dim, decoded_msg.dim);
-    EXPECT_EQ(msg.val.size(), decoded_msg.val.size());
-    EXPECT_EQ(msg.val[0], decoded_msg.val[0]);
-    EXPECT_EQ(msg.coord.size(), decoded_msg.coord.size());
-    EXPECT_EQ(msg.coord[0], decoded_msg.coord[0]);
-    EXPECT_EQ(msg.timestamp, decoded_msg.timestamp);
+    const auto& decoded_message = messages[i];
+    EXPECT_EQ(message.dim, decoded_message.dim);
+    EXPECT_EQ(message.val.size(), decoded_message.val.size());
+    EXPECT_EQ(message.val[0], decoded_message.val[0]);
+    EXPECT_EQ(message.coord.size(), decoded_message.coord.size());
+    EXPECT_EQ(message.coord[0], decoded_message.coord[0]);
+    EXPECT_EQ(message.timestamp, decoded_message.timestamp);
   }
 
   EXPECT_TRUE(multichannel_received);
