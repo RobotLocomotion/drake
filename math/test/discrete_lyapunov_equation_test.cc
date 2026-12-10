@@ -366,8 +366,7 @@ GTEST_TEST(RealDiscreteLyapunovEquation,
 
   // The dense reference is ill-conditioned at this scale, so compare against
   // the exact solution instead.
-  const MatrixXd X =
-      internal::SolveTransposedDiscreteSylvester(S_1, s_11, C);
+  const MatrixXd X = internal::SolveTransposedDiscreteSylvester(S_1, s_11, C);
   MatrixXd X_expected(3, 1);
   X_expected << 0, -40.0 / 53.0, -72.0 / 53.0;
   EXPECT_LT((X - X_expected).norm(), 1e-12);
@@ -434,6 +433,49 @@ GTEST_TEST(RealDiscreteLyapunovEquation, SolveReduced20by20MixedBlockTest) {
   EXPECT_TRUE(CompareMatrices(X, X_ref, 1e-10, MatrixCompareType::relative));
   EXPECT_TRUE(
       CompareMatrices(X, X.transpose(), 1e-12, MatrixCompareType::absolute));
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation, PreserveStructuralSubdiagonalTest) {
+  // The trailing 2-by-2 Schur block has a small but structural subdiagonal.
+  MatrixXd A(3, 3);
+  // clang-format off
+  A << 2, 0, 0,
+       0, 0.5, 1,
+       0, -5e-16, 0.5;
+  // clang-format on
+  MatrixXd Q = MatrixXd::Zero(3, 3);
+  Q(0, 2) = Q(2, 0) = -1;
+  SolveRealLyapunovEquationAndVerify(A, Q);
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation, PreserveLocalPivotsTest) {
+  // FullPivLU can discard the small pivot in the local 2-by-2 system and
+  // return an all-zero solution.
+  MatrixXd A(3, 3);
+  // clang-format off
+  A << -0.5, 0, 0,
+       0, -0.5, 3 * std::ldexp(1.0, 25),
+       0, -std::ldexp(1.0, -29), -0.5;
+  // clang-format on
+  MatrixXd Q = MatrixXd::Zero(3, 3);
+  Q(0, 1) = Q(1, 0) = 1;
+  SolveRealLyapunovEquationAndVerify(A, Q);
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation, PreserveUnderflowedTermTest) {
+  // The known term S_1^T X s_11 must form S_1 * s_11 before multiplying by
+  // X; otherwise 2^-1080 rounds to zero before s_11 can scale it back up.
+  MatrixXd A = MatrixXd::Zero(4, 4);
+  A(1, 0) = std::ldexp(1.0, 120);
+  A(0, 1) = -std::ldexp(1.0, -122);
+  A(2, 3) = std::ldexp(1.0, -120);
+  MatrixXd Q = MatrixXd::Zero(4, 4);
+  Q(1, 2) = Q(2, 1) = std::ldexp(1.0, -960);
+
+  const MatrixXd X = RealDiscreteLyapunovEquation(A, Q);
+  const double expected = std::ldexp(1.0, -960);
+  EXPECT_NE(X(0, 3), 0.0);
+  EXPECT_NEAR(X(0, 3) / expected, 1.0, 1e-12);
 }
 }  // namespace
 }  // namespace math

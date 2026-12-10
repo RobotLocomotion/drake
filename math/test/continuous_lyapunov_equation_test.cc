@@ -457,6 +457,34 @@ GTEST_TEST(RealContinuousLyapunovEquation, SolveReduced20by20MixedBlockTest) {
   EXPECT_TRUE(
       CompareMatrices(X, X.transpose(), 1e-12, MatrixCompareType::absolute));
 }
+
+GTEST_TEST(RealContinuousLyapunovEquation, PreserveStructuralSubdiagonalTest) {
+  // A = [[1, 0, 0], [0, -1, 1], [0, -1e-15, -1]]. The trailing conjugate
+  // pair is one 2-by-2 Schur block; its subdiagonal must not be discarded.
+  MatrixXd A(3, 3);
+  // clang-format off
+  A << 1, 0, 0,
+       0, -1, 1,
+       0, -1e-15, -1;
+  // clang-format on
+  MatrixXd Q = MatrixXd::Zero(3, 3);
+  Q(0, 2) = Q(2, 0) = -1;
+  SolveRealLyapunovEquationAndVerify(A, Q);
+}
+
+GTEST_TEST(RealContinuousLyapunovEquation, PreserveLocalPivotsTest) {
+  // FullPivLU can discard the small pivot in the local 2-by-2 system and
+  // return an all-zero solution.
+  MatrixXd A(3, 3);
+  // clang-format off
+  A << -0.5, 0, 0,
+       0, -0.5, std::ldexp(1.0, 27),
+       0, -std::ldexp(1.0, -25), -0.5;
+  // clang-format on
+  MatrixXd Q = MatrixXd::Zero(3, 3);
+  Q(0, 1) = Q(1, 0) = 1;
+  SolveRealLyapunovEquationAndVerify(A, Q);
+}
 }  // namespace
 }  // namespace math
 }  // namespace drake

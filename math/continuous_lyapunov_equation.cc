@@ -5,7 +5,7 @@
 #include <limits>
 #include <stdexcept>
 
-#include <Eigen/LU>
+#include <Eigen/QR>
 
 #include "drake/common/drake_assert.h"
 #include "drake/common/is_approx_equal_abstol.h"
@@ -135,16 +135,11 @@ MatrixXd SolveTransposedSylvester(const Eigen::Ref<const MatrixXd>& S_1,
   MatrixXd X(q, n);
   int i{0};
   while (i < q) {
-    // Detect a 2-by-2 block from the two diagonal entries. The
-    // superdiagonal can be arbitrarily large without changing the block
-    // structure, so including it would mask a genuine subdiagonal.
-    const bool has_candidate{i + 1 < q};
-    const double local_scale{
-        has_candidate ? std::abs(S_1(i, i)) + std::abs(S_1(i + 1, i + 1))
-                      : std::abs(S_1(i, i))};
-    const double tolerance{kTolerance * local_scale};
-    const bool is_2x2{
-        has_candidate && (std::abs(S_1(i + 1, i)) > tolerance)};
+    // Eigen's RealSchur stores a 1-by-1 block with an exact zero
+    // subdiagonal and a 2-by-2 block with a structural nonzero subdiagonal.
+    // Use that structure instead of a tolerance, which can split a genuine
+    // block when its entries span many scales.
+    const bool is_2x2{(i + 1 < q) && (S_1(i + 1, i) != 0.0)};
     const int p{is_2x2 ? 2 : 1};
     Matrix2d B = Matrix2d::Zero();
     B.topLeftCorner(p, p) = S_1.block(i, i, p, p).transpose();
@@ -169,7 +164,7 @@ MatrixXd SolveTransposedSylvester(const Eigen::Ref<const MatrixXd>& S_1,
       for (int row = 0; row < p; ++row) rhs(col * p + row) = R(row, col);
     }
     Eigen::Vector4d x = Eigen::Vector4d::Zero();
-    x.head(d) = M.topLeftCorner(d, d).fullPivLu().solve(rhs.head(d));
+    x.head(d) = M.topLeftCorner(d, d).colPivHouseholderQr().solve(rhs.head(d));
     for (int col = 0; col < n; ++col) {
       for (int row = 0; row < p; ++row) X(i + row, col) = x(col * p + row);
     }
