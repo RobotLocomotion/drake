@@ -2,6 +2,11 @@
 #include "drake/common/symbolic/expression/all.h"
 /* clang-format on */
 
+#include <cfenv>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -254,6 +259,41 @@ TEST_F(BoxedCellTest, MoveAssignConstantOntoCell) {
   EXPECT_EQ(original.constant(), 0.0);
   EXPECT_EQ(dut.get_kind(), ExpressionKind::Constant);
   EXPECT_EQ(dut.constant(), 0.25);
+}
+
+// The bits of a tagged cell must be a quiet NaN, so that arithmetic on them
+// does not raise the (sticky) floating-point "invalid" exception flag.
+TEST_F(BoxedCellTest, TaggedValueIsQuietNaN) {
+  BoxedCell dut;
+  dut.SetSharedCell(MakeVarCell());
+  const double value = dut.constant_or_nan();
+  ASSERT_TRUE(std::isnan(value));
+  std::uint64_t bits;
+  std::memcpy(&bits, &value, sizeof(bits));
+  constexpr std::uint64_t quiet_bit = std::uint64_t{1} << 51;
+  EXPECT_NE(bits & quiet_bit, 0);
+
+  std::feclearexcept(FE_ALL_EXCEPT);
+  volatile double one = 1.0;
+  volatile double sum = value + one;
+  volatile double product = value * one;
+  volatile double quotient = value / one;
+  (void)sum;
+  (void)product;
+  (void)quotient;
+  EXPECT_EQ(std::fetestexcept(FE_INVALID), 0);
+}
+
+// Infinities are Constants, not tagged cells.
+TEST_F(BoxedCellTest, Infinities) {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  for (const double value : {inf, -inf}) {
+    const BoxedCell dut{value};
+    EXPECT_EQ(dut.get_kind(), ExpressionKind::Constant);
+    EXPECT_TRUE(dut.is_constant());
+    EXPECT_EQ(dut.constant(), value);
+    EXPECT_FALSE(dut.is_kind<ExpressionKind::Var>());
+  }
 }
 
 // Sanity check for NaN cell vs BoxedCell::value_ being NaN.

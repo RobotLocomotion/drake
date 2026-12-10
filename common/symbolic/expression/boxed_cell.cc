@@ -35,21 +35,19 @@ void BoxedCell::SetSharedCell(const ExpressionCell* cell) noexcept {
 
   // Convert the `cell` pointer to a bit pattern.
   // https://en.cppreference.com/w/cpp/language/reinterpret_cast (case 2)
-  uintptr_t bit_buffer = reinterpret_cast<uintptr_t>(cell);
+  const std::uint64_t pointer = reinterpret_cast<std::uintptr_t>(cell);
 
-  // Compute (and check) the tag.
-  const uint16_t tag = static_cast<uint16_t>(cell->get_kind());
-  // It must have the NaN bits set.
-  DRAKE_ASSERT((tag & 0x7FF0) == 0x7FF0);
-  // It must NOT have a zero in the low nibble. Otherwise, we could confuse
-  // the tag with +Infinity (0x7FF0...) or -Infinity (0x8FF0...).
-  DRAKE_ASSERT((tag & 0x000F) != 0);
+  // The pointer must be 8-byte aligned, and must fit within 48 bits, so that
+  // `pointer >> 3` fits within the 45 bits we have available.
+  DRAKE_ASSERT((pointer & 0x7) == 0);
+  DRAKE_ASSERT((pointer >> 48) == 0);
 
-  // Set the upper 16 bits of the point to the tag (i.e., the kind). They
-  // must have already been zero (due the limit of 48-bit addressable physical
-  // address space on our supported platforms).
-  DRAKE_ASSERT((bit_buffer & (0xFFFFull << 48)) == 0);
-  bit_buffer |= static_cast<uintptr_t>(tag) << 48;
+  const ExpressionKind kind = cell->get_kind();
+  const std::uint64_t tag = static_cast<std::uint64_t>(kind);
+  DRAKE_ASSERT(kind >= ExpressionKind::Var);
+  DRAKE_ASSERT((tag >> 19) == 0);
+
+  const std::uint64_t bit_buffer = (tag << kTagShift) | (pointer >> 3);
 
   // Bit-cast it into a double.
   static_assert(sizeof(value_) == sizeof(bit_buffer));

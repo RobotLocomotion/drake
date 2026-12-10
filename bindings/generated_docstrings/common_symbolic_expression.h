@@ -707,10 +707,11 @@ R"""(Returns string representation of Expression.)""";
         // Source: drake/common/symbolic/expression/expression_kind.h
         const char* doc =
 R"""(Kinds of symbolic expressions. The constants here are carefully chosen
-to support nanboxing. For all elements except Constant, the bit
-pattern must have have 0x7FF0 bits set but must not be exactly 0x7FF0
-nor 0xFFF0 (reserved for ±infinity). Refer to the details in
-boxed_cell.h for more information.)""";
+to support nanboxing. Every element except Constant must be at least
+Var, and must fit in 19 bits (so that it can be stored in the sign,
+exponent, quiet, and kind bits of a boxed cell). The values are
+consecutive so that BoxedCell can decode a kind with a single
+comparison. Refer to the details in boxed_cell.h for more information.)""";
         // Symbol: drake::symbolic::ExpressionKind::Abs
         struct /* Abs */ {
           // Source: drake/common/symbolic/expression/expression_kind.h

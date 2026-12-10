@@ -7,6 +7,7 @@ import warnings
 import numpy as np
 
 import pydrake.common
+from pydrake.common import _binder
 from pydrake.common.containers import EqualToDict
 from pydrake.common.deprecation import install_numpy_warning_filters
 from pydrake.common.test_utilities import numpy_compare
@@ -1047,6 +1048,54 @@ class TestSymbolicExpression(unittest.TestCase):
                 assert_pickle(
                     test=self, obj=expr, value_to_compare=lambda x: repr(x)
                 )
+
+    def test_unpickle_golden_expressions(self):
+        # Pickles written by Drake before ExpressionKind was renumbered. They
+        # must load indefinitely.
+        nan = (
+            b"\x80\x04\x95N\x00\x00\x00\x00\x00\x00\x00\x8c\x10pydrake"
+            b".symbolic\x94\x8c\nExpression\x94\x93\x94)\x81\x94h\x00"
+            b"\x8c\x0eExpressionKind\x94\x93\x94M\xfa\xff\x85\x94R\x94"
+            b"G\x7f\xf8\x00\x00\x00\x00\x00\x00\x86\x94b."
+        )
+        add = (
+            b"\x80\x04\x95\xb5\x00\x00\x00\x00\x00\x00\x00\x8c\x10pydr"
+            b"ake.symbolic\x94\x8c\nExpression\x94\x93\x94)\x81\x94(h"
+            b"\x00\x8c\x0eExpressionKind\x94\x93\x94M\xf2\x7f\x85\x94R"
+            b"\x94G\x00\x00\x00\x00\x00\x00\x00\x00h\x02)\x81\x94h\x05"
+            b"M\xf1\x7f\x85\x94R\x94h\x00\x8c\x08Variable\x94\x93\x94)"
+            b"\x81\x94\x8a\x11\x9c\x00\x00\x00\x9c\xa0\x87\xa1\x00\x1f"
+            b"\xb2\xafx\x15)\xf1\x00\x8c\x01x\x94\x86\x94b\x86\x94bh"
+            b"\x02)\x81\x94h\nh\x0c)\x81\x94\x8a\x11\x9d\x00\x00\x00"
+            b"\x9c\xa0\x87\xa1\x00\x1f\xb2\xafx\x15)\xf1\x00\x8c\x01y"
+            b"\x94\x86\x94b\x86\x94bt\x94b."
+        )
+        atan2 = (
+            b"\x80\x04\x95\xab\x00\x00\x00\x00\x00\x00\x00\x8c\x10pydr"
+            b"ake.symbolic\x94\x8c\nExpression\x94\x93\x94)\x81\x94h"
+            b"\x00\x8c\x0eExpressionKind\x94\x93\x94M\xf1\xff\x85\x94R"
+            b"\x94h\x02)\x81\x94h\x05M\xf1\x7f\x85\x94R\x94h\x00\x8c"
+            b"\x08Variable\x94\x93\x94)\x81\x94\x8a\x11\x9c\x00\x00"
+            b"\x00\x9c\xa0\x87\xa1\x00\x1f\xb2\xafx\x15)\xf1\x00\x8c"
+            b"\x01x\x94\x86\x94b\x86\x94bh\x02)\x81\x94h\nh\x0c)\x81"
+            b"\x94\x8a\x11\x9d\x00\x00\x00\x9c\xa0\x87\xa1\x00\x1f\xb2"
+            b"\xafx\x15)\xf1\x00\x8c\x01y\x94\x86\x94b\x86\x94b\x87"
+            b"\x94b."
+        )
+        self.assertEqual(pickle.loads(nan).get_kind(), sym.ExpressionKind.NaN)
+        self.assertEqual(str(pickle.loads(add)), "(x + y)")
+        self.assertEqual(str(pickle.loads(atan2)), "atan2(x, y)")
+
+    @unittest.skipIf(_binder == "pybind11", "Enums are not Python enums")
+    def test_unpickle_every_legacy_expression_kind(self):
+        kinds = sorted(
+            (k for k in sym.ExpressionKind if k != sym.ExpressionKind.Constant),
+            key=lambda k: k.value,
+        )
+        for i, kind in enumerate(kinds):
+            legacy_value = 0x7FF1 + i if i < 15 else 0xFFF1 + i - 15
+            with self.subTest(kind=kind):
+                self.assertIs(sym.ExpressionKind(legacy_value), kind)
 
 
 class TestSymbolicFormula(unittest.TestCase):
