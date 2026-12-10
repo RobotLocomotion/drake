@@ -92,13 +92,10 @@ assembled before it can be simulated. The example shows:
   retargeting one joint onto the shadow, and adding a weld constraint that
   holds the shadow to the link it was split from.
 * That the system can be defined in an unassembled configuration, and then
-  assembled by optimization. `AssembleWelds()`, in `assemble_welds.h`, finds
-  the configuration nearest the unassembled one that satisfies the weld, with
-  the input joint locked at `--driver_angle` (zero by default). Loops are
-  closed using weld constraints, so `AssembleWelds()` works to satisfy those
-  but ignores coupler, distance, ball, and tendon constraints (with a warning).
-  Nothing in it is specific to this example, so you can adapt it for your own
-  models; if you need other kinds of constraints satisfied, add those yourself.
+  assembled by optimization. `SatisfyMultibodyPlantConstraints()` finds the
+  configuration nearest the unassembled one that satisfies all of the plant's
+  constraints, including the weld that closes the loop, with the input joint
+  locked at `--driver_angle` (zero by default).
 
 The optimizer reports only where the linkage ends up, not how it gets there,
 so the example shows the linkage moving from its defined configuration to its
