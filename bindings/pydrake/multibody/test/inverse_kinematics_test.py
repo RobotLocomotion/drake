@@ -105,6 +105,29 @@ class TestInverseKinematics(unittest.TestCase):
         )
         self.assertEqual(len(bindings), 3)
 
+    def test_SatisfyMultibodyPlantConstraints(self):
+        plant_context = self.plant.CreateDefaultContext()
+        q = self.plant.GetPositions(plant_context)
+        q[0:4] = [2, 0, 0, 0]  # Body 1's quaternion, twice too long.
+        self.plant.SetPositions(plant_context, q)
+        result = ik.SatisfyMultibodyPlantConstraints(
+            plant=self.plant, plant_context=plant_context
+        )
+        self.assertTrue(result.is_success())
+        q = self.plant.GetPositions(plant_context)
+        np.testing.assert_allclose(q[0:4], [1, 0, 0, 0], atol=1e-6)
+
+        solver = mp.IpoptSolver()
+        if solver.available():
+            result = ik.SatisfyMultibodyPlantConstraints(
+                plant=self.plant,
+                plant_context=plant_context,
+                solver=solver,
+                solver_options=mp.SolverOptions(),
+            )
+            self.assertTrue(result.is_success())
+            self.assertEqual(result.get_solver_id(), solver.solver_id())
+
     def test_AddPositionConstraint1(self):
         p_BQ = np.array([0.2, 0.3, 0.5])
         p_AQ_lower = np.array([-0.1, -0.2, -0.3])

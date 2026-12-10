@@ -22,6 +22,7 @@ drake_cc_package_library(
         ":global_inverse_kinematics",
         ":inverse_kinematics_core",
         ":kinematic_evaluators",
+        ":satisfy_multibody_plant_constraints",
     ],
 )
 
@@ -33,6 +34,22 @@ drake_cc_library(
         ":kinematic_evaluators",
         "//multibody/plant",
         "//solvers:mathematical_program",
+    ],
+)
+
+drake_cc_library(
+    name = "satisfy_multibody_plant_constraints",
+    srcs = ["satisfy_multibody_plant_constraints.cc"],
+    hdrs = ["satisfy_multibody_plant_constraints.h"],
+    deps = [
+        ":add_multibody_plant_constraints",
+        "//multibody/plant",
+        "//solvers:mathematical_program",
+        "//solvers:mathematical_program_result",
+        "//solvers:solve",
+        "//solvers:solver_interface",
+        "//solvers:solver_options",
+        "//systems/framework:context",
     ],
 )
 
@@ -208,6 +225,17 @@ drake_cc_googletest(
         "//common/test_utilities:eigen_matrix_compare",
         "//solvers:ipopt_solver",
         "//solvers:solve",
+    ],
+)
+
+drake_cc_googletest(
+    name = "satisfy_multibody_plant_constraints_test",
+    deps = [
+        ":satisfy_multibody_plant_constraints",
+        "//common/test_utilities:eigen_matrix_compare",
+        "//common/test_utilities:expect_throws_message",
+        "//solvers:ipopt_solver",
+        "//solvers:solver_base",
     ],
 )
 
