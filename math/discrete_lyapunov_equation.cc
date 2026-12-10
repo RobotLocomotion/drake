@@ -5,6 +5,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include <Eigen/LU>
+
 #include "drake/common/drake_assert.h"
 #include "drake/common/is_approx_equal_abstol.h"
 
@@ -129,14 +131,19 @@ MatrixXd SolveTransposedDiscreteSylvester(
   DRAKE_DEMAND(C.rows() == q);
   DRAKE_DEMAND(C.cols() == n);
   DRAKE_DEMAND(n <= 2);
-  // For the leading block, this matches the tolerance the next recursive
-  // call will use. Deeper blocks are detected with the norm of a smaller
-  // trailing submatrix, so their tolerance can be smaller.
-  const double tolerance{kTolerance * S_1.norm()};
   MatrixXd X(q, n);
   int i{0};
   while (i < q) {
-    const bool is_2x2{(i + 1 < q) && (std::abs(S_1(i + 1, i)) > tolerance)};
+    // Detect a 2-by-2 block from the two diagonal entries. The
+    // superdiagonal can be arbitrarily large without changing the block
+    // structure, so including it would mask a genuine subdiagonal.
+    const bool has_candidate{i + 1 < q};
+    const double local_scale{
+        has_candidate ? std::abs(S_1(i, i)) + std::abs(S_1(i + 1, i + 1))
+                      : std::abs(S_1(i, i))};
+    const double tolerance{kTolerance * local_scale};
+    const bool is_2x2{
+        has_candidate && (std::abs(S_1(i + 1, i)) > tolerance)};
     const int p{is_2x2 ? 2 : 1};
     Matrix2d B = Matrix2d::Zero();
     B.topLeftCorner(p, p) = S_1.block(i, i, p, p).transpose();

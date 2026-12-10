@@ -379,6 +379,28 @@ GTEST_TEST(RealContinuousLyapunovEquation,
 }
 
 GTEST_TEST(RealContinuousLyapunovEquation,
+           SolveTransposedSylvesterMixedScaleBlockTest) {
+  // A large leading block must not mask the trailing 2-by-2 block. Using the
+  // norm of all of S_1 would drop the trailing subdiagonal and change X by
+  // O(1).
+  MatrixXd S_1(3, 3);
+  // clang-format off
+  S_1 << -1e15, 0, 0,
+             0, -1, 1,
+             0, -1, -1;
+  // clang-format on
+  MatrixXd s_11(1, 1);
+  s_11 << -2;
+  MatrixXd C(3, 1);
+  C << 0, 1, 1;
+
+  const MatrixXd X = internal::SolveTransposedSylvester(S_1, s_11, C);
+  MatrixXd X_expected(3, 1);
+  X_expected << 0, -1.0 / 5.0, -2.0 / 5.0;
+  EXPECT_LT((X - X_expected).norm(), 1e-12);
+}
+
+GTEST_TEST(RealContinuousLyapunovEquation,
            SolveTransposedSylvesterNearResonantTest) {
   // Eigenvalues are close to the imaginary axis, so the local Sylvester
   // operator is ill-conditioned but still nonsingular.

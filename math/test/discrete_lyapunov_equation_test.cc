@@ -350,6 +350,30 @@ GTEST_TEST(RealDiscreteLyapunovEquation,
 }
 
 GTEST_TEST(RealDiscreteLyapunovEquation,
+           SolveTransposedDiscreteSylvesterMixedScaleBlockTest) {
+  // A stable but highly non-normal Schur form. The huge coupling makes
+  // S_1.norm() large enough to mask the trailing 2-by-2 subdiagonal.
+  MatrixXd S_1(3, 3);
+  // clang-format off
+  S_1 << 0.5, 1e15, 0,
+         0.0,  0.5, 1,
+         0.0, -1.0, 0.5;
+  // clang-format on
+  MatrixXd s_11(1, 1);
+  s_11 << 0.25;
+  MatrixXd C(3, 1);
+  C << 0, 1, 1;
+
+  // The dense reference is ill-conditioned at this scale, so compare against
+  // the exact solution instead.
+  const MatrixXd X =
+      internal::SolveTransposedDiscreteSylvester(S_1, s_11, C);
+  MatrixXd X_expected(3, 1);
+  X_expected << 0, -40.0 / 53.0, -72.0 / 53.0;
+  EXPECT_LT((X - X_expected).norm(), 1e-12);
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation,
            SolveTransposedDiscreteSylvesterNearResonantTest) {
   // Eigenvalues are close to the unit circle, so the local Sylvester operator
   // is ill-conditioned but still nonsingular.
