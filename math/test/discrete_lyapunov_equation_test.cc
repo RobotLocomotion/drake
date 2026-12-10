@@ -1,10 +1,13 @@
 #include "drake/math/discrete_lyapunov_equation.h"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/LU>
 #include <gtest/gtest.h>
 
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
@@ -17,6 +20,75 @@ namespace {
 const double kEps = std::numeric_limits<double>::epsilon();
 
 using Eigen::MatrixXd;
+
+// Dense reference for S₁ᵀ X s₁₁ - X = C.
+MatrixXd SolveTransposedDiscreteSylvesterDenseReference(
+    const Eigen::Ref<const MatrixXd>& S_1,
+    const Eigen::Ref<const MatrixXd>& s_11,
+    const Eigen::Ref<const MatrixXd>& C) {
+  const int q = S_1.rows();
+  const int n = s_11.rows();
+  MatrixXd M = MatrixXd::Zero(q * n, q * n);
+  Eigen::VectorXd rhs(q * n);
+  for (int col = 0; col < n; ++col) {
+    for (int row = 0; row < q; ++row) {
+      const int r = col * q + row;
+      for (int k = 0; k < n; ++k) {
+        for (int l = 0; l < q; ++l) {
+          M(r, k * q + l) += S_1(l, row) * s_11(k, col);
+        }
+      }
+      M(r, r) -= 1.0;
+      rhs(r) = C(row, col);
+    }
+  }
+  const Eigen::VectorXd x = M.fullPivLu().solve(rhs);
+  MatrixXd X(q, n);
+  for (int col = 0; col < n; ++col) {
+    for (int row = 0; row < q; ++row) {
+      X(row, col) = x(col * q + row);
+    }
+  }
+  return X;
+}
+
+void ExpectTransposedDiscreteSylvesterSolution(const MatrixXd& S_1,
+                                               const MatrixXd& s_11,
+                                               const MatrixXd& C,
+                                               double tolerance) {
+  const MatrixXd X = internal::SolveTransposedDiscreteSylvester(S_1, s_11, C);
+  const MatrixXd X_ref =
+      SolveTransposedDiscreteSylvesterDenseReference(S_1, s_11, C);
+  EXPECT_LT((X - X_ref).norm(), tolerance * std::max(1.0, X.norm()));
+}
+
+// Dense reference for Aᵀ X A - X = -Q.
+MatrixXd SolveDenseDiscreteLyapunovReference(const MatrixXd& A,
+                                             const MatrixXd& Q) {
+  const int n = A.rows();
+  MatrixXd M = MatrixXd::Zero(n * n, n * n);
+  Eigen::VectorXd rhs(n * n);
+  for (int col = 0; col < n; ++col) {
+    for (int row = 0; row < n; ++row) {
+      const int r = col * n + row;
+      for (int l = 0; l < n; ++l) {
+        for (int k = 0; k < n; ++k) {
+          M(r, k * n + l) += A(l, row) * A(k, col);
+        }
+      }
+      M(r, r) -= 1.0;
+      rhs(r) = -Q(row, col);
+    }
+  }
+  const Eigen::VectorXd x = M.fullPivLu().solve(rhs);
+  MatrixXd X(n, n);
+  for (int col = 0; col < n; ++col) {
+    for (int row = 0; row < n; ++row) {
+      X(row, col) = x(col * n + row);
+    }
+  }
+  return X;
+}
 
 const double kTolerance = 5 * std::numeric_limits<double>::epsilon();
 
@@ -201,6 +273,144 @@ GTEST_TEST(RealDiscreteLyapunovEquation, Solve4by4Test2) {
   SolveRealLyapunovEquationAndVerify(A, Q, 10 * kEps);
 }
 
+GTEST_TEST(RealDiscreteLyapunovEquation,
+           SolveTransposedDiscreteSylvesterMixedBlocksTest) {
+  // A 5-by-5 quasi-triangular S_1 with 2-by-2, 1-by-1, and 2-by-2 diagonal
+  // blocks, so that the block forward substitution must handle multiple
+  // preceding blocks.
+  // clang-format off
+  MatrixXd S_1(5, 5);
+  S_1 <<  0.3,  0.4,  0.2,  0.3,  0.4,
+         -0.4,  0.3,  0.5,  0.6,  0.7,
+          0.0,  0.0, -0.5,  0.8,  0.9,
+          0.0,  0.0,  0.0,  0.2,  0.5,
+          0.0,  0.0,  0.0, -0.5,  0.2;
+  MatrixXd C(5, 2);
+  C << 1, 2,
+       3, 4,
+       5, 6,
+       7, 8,
+       9, 10;
+  MatrixXd s_11(2, 2);
+  s_11 << 0.5, 0.1,
+          -0.1, 0.5;
+  // clang-format on
+  ExpectTransposedDiscreteSylvesterSolution(S_1, s_11, C, 1e-12);
+
+  // The same test with a 1-by-1 s_11.
+  MatrixXd s_11_1(1, 1);
+  s_11_1 << 0.25;
+  MatrixXd C_1(5, 1);
+  C_1 << 1, 2, 3, 4, 5;
+  ExpectTransposedDiscreteSylvesterSolution(S_1, s_11_1, C_1, 1e-12);
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation,
+           SolveTransposedDiscreteSylvesterAll1x1Test) {
+  // A 4-by-4 upper-triangular matrix with only 1-by-1 Schur blocks.
+  MatrixXd S_1(4, 4);
+  S_1 << 0.5, 0.1, 0.2, 0.3, 0.0, -0.5, 0.4, 0.5, 0.0, 0.0, 0.25, 0.6, 0.0, 0.0,
+      0.0, -0.25;
+  MatrixXd s_11(1, 1);
+  s_11 << 0.5;
+  MatrixXd C(4, 1);
+  C << 1, 2, 3, 4;
+  ExpectTransposedDiscreteSylvesterSolution(S_1, s_11, C, 1e-12);
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation,
+           SolveTransposedDiscreteSylvesterAll2x2Test) {
+  // A 6-by-6 matrix made of three 2-by-2 Schur blocks.
+  MatrixXd S_1 = MatrixXd::Zero(6, 6);
+  S_1.block<2, 2>(0, 0) << 0.438791, 0.239713, -0.239713, 0.438791;
+  S_1.block<2, 2>(2, 2) << 0.324210, 0.504846, -0.504846, 0.324210;
+  S_1.block<2, 2>(4, 4) << 0.049495, 0.698248, -0.698248, 0.049495;
+  S_1(0, 2) = 0.1;
+  S_1(0, 3) = 0.2;
+  S_1(1, 4) = 0.3;
+  S_1(2, 5) = 0.4;
+  MatrixXd s_11(2, 2);
+  s_11 << 0.438791, 0.239713, -0.239713, 0.438791;
+  MatrixXd C(6, 2);
+  C << 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12;
+  ExpectTransposedDiscreteSylvesterSolution(S_1, s_11, C, 1e-12);
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation,
+           SolveTransposedDiscreteSylvesterSmallCouplingTest) {
+  // The subdiagonal is above the block-detection tolerance, so this must be
+  // treated as a 2-by-2 block. Ignoring it would change X by O(1e-12).
+  MatrixXd S_1 = MatrixXd::Zero(2, 2);
+  S_1 << 0.5, 0.1, 1e-12, 0.5;
+  MatrixXd s_11(1, 1);
+  s_11 << 0.25;
+  MatrixXd C(2, 1);
+  C << 1, 2;
+  ExpectTransposedDiscreteSylvesterSolution(S_1, s_11, C, 1e-13);
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation,
+           SolveTransposedDiscreteSylvesterNearResonantTest) {
+  // Eigenvalues are close to the unit circle, so the local Sylvester operator
+  // is ill-conditioned but still nonsingular.
+  const double eps = 1e-6;
+  const double rho = 1.0 - eps;
+  MatrixXd S_1 = MatrixXd::Zero(6, 6);
+  S_1.block<2, 2>(0, 0) << rho * 0.877583, rho * 0.479426, -rho * 0.479426,
+      rho * 0.877583;
+  S_1(2, 2) = rho;
+  S_1.block<2, 2>(3, 3) << rho * 0.540302, rho * 0.841471, -rho * 0.841471,
+      rho * 0.540302;
+  S_1(5, 5) = rho;
+  S_1(0, 2) = 0.01;
+  S_1(1, 3) = 0.01;
+  S_1(2, 4) = 0.01;
+  S_1(3, 5) = 0.01;
+  MatrixXd s_11(2, 2);
+  s_11 << rho * 0.877583, rho * 0.479426, -rho * 0.479426, rho * 0.877583;
+  MatrixXd C = MatrixXd::Ones(6, 2);
+  ExpectTransposedDiscreteSylvesterSolution(S_1, s_11, C, 1e-9);
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation, SolveReduced20by20MixedBlockTest) {
+  // A 20-by-20 upper quasi-triangular matrix with a genuine mix of 1-by-1
+  // and 2-by-2 diagonal blocks. This exercises the recursion beyond the
+  // small cases.
+  const int n = 20;
+  const std::vector<int> block_sizes{2, 1, 2, 2, 1, 2, 1, 2, 2, 1, 2, 2};
+  MatrixXd A = MatrixXd::Zero(n, n);
+  int i = 0;
+  for (const int p : block_sizes) {
+    if (p == 1) {
+      A(i, i) = 0.5 - 0.01 * i;
+    } else {
+      const double r = 0.5 + 0.02 * i;
+      const double theta = 0.3 + 0.1 * i;
+      const double c = r * std::cos(theta);
+      const double s = r * std::sin(theta);
+      A(i, i) = c;
+      A(i, i + 1) = s;
+      A(i + 1, i) = -s;
+      A(i + 1, i + 1) = c;
+    }
+    for (int row = i; row < i + p; ++row) {
+      for (int col = i + p; col < n; ++col) {
+        A(row, col) = 0.01 * std::sin(row + 2.0 * col);
+      }
+    }
+    i += p;
+  }
+  ASSERT_EQ(i, n);
+  const MatrixXd Q = MatrixXd::Identity(n, n);
+  MatrixXd Q_bar = MatrixXd::Constant(n, n, NAN);
+  Q_bar.triangularView<Eigen::Upper>() = Q;
+  const MatrixXd X =
+      internal::SolveReducedRealDiscreteLyapunovEquation(A, Q_bar);
+  const MatrixXd X_ref = SolveDenseDiscreteLyapunovReference(A, Q);
+  EXPECT_TRUE(CompareMatrices(X, X_ref, 1e-10, MatrixCompareType::relative));
+  EXPECT_TRUE(
+      CompareMatrices(X, X.transpose(), 1e-12, MatrixCompareType::absolute));
+}
 }  // namespace
 }  // namespace math
 }  // namespace drake

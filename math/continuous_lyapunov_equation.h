@@ -68,6 +68,14 @@ Eigen::Matrix2d Solve2By2RealContinuousLyapunovEquation(
     const Eigen::Ref<const Eigen::Matrix2d>& A,
     const Eigen::Ref<const Eigen::Matrix2d>& Q);
 
+// Solves S₁ᵀ X + X s₁₁ = C. Precondition: S₁ is upper quasi-triangular with
+// consistent 1-by-1/2-by-2 blocks and s₁₁ is 1-by-1 or 2-by-2; the local
+// operator is nonsingular (no eigenvalue of S₁ negates an eigenvalue of s₁₁).
+Eigen::MatrixXd SolveTransposedSylvester(
+    const Eigen::Ref<const Eigen::MatrixXd>& S_1,
+    const Eigen::Ref<const Eigen::MatrixXd>& s_11,
+    const Eigen::Ref<const Eigen::MatrixXd>& C);
+
 // If the problem size is larger than 2-by-2, then it is reduced into a form
 // which can be recursively solved by smaller problems.
 

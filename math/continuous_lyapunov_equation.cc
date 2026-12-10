@@ -115,6 +115,62 @@ Matrix2d Solve2By2RealContinuousLyapunovEquation(
   return X;
 }
 
+// Solves S₁ᵀ X + X s₁₁ = C, where S₁ is upper quasi-triangular and s₁₁ is
+// 1-by-1 or 2-by-2. Since S₁ᵀ is lower quasi-triangular, block row i of X
+// depends only on rows 0..i-1, so the block rows are determined in order.
+// This block traversal is mirrored in SolveTransposedDiscreteSylvester; only
+// the residual update and the local operator differ. Keep the two in sync.
+MatrixXd SolveTransposedSylvester(const Eigen::Ref<const MatrixXd>& S_1,
+                                  const Eigen::Ref<const MatrixXd>& s_11,
+                                  const Eigen::Ref<const MatrixXd>& C) {
+  const int q{static_cast<int>(S_1.rows())};
+  const int n{static_cast<int>(s_11.rows())};
+  DRAKE_DEMAND(S_1.cols() == q);
+  DRAKE_DEMAND(s_11.cols() == n);
+  DRAKE_DEMAND(C.rows() == q);
+  DRAKE_DEMAND(C.cols() == n);
+  DRAKE_DEMAND(n <= 2);
+  // For the leading block, this matches the tolerance the next recursive
+  // call will use. Deeper blocks are detected with the norm of a smaller
+  // trailing submatrix, so their tolerance can be smaller.
+  const double tolerance{kTolerance * S_1.norm()};
+  MatrixXd X(q, n);
+  int i{0};
+  while (i < q) {
+    const bool is_2x2{(i + 1 < q) && (std::abs(S_1(i + 1, i)) > tolerance)};
+    const int p{is_2x2 ? 2 : 1};
+    Matrix2d B = Matrix2d::Zero();
+    B.topLeftCorner(p, p) = S_1.block(i, i, p, p).transpose();
+    Matrix2d R = Matrix2d::Zero();
+    R.topLeftCorner(p, n) = C.middleRows(i, p);
+    if (i > 0) {
+      R.topLeftCorner(p, n) -= S_1.block(0, i, i, p).transpose() * X.topRows(i);
+    }
+    // Vectorize B X_i + X_i s₁₁ = R with column-major ordering:
+    // (I_n ⊗ B + s₁₁ᵀ ⊗ I_p) vec(X_i) = vec(R).
+    const int d{p * n};
+    Eigen::Matrix4d M = Eigen::Matrix4d::Zero();
+    for (int col = 0; col < n; ++col) {
+      for (int row = 0; row < p; ++row) {
+        const int r{col * p + row};
+        for (int k = 0; k < p; ++k) M(r, col * p + k) += B(row, k);
+        for (int k = 0; k < n; ++k) M(r, k * p + row) += s_11(k, col);
+      }
+    }
+    Eigen::Vector4d rhs = Eigen::Vector4d::Zero();
+    for (int col = 0; col < n; ++col) {
+      for (int row = 0; row < p; ++row) rhs(col * p + row) = R(row, col);
+    }
+    Eigen::Vector4d x = Eigen::Vector4d::Zero();
+    x.head(d) = M.topLeftCorner(d, d).fullPivLu().solve(rhs.head(d));
+    for (int col = 0; col < n; ++col) {
+      for (int row = 0; row < p; ++row) X(i + row, col) = x(col * p + row);
+    }
+    i += p;
+  }
+  return X;
+}
+
 MatrixXd SolveReducedRealContinuousLyapunovEquation(
     const Eigen::Ref<const MatrixXd>& S,
     const Eigen::Ref<const MatrixXd>& Q_bar) {
@@ -150,70 +206,17 @@ MatrixXd SolveReducedRealContinuousLyapunovEquation(
   const MatrixXd q_bar{Q_bar.transpose().bottomLeftCorner(m - n, n)};
   const MatrixXd Q_1{Q_bar.bottomRightCorner(m - n, m - n)};
 
-  MatrixXd x_bar_11(n, n), x_bar(m - n, n);
+  MatrixXd x_bar_11(n, n);
   if (n == 1) {
     // solving equation 3.1
     x_bar_11 << Solve1By1RealContinuousLyapunovEquation(s_11, q_bar_11);
-    // solving equation 3.2
-    const MatrixXd lhs{S_1.transpose() +
-                       MatrixXd::Identity(S_1.cols(), S_1.rows()) * s_11(0)};
-    const VectorXd rhs{-q_bar - s * x_bar_11(0)};
-    x_bar << lhs.colPivHouseholderQr().solve(rhs);
   } else {
+    // solving equation 3.1
     x_bar_11 << Solve2By2RealContinuousLyapunovEquation(s_11, q_bar_11);
-    // solving equation 3.2
-    // The equation reads as S₁'x̅ + x̅s₁₁ = -q̅₁₁ - sx̅₁₁,
-    // where S₁ ∈ ℝᵐ⁻²ˣᵐ⁻²; x̅, q̅, s ∈ ℝᵐ⁻²ˣ² and s₁₁, x̅₁₁ ∈ ℝ²ˣ².
-    // We solve the linear equation by vectorization and feeding it into
-    // colPivHouseHolderQr().
-    //
-    //  Notation:
-    //
-    //  The elements in s₁₁ are names as the following:
-    //  s₁₁ = [s₁₁(0,0) s₁₁(0,1); s₁₁(1,0) s₁₁(1,1)].
-    //  Note that eigen starts counting at 0, and not as above at 1.
-    //
-    //  The ith column of a matrix is accessed by [i], i.e. the first column
-    //  of x̅ is x̅[0].
-    //
-    //  Define:
-    //
-    //  S_1_vec = [S₁' 0; 0 S₁'] with 0 \in ∈ℝᵐˣᵐ
-    //
-    //  S_11_vec = [s₁₁(0,0)*I s₁₁(1,0)*I; s₁₁(0,1)*I s₁₁(1,1)*I] with I ∈ ℝᵐˣᵐ.
-    //
-    //  Now define lhs = S_1_vec + S_11_vec.
-    //
-    //  x_vec = [x̅[0]' x̅[1]']' where [i] is the ith column
-    //
-    //  rhs = - [(q̅+sx̅₁₁)[0]' (q̅+s*x̅₁₁)[1]']'
-    //
-    //  Now S₁'x̅ + x̅s₁₁ = -q̅₁₁ - sx̅₁₁  can be rewritten into:
-    //
-    //  lhs*x_vec = rhs.
-    //
-    //  This expression can be fed into colPivHouseHolderQr() and solved.
-    //  Finally, construct x_bar from x_vec.
-    //
-
-    MatrixXd S_1_vec(2 * (m - 2), 2 * (m - 2));
-    S_1_vec << S_1.transpose(), MatrixXd::Zero(m - 2, m - 2),
-        MatrixXd::Zero(m - 2, m - 2), S_1.transpose();
-
-    MatrixXd s_11_vec(2 * (m - 2), 2 * (m - 2));
-    s_11_vec << s_11(0, 0) * MatrixXd::Identity(m - 2, m - 2),
-        s_11(1, 0) * MatrixXd::Identity(m - 2, m - 2),
-        s_11(0, 1) * MatrixXd::Identity(m - 2, m - 2),
-        s_11(1, 1) * MatrixXd::Identity(m - 2, m - 2);
-    MatrixXd lhs{S_1_vec + s_11_vec};
-
-    VectorXd rhs(2 * (m - 2), 1);
-    rhs << (-q_bar - s * x_bar_11).col(0), (-q_bar - s * x_bar_11).col(1);
-
-    VectorXd x_bar_vec{lhs.colPivHouseholderQr().solve(rhs)};
-    x_bar.col(0) = x_bar_vec.segment(0, m - 2);
-    x_bar.col(1) = x_bar_vec.segment(m - 2, m - 2);
   }
+  // solving equation 3.2: S₁'x̅ + x̅s₁₁ = -q̅₁₁ - sx̅₁₁
+  const MatrixXd rhs{-q_bar - s * x_bar_11};
+  const MatrixXd x_bar = SolveTransposedSylvester(S_1, s_11, rhs);
 
   // Set up equation 3.3
   const Eigen::MatrixXd temp_summand{s * x_bar.transpose()};
