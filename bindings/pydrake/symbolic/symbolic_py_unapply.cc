@@ -1,5 +1,7 @@
 #include "drake/bindings/pydrake/symbolic/symbolic_py_unapply.h"
 
+#include <cstdint>
+
 #include <fmt/format.h>
 
 namespace drake {
@@ -262,9 +264,28 @@ py::tuple PickleExpression(const Expression& e) {
   return py::tuple(result);
 }
 
+namespace {
+
+// Pickles saved before ExpressionKind was renumbered hold the old values, which
+// must keep loading indefinitely. The table that maps them to the current kinds
+// lives in _symbolic_extra.py. The nanobind enum is a Python enum, which maps
+// old values by itself, so this is a no-op there. The pybind11 enum passes the
+// old integer through as is, so we map it here.
+// TODO(#21572) Remove this function on or after 2027-03-01, along with pybind11
+// support.
+ExpressionKind UpgradeLegacyKind(py::module_ m, ExpressionKind kind) {
+  py::object legacy_kinds = m.attr("_LEGACY_EXPRESSION_KINDS");
+  py::object upgraded = legacy_kinds.attr("get")(
+      py::int_(static_cast<std::uint32_t>(kind)), py::cast(kind));
+  return py::cast<ExpressionKind>(upgraded);
+}
+
+}  // namespace
+
 Expression UnpickleExpression(py::module_ m, py::tuple state) {
   py::list args(state);
-  auto kind = py::cast<ExpressionKind>(args.attr("pop")(0));
+  auto kind =
+      UpgradeLegacyKind(m, py::cast<ExpressionKind>(args.attr("pop")(0)));
   py::object ctor = MakeUnapplyConstructor(m, kind);
   py::object result = ctor(*args);
   return cast<Expression>(result);
