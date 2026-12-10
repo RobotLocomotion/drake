@@ -633,12 +633,12 @@ MultibodyConstraintId MultibodyPlant<T>::AddBallConstraint(
   internal::BallConstraintSpec spec{body_A.index(), p_AP, body_B.index(), p_BQ,
                                     constraint_id};
   if (!spec.IsValid()) {
-    const std::string msg = fmt::format(
+    const std::string message = fmt::format(
         "Invalid set of parameters for constraint between bodies '{}' and "
         "'{}'. For a ball constraint, points P and Q must be on two distinct "
         "bodies, i.e. body_A != body_B must be satisfied.",
         body_A.name(), body_B.name());
-    throw std::logic_error(msg);
+    throw std::logic_error(message);
   }
 
   ball_constraints_specs_[constraint_id] = spec;
@@ -660,12 +660,12 @@ MultibodyConstraintId MultibodyPlant<T>::AddWeldConstraint(
   internal::WeldConstraintSpec spec{body_A.index(), X_AP, body_B.index(), X_BQ,
                                     constraint_id};
   if (!spec.IsValid()) {
-    const std::string msg = fmt::format(
+    const std::string message = fmt::format(
         "AddWeldConstraint(): Invalid set of parameters for constraint between "
         "bodies '{}' and '{}'. For a weld constraint, frames P and Q must be "
         "on two distinct bodies, i.e. body_A != body_B must be satisfied.",
         body_A.name(), body_B.name());
-    throw std::logic_error(msg);
+    throw std::logic_error(message);
   }
 
   weld_constraints_specs_[constraint_id] = spec;

@@ -124,22 +124,22 @@ class SinCosVisitor {
     const std::map<Expression, Expression, Expression::CompareLess>&
         base_to_exponent_map{get_base_to_exponent_map_in_multiplication(e)};
     if (status == kInsideSin) {
-      std::string msg = fmt::format(
+      std::string message = fmt::format(
           "Got sin({}), but we only support sin(c*x) where c is an integer (c "
           "= +/- 0.5 is also supported if performing a half-angle "
           "substitution), and x is a variable to be substituted.",
           e.to_string());
       if (base_to_exponent_map.size() != 1 ||
           base_to_exponent_map.begin()->second != 1.0) {
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
       Expression x = base_to_exponent_map.begin()->first;
       if (!is_variable(x)) {
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
       auto iter = subs_.find(get_variable(x));
       if (iter == subs_.end()) {
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
       if (iter->second.type != SinCosSubstitutionType::kAngle) {
         // Handle special case of sin(±0.5*x).
@@ -152,7 +152,7 @@ class SinCosVisitor {
       }
       double c_int;
       if (modf(c, &c_int) != 0.0) {
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
       if (c_int == 0.0) {
         return 0.0;  // Don't expect to get here, though.
@@ -170,22 +170,22 @@ class SinCosVisitor {
       }
       throw std::runtime_error("Got unexpected 0 < c_int < 1");
     } else if (status == kInsideCos) {
-      std::string msg = fmt::format(
+      std::string message = fmt::format(
           "Got cos({}), but we only support cos(c*x) where c is an integer (c "
           "= +/- 0.5 is also supported if performing a half-angle "
           "substitution), and x is a variable to be substituted.",
           e.to_string());
       if (base_to_exponent_map.size() != 1 ||
           base_to_exponent_map.begin()->second != 1.0) {
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
       Expression x = base_to_exponent_map.begin()->first;
       if (!is_variable(x)) {
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
       auto iter = subs_.find(get_variable(x));
       if (iter == subs_.end()) {
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
       if (iter->second.type != SinCosSubstitutionType::kAngle) {
         // Handle special case of cos(±0.5*x).
@@ -196,7 +196,7 @@ class SinCosVisitor {
       }
       double c_int;
       if (modf(c, &c_int) != 0.0) {
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
       if (c_int == 0.0) {
         return 1.0;  // Don't expect to get here, though.
