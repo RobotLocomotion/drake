@@ -8,6 +8,7 @@
 #include "drake/geometry/proximity/coal_backend.h"
 #include "drake/geometry/proximity/fcl_backend.h"
 #include "drake/geometry/proximity/proximity_utilities.h"
+#include "drake/geometry/proximity/test/backend_test_utilities.h"
 
 namespace drake {
 namespace geometry {
@@ -16,14 +17,6 @@ namespace has_collisions {
 namespace {
 
 using std::make_shared;
-
-/* These tests exercise bookkeeping -- the collision filter and the
- "did anything touch" flag -- not numerics, so both backends must agree
- exactly. */
-template <typename Backend>
-class CollisionsExistCallbackTest : public ::testing::Test {};
-using Backends = ::testing::Types<FclBackend, CoalBackend>;
-TYPED_TEST_SUITE(CollisionsExistCallbackTest, Backends);
 
 // TODO(tehbelinda - #10227): Add a test to ensure broad-phase culling exits
 // early after finding the first contact. Ideally there's a nice way to
@@ -36,7 +29,7 @@ TYPED_TEST_SUITE(CollisionsExistCallbackTest, Backends);
 GTEST_TEST(CollisionsExistCallback, RequestConfiguration) {
   const CollisionFilter collision_filter;
   const CallbackData<FclBackend> data(&collision_filter);
-  EXPECT_EQ(data.request.num_max_contacts, 1);
+  EXPECT_EQ(data.request.num_max_contacts, 1u);
   EXPECT_FALSE(data.request.enable_contact);
   EXPECT_EQ(data.request.gjk_tolerance, 2e-12);
   EXPECT_EQ(data.request.gjk_solver_type, fcl::GJKSolverType::GST_LIBCCD);
@@ -77,8 +70,7 @@ GTEST_TEST(CollisionsExistCallback, CoalRequestConfiguration) {
 //                  ┆        ┆
 //                  └┄┄┄┄┄┄┄┄┘
 //
-TYPED_TEST(CollisionsExistCallbackTest, Exist) {
-  using Backend = TypeParam;
+DRAKE_BACKEND_GTEST(CollisionsExistCallbackTest, Exist) {
   CollisionFilter collision_filter;
 
   const EncodedData data_A(GeometryId::get_new_id(), true);
@@ -123,8 +115,7 @@ TYPED_TEST(CollisionsExistCallbackTest, Exist) {
 //    ┃   ┃
 //    ┗━━━┛
 //
-TYPED_TEST(CollisionsExistCallbackTest, RespectsCollisionFilter) {
-  using Backend = TypeParam;
+DRAKE_BACKEND_GTEST(CollisionsExistCallbackTest, RespectsCollisionFilter) {
   CollisionFilter collision_filter;
 
   EncodedData data_A(GeometryId::get_new_id(), true);
