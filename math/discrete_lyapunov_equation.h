@@ -69,6 +69,14 @@ Eigen::Matrix2d Solve2By2RealDiscreteLyapunovEquation(
     const Eigen::Ref<const Eigen::Matrix2d>& A,
     const Eigen::Ref<const Eigen::Matrix2d>& Q);
 
+// Solves S₁ᵀ X s₁₁ - X = C. Precondition: S₁ is upper quasi-triangular with
+// consistent 1-by-1/2-by-2 blocks and s₁₁ is 1-by-1 or 2-by-2; the local
+// operator is nonsingular (no eigenvalue of S₁ reciprocates one of s₁₁).
+Eigen::MatrixXd SolveTransposedDiscreteSylvester(
+    const Eigen::Ref<const Eigen::MatrixXd>& S_1,
+    const Eigen::Ref<const Eigen::MatrixXd>& s_11,
+    const Eigen::Ref<const Eigen::MatrixXd>& C);
+
 // If the problem is larger than in size 2-by-2, than it is reduced into a form
 // which can be recursively solved by smaller problems.
 
