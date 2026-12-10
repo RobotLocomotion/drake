@@ -155,6 +155,7 @@ drake_cc_googletest(
         "//geometry:meshcat",
         "//geometry/test_utilities:meshcat_environment",
         "//multibody/parsing",
+        "//systems/framework/test_utilities:scalar_conversion",
     ],
 )
 

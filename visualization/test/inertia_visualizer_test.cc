@@ -17,6 +17,7 @@
 #include "drake/multibody/parsing/parser.h"
 #include "drake/multibody/plant/multibody_plant.h"
 #include "drake/systems/framework/diagram_builder.h"
+#include "drake/systems/framework/test_utilities/scalar_conversion.h"
 #include "drake/visualization/visualization_config_functions.h"
 
 using drake::geometry::Ellipsoid;
@@ -233,6 +234,20 @@ GTEST_TEST(InertiaVisualizerTest, ShadowLinkIsSkipped) {
   EXPECT_EQ(upper_ellipsoid.a(), lower_ellipsoid.a());
   EXPECT_EQ(upper_ellipsoid.b(), lower_ellipsoid.b());
   EXPECT_EQ(upper_ellipsoid.c(), lower_ellipsoid.c());
+}
+
+GTEST_TEST(InertiaVisualizerTest, ScalarConversion) {
+  systems::DiagramBuilder<double> builder;
+  auto [plant, scene_graph] = AddMultibodyPlantSceneGraph(&builder, 0.01);
+  plant.Finalize();
+
+  InertiaVisualizer<double> dut(plant, &scene_graph);
+  EXPECT_TRUE(is_autodiffxd_convertible(dut, [&](const auto& converted) {
+    EXPECT_EQ(converted.source_id(), dut.source_id());
+    // We don't check that the items_ was also copied. Doing so would require a
+    // lot more test code of marginal utility.
+  }));
+  EXPECT_TRUE(is_symbolic_convertible(dut));
 }
 
 // This class allows testing the results of inertia geometry calculation.
