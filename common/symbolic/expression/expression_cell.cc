@@ -238,11 +238,23 @@ Expression ExpandPow(const Expression& base, const Expression& exponent) {
 }
 }  // namespace
 
+static_assert(
+    static_cast<std::uint32_t>(ExpressionKind::UninterpretedFunction) -
+            static_cast<std::uint32_t>(ExpressionKind::Var) <=
+        std::numeric_limits<std::uint8_t>::max(),
+    "ExpressionCell::kind_offset_ must be able to hold every ExpressionKind.");
+// Every derived cell pays for the size of the base class.
+static_assert(sizeof(ExpressionCell) == 16);
+
 ExpressionCell::~ExpressionCell() = default;
 
 ExpressionCell::ExpressionCell(const ExpressionKind k, const bool is_poly,
                                const bool is_expanded)
-    : kind_{k}, is_polynomial_{is_poly}, is_expanded_{is_expanded} {}
+    : kind_offset_{static_cast<std::uint8_t>(
+          static_cast<std::uint32_t>(k) -
+          static_cast<std::uint32_t>(ExpressionKind::Var))},
+      is_polynomial_{is_poly},
+      is_expanded_{is_expanded} {}
 
 UnaryExpressionCell::UnaryExpressionCell(const ExpressionKind k, Expression e,
                                          const bool is_poly,

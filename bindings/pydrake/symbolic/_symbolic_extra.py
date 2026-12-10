@@ -102,3 +102,43 @@ def from_sympy(
 # https://docs.python.org/3/tutorial/modules.html for details.) The way to
 # designate something as a package is to define its `__path__` attribute.
 __path__ = [sys.modules["pydrake"].__path__[0] + "/symbolic"]
+
+
+# Pickles saved before ExpressionKind was renumbered hold the old values, and
+# unpickling calls `ExpressionKind(old_value)`. These are the old values, which
+# must keep loading indefinitely.
+_LEGACY_EXPRESSION_KINDS = {
+    0x7FF1: ExpressionKind.Var,
+    0x7FF2: ExpressionKind.Add,
+    0x7FF3: ExpressionKind.Mul,
+    0x7FF4: ExpressionKind.Div,
+    0x7FF5: ExpressionKind.Log,
+    0x7FF6: ExpressionKind.Abs,
+    0x7FF7: ExpressionKind.Exp,
+    0x7FF8: ExpressionKind.Sqrt,
+    0x7FF9: ExpressionKind.Pow,
+    0x7FFA: ExpressionKind.Sin,
+    0x7FFB: ExpressionKind.Cos,
+    0x7FFC: ExpressionKind.Tan,
+    0x7FFD: ExpressionKind.Asin,
+    0x7FFE: ExpressionKind.Acos,
+    0x7FFF: ExpressionKind.Atan,
+    0xFFF1: ExpressionKind.Atan2,
+    0xFFF2: ExpressionKind.Sinh,
+    0xFFF3: ExpressionKind.Cosh,
+    0xFFF4: ExpressionKind.Tanh,
+    0xFFF5: ExpressionKind.Min,
+    0xFFF6: ExpressionKind.Max,
+    0xFFF7: ExpressionKind.Ceil,
+    0xFFF8: ExpressionKind.Floor,
+    0xFFF9: ExpressionKind.IfThenElse,
+    0xFFFA: ExpressionKind.NaN,
+    0xFFFB: ExpressionKind.UninterpretedFunction,
+}
+
+
+def _expression_kind_missing(cls, value):
+    return _LEGACY_EXPRESSION_KINDS.get(value)
+
+
+ExpressionKind._missing_ = classmethod(_expression_kind_missing)
