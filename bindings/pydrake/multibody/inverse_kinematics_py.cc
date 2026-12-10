@@ -27,6 +27,7 @@
 #include "drake/multibody/inverse_kinematics/minimum_distance_upper_bound_constraint.h"
 #include "drake/multibody/inverse_kinematics/orientation_constraint.h"
 #include "drake/multibody/inverse_kinematics/orientation_cost.h"
+#include "drake/multibody/inverse_kinematics/orientation_vector_constraint.h"
 #include "drake/multibody/inverse_kinematics/point_to_line_distance_constraint.h"
 #include "drake/multibody/inverse_kinematics/point_to_point_distance_constraint.h"
 #include "drake/multibody/inverse_kinematics/polyhedron_constraint.h"
@@ -110,6 +111,8 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
             },
             py::arg("frameB"), py::arg("p_BQ"), py::arg("frameA"),
             py::arg("p_AQ_lower"), py::arg("p_AQ_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPositionConstraint.doc_5args)
         .def(
             "AddPositionConstraint",
@@ -124,58 +127,96 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
             },
             py::arg("frameB"), py::arg("p_BQ"), py::arg("frameAbar"),
             py::arg("X_AbarA"), py::arg("p_AQ_lower"), py::arg("p_AQ_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPositionConstraint.doc_6args)
         .def("AddPositionCost", &Class::AddPositionCost, py::arg("frameA"),
             py::arg("p_AP"), py::arg("frameB"), py::arg("p_BQ"), py::arg("C"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPositionCost.doc)
         .def("AddOrientationConstraint", &Class::AddOrientationConstraint,
             py::arg("frameAbar"), py::arg("R_AbarA"), py::arg("frameBbar"),
             py::arg("R_BbarB"), py::arg("theta_bound"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddOrientationConstraint.doc)
+        .def("AddOrientationVectorConstraint",
+            &Class::AddOrientationVectorConstraint, py::arg("frameAbar"),
+            py::arg("R_AbarA"), py::arg("frameBbar"), py::arg("R_BbarB"),
+            py::arg("angle_tolerance"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
+            cls_doc.AddOrientationVectorConstraint.doc)
         .def("AddOrientationCost", &Class::AddOrientationCost,
             py::arg("frameAbar"), py::arg("R_AbarA"), py::arg("frameBbar"),
-            py::arg("R_BbarB"), py::arg("c"), cls_doc.AddOrientationCost.doc)
+            py::arg("R_BbarB"), py::arg("c"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
+            cls_doc.AddOrientationCost.doc)
         .def("AddManipulabilityCost", &Class::AddManipulabilityCost,
             py::arg("frameA"), py::arg("frameB"), py::arg("c"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddManipulabilityCost.doc)
         .def("AddGazeTargetConstraint", &Class::AddGazeTargetConstraint,
             py::arg("frameA"), py::arg("p_AS"), py::arg("n_A"),
             py::arg("frameB"), py::arg("p_BT"), py::arg("cone_half_angle"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddGazeTargetConstraint.doc)
         .def("AddAngleBetweenVectorsConstraint",
             &Class::AddAngleBetweenVectorsConstraint, py::arg("frameA"),
             py::arg("na_A"), py::arg("frameB"), py::arg("nb_B"),
             py::arg("angle_lower"), py::arg("angle_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddAngleBetweenVectorsConstraint.doc)
         .def("AddAngleBetweenVectorsCost", &Class::AddAngleBetweenVectorsCost,
             py::arg("frameA"), py::arg("na_A"), py::arg("frameB"),
             py::arg("nb_B"), py::arg("c"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddAngleBetweenVectorsCost.doc)
         .def("AddMinimumDistanceLowerBoundConstraint",
             &Class::AddMinimumDistanceLowerBoundConstraint, py::arg("bound"),
             py::arg("influence_distance_offset") = 0.01,
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddMinimumDistanceLowerBoundConstraint.doc)
         .def("AddMinimumDistanceUpperBoundConstraint",
             &Class::AddMinimumDistanceUpperBoundConstraint, py::arg("bound"),
             py::arg("influence_distance_offset"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddMinimumDistanceUpperBoundConstraint.doc)
         .def("AddDistanceConstraint", &Class::AddDistanceConstraint,
             py::arg("geometry_pair"), py::arg("distance_lower"),
-            py::arg("distance_upper"), cls_doc.AddDistanceConstraint.doc)
+            py::arg("distance_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
+            cls_doc.AddDistanceConstraint.doc)
         .def("AddPointToLineDistanceConstraint",
             &Class::AddPointToLineDistanceConstraint, py::arg("frame_point"),
             py::arg("p_B1P"), py::arg("frame_line"), py::arg("p_B2Q"),
             py::arg("n_B2"), py::arg("distance_lower"),
             py::arg("distance_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPointToLineDistanceConstraint.doc)
         .def("AddPointToPointDistanceConstraint",
             &Class::AddPointToPointDistanceConstraint, py::arg("frame1"),
             py::arg("p_B1P1"), py::arg("frame2"), py::arg("p_B2P2"),
             py::arg("distance_lower"), py::arg("distance_upper"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
             cls_doc.AddPointToPointDistanceConstraint.doc)
         .def("AddPolyhedronConstraint", &Class::AddPolyhedronConstraint,
             py::arg("frameF"), py::arg("frameG"), py::arg("p_GP"), py::arg("A"),
-            py::arg("b"), cls_doc.AddPolyhedronConstraint.doc)
+            py::arg("b"),
+            // Ref cycle: the returned binding and `self` keep each other alive.
+            internal::ref_cycle<0, 1>(),  // BR
+            cls_doc.AddPolyhedronConstraint.doc)
         .def("q", &Class::q, cls_doc.q.doc)
         .def("prog", &Class::prog, internal::ref_cycle<0, 1>(),
             py_rvp::reference, cls_doc.prog.doc)
@@ -191,13 +232,16 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
       "AddMultibodyPlantConstraints",
       [](py::object plant, const solvers::VectorXDecisionVariable& q,
           solvers::MathematicalProgram* prog,
-          systems::Context<double>* plant_context) {
+          systems::Context<double>* plant_context, double position_tolerance,
+          std::optional<double> angle_tolerance) {
         return AddMultibodyPlantConstraints(
             make_shared_ptr_from_py_object<MultibodyPlant<double>>(plant), q,
-            prog, plant_context);
+            prog, plant_context, position_tolerance, angle_tolerance);
       },
       py::arg("plant"), py::arg("q"), py::arg("prog"),
       py::arg("plant_context") = py::none(),
+      py::arg("position_tolerance") = 1e-8,
+      py::arg("angle_tolerance") = py::none(),
       doc.AddMultibodyPlantConstraints.doc);
 
   {
@@ -799,6 +843,36 @@ PYDRAKE_MODULE(inverse_kinematics, m) {
             py::arg("plant"), py::arg("frameAbar"), py::arg("R_AbarA"),
             py::arg("frameBbar"), py::arg("R_BbarB"), py::arg("theta_bound"),
             py::arg("plant_context"),
+            // Keep alive, reference: `self` keeps `plant` alive.
+            py::keep_alive<1, 2>(),
+            // Keep alive, reference: `self` keeps `plant_context` alive.
+            py::keep_alive<1, 8>(), cls_doc.ctor.doc_autodiff);
+  }
+
+  {
+    using Class = OrientationVectorConstraint;
+    constexpr auto& cls_doc = doc.OrientationVectorConstraint;
+    using Ptr = std::shared_ptr<Class>;
+    class_<Class, Constraint, Ptr>(
+        m, "OrientationVectorConstraint", cls_doc.doc)
+        .def(py::init<const MultibodyPlant<double>*, const Frame<double>&,
+                 const math::RotationMatrix<double>&, const Frame<double>&,
+                 const math::RotationMatrix<double>&, double,
+                 systems::Context<double>*>(),
+            py::arg("plant"), py::arg("frameAbar"), py::arg("R_AbarA"),
+            py::arg("frameBbar"), py::arg("R_BbarB"),
+            py::arg("angle_tolerance"), py::arg("plant_context"),
+            // Keep alive, reference: `self` keeps `plant` alive.
+            py::keep_alive<1, 2>(),
+            // Keep alive, reference: `self` keeps `plant_context` alive.
+            py::keep_alive<1, 8>(), cls_doc.ctor.doc_double)
+        .def(py::init<const MultibodyPlant<AutoDiffXd>*,
+                 const Frame<AutoDiffXd>&, const math::RotationMatrix<double>&,
+                 const Frame<AutoDiffXd>&, const math::RotationMatrix<double>&,
+                 double, systems::Context<AutoDiffXd>*>(),
+            py::arg("plant"), py::arg("frameAbar"), py::arg("R_AbarA"),
+            py::arg("frameBbar"), py::arg("R_BbarB"),
+            py::arg("angle_tolerance"), py::arg("plant_context"),
             // Keep alive, reference: `self` keeps `plant` alive.
             py::keep_alive<1, 2>(),
             // Keep alive, reference: `self` keeps `plant_context` alive.

@@ -4882,14 +4882,13 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// point Bp of frame B with respect to "speeds" 𝑠. It is calculated with
   /// CalcJacobianTranslationalVelocity().
   ///
-  /// H𝑠_V_ABp denotes the derivatives of J𝑠_V_ABp along each of the "speeds"
-  /// 𝑠, taken in the frame E in which J𝑠_V_ABp is expressed. It is calculated
-  /// with CalcHessianSpatialVelocity().
+  /// HJ𝑠_V_ABp_E denotes the "Hessian-like" quantity [D₁ … Dₙ], where Dᵢ is
+  /// ∂(ᴱd/dt J𝑠_V_ABp_E)/∂𝑠ᵢ. It is calculated by CalcHessianSpatialVelocity().
   ///
   /// J𝑠_v_AScm_E denotes the translational velocity Jacobian in a frame A of a
   /// point Scm with respect to "speeds" 𝑠, where point Scm is the center of
   /// mass of a system S. It is calculated with
-  /// CalcJacobianCenterOfMassTranslationalVelocity()
+  /// CalcJacobianCenterOfMassTranslationalVelocity().
   ///@{
 
   /// (Internal use only) Returns the System Jacobian Jv_V_WB(q) in block form.
@@ -4993,26 +4992,110 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
                                                 frame_E, Js_V_ABp_E);
   }
 
-  /// For one point Bp fixed/welded to a frame B, calculates H𝑠_V_ABp, the
-  /// derivatives along each of the "speeds" 𝑠 of J𝑠_V_ABp, Bp's spatial
-  /// velocity Jacobian in frame A with respect to 𝑠 (see
-  /// CalcJacobianSpatialVelocity()).
+  /// For one point Bp fixed/welded to a frame B, calculates HJ𝑠_V_ABp_E, where
+  /// HJ is a "Hessian-like" quantity associated with J𝑠_V_ABp_E, Bp's spatial
+  /// velocity Jacobian in frame A with respect to 𝑠, expressed in frame E
+  /// (see CalcJacobianSpatialVelocity()). "Speeds" 𝑠 is either
+  /// q̇ ≜ [q̇₁ ... q̇ₙ]ᵀ (n = nq = number of generalized positions) or
+  /// v ≜ [v₁ ... vₙ]ᵀ (n = nv = number of generalized velocities).
+  /// For readability, J𝑠_V_ABp_E is abbreviated J𝑠_E below (J𝑠_A when E = A).
+  /// The following table shows sizes and definitions of symbols used below.
   /// <pre>
-  ///      H𝑠_V_ABp ≜ [ D₁(J𝑠_V_ABp), ... Dₙ(J𝑠_V_ABp) ]    (n is nq or nv)
+  ///   Quantity        Size       Definition
+  ///   𝑠               n × 1      q̇ (n = nq) or v (n = nv)
+  ///   V_ABp_E         6 × 1      Bp's spatial velocity in A, expressed in E
+  ///   J𝑠_V_ABp_E      6 × n      ∂(V_ABp_E)/∂𝑠, so V_ABp_E = J𝑠_V_ABp_E ⋅ 𝑠
+  ///   Dᵢ(J𝑠_E)        6 × n      ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ   (i = 1 … n)
+  ///   HJ𝑠_V_ABp_E     n × 6 × n  [ D₁(J𝑠_E), ... Dₙ(J𝑠_E) ]
+  ///   Dᵢⱼ             6 × 1      column j of Dᵢ(J𝑠_E)
+  ///   D               n × n × 6  n × n array whose (i, j) entry is Dᵢⱼ
+  ///   When E = A (expressed-in frame omitted, so it is A):
+  ///   ᴬd/dt J𝑠_A      6 × n      Σᵢ 𝑠ᵢ Dᵢ(J𝑠_A)
+  ///   S (symmetric)   n × n × 6  Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ) = ½∂²(ᴬd/dt V_ABp)/∂𝑠ᵢ∂𝑠ⱼ
+  ///   𝑠ᵀ D 𝑠          6 × 1      Σᵢ Σⱼ 𝑠ᵢ Dᵢⱼ 𝑠ⱼ  (= 𝑠ᵀ S 𝑠)
+  ///   A𝑠Bias_ABp      6 × 1      (ᴬd/dt J𝑠_A) 𝑠  (= 𝑠ᵀ D 𝑠 = 𝑠ᵀ S 𝑠)
   /// </pre>
-  /// Speeds 𝑠 are q̇ ≜ [q̇₁ ... q̇ₙ]ᵀ (n = nq = number of generalized positions)
-  /// or v ≜ [v₁ ... vₙ]ᵀ (n = nv = number of generalized velocities). Since
-  /// J𝑠_V_ABp_E depends only on the generalized positions q, Dᵢ(J𝑠_V_ABp_E)
-  /// denotes the time derivative in frame E of J𝑠_V_ABp_E (i.e., of its
-  /// elements) when 𝑠 = eᵢ (𝑠ᵢ = 1 and all other speeds are zero). For 𝑠 = q̇
-  /// this is the partial derivative ∂(J𝑠_V_ABp_E)/∂qᵢ. For 𝑠 = v it is the
-  /// directional derivative Σₖ ∂(J𝑠_V_ABp_E)/∂qₖ ⋅ Nₖᵢ(q), where q̇ = N(q)⋅v
-  /// (if N(q) exists); the two coincide for joints with q̇ = v (e.g., revolute,
-  /// prismatic, and planar joints). Because the derivative is taken in frame
-  /// E, the choice of frame_E changes the result by more than a re-expression.
-  /// At a break in a CurvilinearJoint's path, where the curvature can jump,
-  /// the derivative is one-sided (from the right).
+  /// HJ𝑠_V_ABp_E (n × 6 × n) and D (n × n × 6) hold the same 6n² numbers in
+  /// different orders.
   ///
+  /// Equations (1) and (2) below define HJ𝑠_V_ABp_E and Dᵢ(J𝑠_E), whereas
+  /// equations (3) and (4) relate Dᵢ(J𝑠_E) to the partial derivatives
+  /// ᴱ∂(J𝑠_E)/∂qₖ. The note below explains why HJ is "Hessian-like".
+  /// <pre>
+  ///   HJ𝑠_V_ABp_E ≜ [ D₁(J𝑠_E), ... Dₙ(J𝑠_E) ]   (n is nq or nv)      (1)
+  ///   Dᵢ(J𝑠_E) ≜ ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ         (i = 1 … n)                (2)
+  ///            = Σₖ ᴱ∂(J𝑠_E)/∂qₖ ⋅ Nₖᵢ     when 𝑠 = v (k = 1 … nq)    (3)
+  ///            = ᴱ∂(J𝑠_E)/∂qᵢ              when 𝑠 = q̇                 (4)
+  /// </pre>
+  /// where q̇ = N(q)⋅v and Nₖᵢ is element (k, i) of N(q) (if N(q) exists).
+  /// Dᵢ(J𝑠_E) is a "directional derivative", equivalent to evaluating
+  /// ᴱd/dt(J𝑠_E) at 𝑠ᵢ = 1 with all other speeds zero, so it exists even where
+  /// N(q) does not exist (e.g., at a roll-pitch-yaw gimbal lock).
+  ///
+  /// Equations (3) and (4) follow from definition (2). Since J𝑠_E = J𝑠_E(q)
+  /// depends only on q, its time derivative in E is linear in q̇, and each
+  /// ᴱ∂(J𝑠_E)/∂qₖ is unaffected by a partial derivative with respect to 𝑠ᵢ:
+  /// <pre>
+  /// ᴱd/dt(J𝑠_E)       = Σₖ ᴱ∂(J𝑠_E)/∂qₖ q̇ₖ             (k = 1 … nq)
+  /// ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ = Σₖ ᴱ∂(J𝑠_E)/∂qₖ ∂q̇ₖ/∂𝑠ᵢ
+  ///                   = Σₖ ᴱ∂(J𝑠_E)/∂qₖ ⋅ Nₖᵢ  when 𝑠 = v (∂q̇ₖ/∂vᵢ = Nₖᵢ)
+  ///                   = ᴱ∂(J𝑠_E)/∂qᵢ           when 𝑠 = q̇ (∂q̇/∂q̇ = identity)
+  /// </pre>
+  /// Because ᴱd/dt(J𝑠_E) is linear in q̇ and q̇ is linear in 𝑠, ᴱd/dt(J𝑠_E) is
+  /// linear in 𝑠, so ᴱd/dt(J𝑠_E) = Σᵢ ∂(ᴱd/dt J𝑠_E)/∂𝑠ᵢ 𝑠ᵢ. With (2), this is
+  /// <pre>
+  ///   ᴱd/dt(J𝑠_E) = Σᵢ Dᵢ(J𝑠_E) 𝑠ᵢ                                    (5)
+  /// </pre>
+  ///
+  /// HJ𝑠_V_ABp_E is related to Bp's spatial acceleration in A.
+  /// When frame E = A:
+  /// <pre>
+  ///        V_ABp = J𝑠_A 𝑠
+  /// ᴬd/dt(V_ABp) = J𝑠_A 𝑠̇ + (ᴬd/dt J𝑠_A) 𝑠
+  ///              = J𝑠_A 𝑠̇ + (Σᵢ 𝑠ᵢ Dᵢ(J𝑠_A)) 𝑠   from equation (5)
+  ///              = J𝑠_A 𝑠̇ + 𝑠ᵀ D 𝑠  where Dᵢⱼ ≜ column j of Dᵢ(J𝑠_A)
+  ///              = J𝑠_A 𝑠̇ + 𝑠ᵀ S 𝑠  where Sᵢⱼ ≜ ½(Dᵢⱼ + Dⱼᵢ), so Sᵢⱼ = Sⱼᵢ (6)
+  ///              = J𝑠_A 𝑠̇ + A𝑠Bias_ABp
+  /// </pre>
+  /// To prove (6), note that 𝑠ᵀ D 𝑠 means the 6-vector Σᵢⱼ 𝑠ᵢ Dᵢⱼ 𝑠ⱼ.
+  /// Swapping the dummy indices i and j gives the same sum as Σᵢⱼ 𝑠ᵢ Dⱼᵢ 𝑠ⱼ,
+  /// since 𝑠ᵢ and 𝑠ⱼ are scalars. Averaging these two expressions gives
+  /// ½ Σᵢⱼ 𝑠ᵢ Dᵢⱼ 𝑠ⱼ + ½ Σᵢⱼ 𝑠ᵢ Dⱼᵢ 𝑠ⱼ = Σᵢⱼ 𝑠ᵢ [½(Dᵢⱼ + Dⱼᵢ)] 𝑠ⱼ = 𝑠ᵀ S 𝑠.
+  ///
+  /// If frame E's orientation in A is independent of q, these equations also
+  /// hold with every quantity expressed in E (e.g., J𝑠_E and Dᵢ(J𝑠_E) replace
+  /// J𝑠_A and Dᵢ(J𝑠_A)), because Dᵢ(J𝑠_E) is then Dᵢ(J𝑠_A) re-expressed in E.
+  /// A𝑠Bias_ABp (Bp's bias acceleration in A) is the part of ᴬd/dt(V_ABp)
+  /// that is quadratic in 𝑠 (e.g., centripetal and Coriolis accelerations).
+  /// For 𝑠 = v, CalcBiasSpatialAcceleration() computes it more efficiently.
+  ///
+  /// Some uses for the result returned by this function include:
+  ///
+  /// - Calculations using partial derivatives of J𝑠_V_ABp_E with respect to q,
+  ///   e.g., Newton steps in inverse kinematics, gradients of manipulability,
+  ///   trajectory-optimization constraints, and partial derivatives of the
+  ///   mass matrix or generalized forces Jᵀ⋅F such as [(J𝑠_V_ABp_E)ᵀ F_Bp_E].
+  ///   For 𝑠 = q̇, ᴱ∂(Jq̇_V_ABp_E)/∂qᵢ = Dᵢ(Jq̇_V_ABp_E),  from equation (4).
+  ///   For 𝑠 = v, ᴱ∂(Jv_V_ABp_E)/∂qₖ = Σᵢ Dᵢ(Jv_V_ABp_E) ⋅ N⁺ᵢₖ(q),
+  ///   where N⁺(q) is returned by MakeQDotToVelocityMap().
+  /// - Calculations needing partial derivatives of a Jacobian in a frame other
+  ///   than A, e.g., the end-effector or body frame B used by many controllers.
+  /// - Task-space controllers use ᴬd/dt(J𝑠_A), e.g., for the time derivative of
+  ///   a null-space projector. To compute it, use frame E = A in equation (5).
+  /// - Linearizing ᴬd/dt(V_ABp) with respect to 𝑠 (e.g., for model-predictive
+  ///   control) uses ∂(ᴬd/dt V_ABp)/∂𝑠ⱼ = 2 Σᵢ 𝑠ᵢ Sᵢⱼ (E = A, j = 1 … n).
+  ///   Unlike the other uses above, which need Dᵢⱼ (not Sᵢⱼ), this use needs
+  ///   only S. Similarly, a solver that reads only one triangle of the Hessian
+  ///   ∂²(ᴬd/dt V_ABp)/∂𝑠ᵢ∂𝑠ⱼ needs 2Sᵢⱼ (not Dᵢⱼ).
+  /// @note The special prefix HJ signifies derivatives of a Jacobian, which are
+  /// Hessian-like, but generally not a Hessian. A conventional Hessian is the
+  /// array of second partial derivatives ∂²f/∂qᵢ∂qⱼ of a function f(q), i.e.,
+  /// the partial derivatives of the Jacobian ∂f/∂q, so it is symmetric.
+  /// In contrast, HJ𝑠_V_ABp_E is generally not symmetric (Dᵢⱼ ≠ Dⱼᵢ).
+  /// For example, asymmetry arises in its angular rows because angular velocity
+  /// is generally not the time derivative of any quantity. Its translational
+  /// rows are a conventional Hessian ∂²(p_AoBp_A)/∂qᵢ∂qⱼ when E = A and 𝑠 = q̇,
+  /// but are generally asymmetric otherwise.
   /// @param[in] context The state of the multibody system.
   /// @param[in] with_respect_to Enum equal to JacobianWrtVariable::kQDot or
   /// JacobianWrtVariable::kV, indicating whether 𝑠 = q̇ (time-derivatives of
@@ -5021,37 +5104,34 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// @param[in] frame_B The frame on which point Bp is fixed/welded.
   /// @param[in] p_BoBp_B A position vector from Bo (frame_B's origin) to point
   /// Bp (regarded as fixed/welded to B), expressed in frame_B.
-  /// @param[in] frame_A The frame that measures `v_ABp` (Bp's velocity in A);
-  /// see CalcJacobianSpatialVelocity() for why there is no p_AoAp_A.
+  /// @param[in] frame_A The frame that measures V_ABp (Bp's spatial velocity).
   /// @param[in] frame_E The frame in which the derivatives are taken and in
-  /// which `J𝑠_V_ABp` and its derivatives are expressed.
-  /// @param[out] Hs_V_ABp_E On output, a list of n matrices (resized as
+  /// which `J𝑠_V_ABp` and its derivatives are expressed. Changing frame_E
+  /// generally changes the result by more than a re-expression.
+  /// @param[out] HJs_V_ABp_E On output, a list of n matrices (resized as
   /// needed), where n is the number of elements in 𝑠, whose iᵗʰ element is
   /// `Dᵢ(J𝑠_V_ABp_E)`, a `6 x n` matrix with the same rows and columns as
-  /// `J𝑠_V_ABp_E`. The result is a function of only generalized positions q
-  /// (which are pulled from the context).
-  /// @note For joints with q̇ ≠ v (e.g., floating and ball joints), the partial
-  /// derivatives of `Jv_V_ABp_E` with respect to q can be recovered from the
-  /// 𝑠 = v result as `∂(Jv_V_ABp_E)/∂qₖ = Σᵢ Dᵢ(Jv_V_ABp_E) ⋅ N⁺ᵢₖ(q)`,
-  /// where `N⁺(q)` is returned by MakeQDotToVelocityMap() (valid for unit
-  /// quaternions and for roll-pitch-yaw angles away from gimbal lock).
+  /// `J𝑠_V_ABp_E`. The result depends on q and the model parameters in the
+  /// context (e.g., a FixedOffsetFrame's pose), but not on its speeds 𝑠.
   /// @see See @ref Jacobian_functions "Jacobian functions" for related
   /// functions.
-  /// @throws std::exception if `Hs_V_ABp_E` is nullptr.
+  /// @throws std::exception if `HJs_V_ABp_E` is nullptr.
   /// @throws std::exception if `with_respect_to` is JacobianWrtVariable::kQDot
   /// and a joint with q̇ ≠ v (e.g., a floating or ball joint) is on the
   /// kinematic path between frame_A and frame_B (not yet supported).
+  /// @note At a break in a CurvilinearJoint's path, where the curvature can
+  /// jump, the derivative is one-sided (from the right).
   void CalcHessianSpatialVelocity(const systems::Context<T>& context,
                                   JacobianWrtVariable with_respect_to,
                                   const Frame<T>& frame_B,
                                   const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
                                   const Frame<T>& frame_A,
                                   const Frame<T>& frame_E,
-                                  std::vector<Matrix6X<T>>* Hs_V_ABp_E) const {
+                                  std::vector<Matrix6X<T>>* HJs_V_ABp_E) const {
     this->ValidateContext(context);
     internal_tree().CalcHessianSpatialVelocity(context, with_respect_to,
                                                frame_B, p_BoBp_B, frame_A,
-                                               frame_E, Hs_V_ABp_E);
+                                               frame_E, HJs_V_ABp_E);
   }
 
   /// (Advanced) Computes τ = Jᵀ⋅F, the transpose-times-vector product of the

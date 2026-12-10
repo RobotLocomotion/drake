@@ -9,10 +9,12 @@ from pathlib import Path
 from textwrap import dedent
 import typing
 import unittest
+import warnings
 
 import numpy as np
 
 from pydrake.common import FindResourceOrThrow
+from pydrake.common.deprecation import DrakeDeprecationWarning
 from pydrake.common.test.serialize_test_util import MyData2
 from pydrake.common.test_utilities.meta import (
     ValueParameterizedTest,
@@ -154,6 +156,41 @@ class RejectGetattrNumpyStruct:
 
     def _value(self):
         return self.__dict__["value"]
+
+
+# The set-fields structs are frozen, so that loading fails if it calls setattr.
+@dc.dataclass(frozen=True)
+class SetFieldsStruct:
+    """A struct whose fields must be set together, to keep lo <= hi.
+
+    This struct and OuterSetFieldsStruct exist only in the Python test suite
+    (not mirrored into the C++ suite) because the mechanism they test is
+    Python-only.
+    """
+
+    lo: float = 0.0
+    hi: float = 1.0
+
+    def _yaml_load_set_fields(self, fields):
+        # Record which fields were passed, for the test to check.
+        object.__setattr__(self, "set_fields", sorted(fields))
+        new = dc.replace(self, **fields)
+        if new.lo > new.hi:
+            raise ValueError(f"lo={new.lo} > hi={new.hi}")
+        object.__setattr__(self, "lo", new.lo)
+        object.__setattr__(self, "hi", new.hi)
+
+
+@dc.dataclass(frozen=True)
+class OuterSetFieldsStruct:
+    inner: SetFieldsStruct = dc.field(default_factory=SetFieldsStruct)
+    scale: float = 1.0
+
+    def _yaml_load_set_fields(self, fields):
+        # Record which fields were passed, for the test to check.
+        object.__setattr__(self, "set_fields", sorted(fields))
+        for name, value in fields.items():
+            object.__setattr__(self, name, value)
 
 
 @dc.dataclass
@@ -1033,6 +1070,61 @@ class TestYamlTypedRead(unittest.TestCase, metaclass=ValueParameterizedTest):
     # - VisitStructFoundScalar
     # - VisitStructFoundArray
 
+    def test_read_set_fields(self):
+        """Regression test for _yaml_load_set_fields. This test exists only in
+        the Python test suite (not mirrored into the C++ suite) because the
+        mechanism it tests is Python-only.
+        """
+        # Both bounds are set together, so moving both is valid.
+        x = yaml_load_typed(
+            defaults=SetFieldsStruct(), data="{lo: 2.0, hi: 3.0}"
+        )
+        self.assertEqual(x, SetFieldsStruct(lo=2.0, hi=3.0))
+        # Only the fields that the yaml mentions are passed; the others keep
+        # their default values.
+        x = yaml_load_typed(defaults=SetFieldsStruct(), data="hi: 0.5")
+        self.assertEqual(x, SetFieldsStruct(lo=0.0, hi=0.5))
+        self.assertEqual(x.set_fields, ["hi"])
+        with self.assertRaisesRegex(ValueError, "lo=2.0 > hi=1.0"):
+            yaml_load_typed(defaults=SetFieldsStruct(), data="lo: 2.0")
+        x = yaml_load_typed(
+            schema=SetFieldsStruct,
+            data="lo: 5.0",
+            defaults=SetFieldsStruct(lo=0.0, hi=9.0),
+        )
+        self.assertEqual(x, SetFieldsStruct(lo=5.0, hi=9.0))
+        # A nested struct merges into its old value, read from the target.
+        x = yaml_load_typed(
+            schema=OuterSetFieldsStruct,
+            data="inner: {hi: 2.0}",
+            defaults=OuterSetFieldsStruct(
+                inner=SetFieldsStruct(lo=-5.0, hi=5.0), scale=3.0
+            ),
+        )
+        self.assertEqual(x.set_fields, ["inner"])
+        self.assertEqual(x.inner, SetFieldsStruct(lo=-5.0, hi=2.0))
+        self.assertEqual(x.scale, 3.0)
+        with self.assertRaisesRegex(ValueError, "lo=2.0 > hi=1.0"):
+            yaml_load_typed(
+                defaults=OuterSetFieldsStruct(), data="inner: {lo: 2.0}"
+            )
+        # The hook also applies to the values of a dict.
+        x = yaml_load_typed(
+            schema=dict[str, SetFieldsStruct], data="a: {lo: 2.0, hi: 3.0}"
+        )
+        self.assertEqual(x["a"], SetFieldsStruct(lo=2.0, hi=3.0))
+        # The checks for missing and extra fields still apply.
+        with self.assertRaisesRegex(RuntimeError, "missing"):
+            yaml_load_typed(
+                defaults=SetFieldsStruct(),
+                data="lo: 0.5",
+                allow_schema_with_no_yaml=False,
+            )
+        with self.assertRaisesRegex(RuntimeError, "unknown"):
+            yaml_load_typed(
+                defaults=SetFieldsStruct(), data="{lo: 0.5, mid: 0.7}"
+            )
+
 
 class TestYamlTypedReadAcceptance(unittest.TestCase):
     """Acceptance tests for the typed yaml_load function(s).
@@ -1886,3 +1978,81 @@ class TestYamlTypedReadPybind11(unittest.TestCase):
         self.assertEqual(x.some_map, dict(one=1.0))
         self.assertEqual(x.some_variant.quux, 1.0)
         self.assertEqual(yaml_dump_typed(x), data)
+
+
+class TestYamlLoadTypedDeprecationWarnings(unittest.TestCase):
+    """Remove this class on 2027-04-01. (Replace it with tests that cover the
+    revised defaulting.)
+    """
+
+    def test_deprecation_allow_schema_with_no_yaml(self):
+        # Missing non-optional field with schema= and warns.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default", DrakeDeprecationWarning)
+            x = yaml_load_typed(schema=FloatStruct, data="{}")
+        self.assertTrue(math.isnan(x.value))
+        self.assertEqual(len(caught), 1)
+        self.assertIs(caught[0].category, DrakeDeprecationWarning)
+        self.assertRegex(str(caught[0].message), "allow_schema_with_no_yaml")
+        self.assertEqual(Path(caught[0].filename).name, "yaml_typed_test.py")
+
+        # Missing optional field with a non-None default also warns.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default", DrakeDeprecationWarning)
+            x = yaml_load_typed(schema=OptionalStruct, data="{}")
+        self.assertTrue(math.isnan(x.value))
+        self.assertEqual(len(caught), 1)
+        self.assertIs(caught[0].category, DrakeDeprecationWarning)
+        self.assertRegex(str(caught[0].message), "allow_schema_with_no_yaml")
+        self.assertEqual(Path(caught[0].filename).name, "yaml_typed_test.py")
+
+        # Cases that must NOT warn:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            # Missing optional field whose default is already None.
+            x = yaml_load_typed(schema=OptionalStructNoDefault, data="{}")
+            self.assertIsNone(x.value)
+            # All fields present in YAML.
+            x = yaml_load_typed(schema=FloatStruct, data="value: 1.0")
+            self.assertEqual(x.value, 1.0)
+            # Caller passes defaults=... instead of relying on schema= alone.
+            x = yaml_load_typed(defaults=FloatStruct(), data="{}")
+            self.assertTrue(math.isnan(x.value), msg=repr(x.value))
+            # Caller explicitly passes allow_schema_with_no_yaml=True.
+            x = yaml_load_typed(
+                schema=FloatStruct, data="{}", allow_schema_with_no_yaml=True
+            )
+            self.assertTrue(math.isnan(x.value), msg=repr(x.value))
+        self.assertEqual(caught, [])
+
+    def test_deprecation_retain_map_defaults(self):
+        data = "value:\n  some_key: 1.0\n"
+
+        # Non-empty default map with schema= warns.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default", DrakeDeprecationWarning)
+            x = yaml_load_typed(schema=MapStruct, data=data)
+        self.assertEqual(x.value, dict(nominal_float=nan, some_key=1.0))
+        self.assertEqual(len(caught), 1)
+        self.assertIs(caught[0].category, DrakeDeprecationWarning)
+        self.assertRegex(str(caught[0].message), "retain_map_defaults")
+
+        # Cases that must NOT warn:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            # Empty default map.
+            x = yaml_load_typed(schema=dict[str, float], data="some_key: 1.0")
+            self.assertEqual(x, dict(some_key=1.0))
+            # Caller passes defaults=.
+            x = yaml_load_typed(defaults=MapStruct(), data=data)
+            self.assertEqual(x.value, dict(nominal_float=nan, some_key=1.0))
+            # Caller explicitly passes retain_map_defaults=.
+            x = yaml_load_typed(
+                schema=MapStruct, data=data, retain_map_defaults=True
+            )
+            self.assertEqual(x.value, dict(nominal_float=nan, some_key=1.0))
+            x = yaml_load_typed(
+                schema=MapStruct, data=data, retain_map_defaults=False
+            )
+            self.assertEqual(x.value, dict(some_key=1.0))
+        self.assertEqual(caught, [])

@@ -382,8 +382,9 @@ void ParseCollisionFilterGroupCommon(
 // sites of ParseSpatialInertia. Units of all quantities are kg⋅m².
 //
 // These quantities should have been parsed from the URDF
-// `/robot/link/inertial/inertia` tag or from the SDFormat
-// `//model/link/inertial/inertia` tag.
+// `/robot/link/inertial/inertia` tag, from the SDFormat
+// `//model/link/inertial/inertia` tag, or from the MJCF `//body/inertial`
+// tag's `diaginertia` or `fullinertia` attribute.
 struct InertiaInputs {
   // Moments.
   double ixx{};
@@ -403,10 +404,11 @@ struct InertiaInputs {
 // origin at the center of mass of the body, and axes arbitrary, but sometimes
 // chosen to zero out the products of inertia.
 //
-// Conveniently, both URDF and SDFormat inputs support compatible formats for
+// Conveniently, URDF, SDFormat, and MJCF inputs support compatible formats for
 // specifying the inertia frame. Callers should have previously constructed the
-// transform `X_BBi` from the URDF `/robot/link/inertial/origin` tag or from
-// the SDFormat `//model/link/inertial/pose` tag.
+// transform `X_BBi` from the URDF `/robot/link/inertial/origin` tag, from the
+// SDFormat `//model/link/inertial/pose` tag, or from the MJCF
+// `//body/inertial` pose attributes.
 //
 // @param diagnostic  The error-reporting channel.
 // @param X_BBi       Pose of the inertia frame expressed in the body's frame.

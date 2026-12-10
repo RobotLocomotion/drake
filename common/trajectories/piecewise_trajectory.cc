@@ -90,10 +90,10 @@ template <typename T>
 void PiecewiseTrajectory<T>::segment_number_range_check(
     int segment_number) const {
   if (segment_number < 0 || segment_number >= get_number_of_segments()) {
-    std::stringstream msg;
-    msg << "Segment number " << segment_number << " out of range [" << 0 << ", "
-        << get_number_of_segments() << ")" << std::endl;
-    throw std::runtime_error(msg.str().c_str());
+    std::stringstream message;
+    message << "Segment number " << segment_number << " out of range [" << 0
+            << ", " << get_number_of_segments() << ")" << std::endl;
+    throw std::runtime_error(message.str().c_str());
   }
 }
 

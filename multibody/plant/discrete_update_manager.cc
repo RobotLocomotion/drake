@@ -830,11 +830,52 @@ void DiscreteUpdateManager<T>::AppendDiscreteContactPairsForHydroelasticContact(
   const Eigen::VectorBlock<const VectorX<T>> v = plant().GetVelocities(context);
   const Frame<T>& frame_W = plant().world_frame();
 
-  // Scratch workspace variables.
+  // Scratch workspace variables. For each face, Jv_WAc_W and Jv_WBc_W hold the
+  // translational velocity Jacobians of the points Ac and Bc of bodies A and B
+  // coincident with the face's centroid C, restricted to the generalized
+  // velocities of A's and B's trees, in their leftmost columns.
   const int nv = plant().num_velocities();
   Matrix3X<T> Jv_WAc_W(3, nv);
   Matrix3X<T> Jv_WBc_W(3, nv);
-  Matrix3X<T> Jv_AcBc_W(3, nv);
+
+  // A body B's velocity Jacobians are zero outside of the generalized
+  // velocities of B's tree, and those of a point Bc fixed on B follow from B's
+  // spatial velocity Jacobian at its origin Bo,
+  // J_V_WBo_W = [Jw_WB_W; Jv_WBo_W], by a rigid shift (column by column):
+  //   Jv_WBc_W = Jv_WBo_W + Jw_WB_W × p_BoC_W.
+  // So rather than computing two dense 3 x nv Jacobians at every face (each an
+  // O(nv) computation), we compute J_V_WBo_W once per body and, per face, shift
+  // only the columns of the body's tree. We cache only those columns, so a
+  // body's cache entry (6 x tree_nv) is comparable in size to the 3 x tree_nv
+  // Jacobian block that each of its contact faces adds to `contact_pairs`.
+  Matrix6X<T> J_V_WBo_W_scratch(6, nv);
+  // Indexed by BodyIndex. A body's entry is empty until its Jacobian is
+  // computed (this is only done for bodies in trees with dofs, so a computed
+  // entry is never empty).
+  std::vector<Matrix6X<T>> J_V_WBo_W_tree_cache(plant().num_bodies());
+  auto eval_body_spatial_velocity_jacobian =
+      [&](const RigidBody<T>& body, int v_start,
+          int tree_nv) -> const Matrix6X<T>& {
+    Matrix6X<T>& J_V_WBo_W_tree = J_V_WBo_W_tree_cache[body.index()];
+    if (J_V_WBo_W_tree.cols() == 0) {
+      internal_tree().CalcJacobianSpatialVelocity(
+          context, JacobianWrtVariable::kV, body.body_frame(),
+          Vector3<T>::Zero(), frame_W, frame_W, &J_V_WBo_W_scratch);
+      J_V_WBo_W_tree = J_V_WBo_W_scratch.middleCols(v_start, tree_nv);
+    }
+    return J_V_WBo_W_tree;
+  };
+  // Given the columns of B's tree in J_V_WBo_W, writes those of Jv_WBc_W into
+  // the leftmost columns of `Jv_WBc_W_tree`.
+  auto shift_jacobian_to_point = [](const Matrix6X<T>& J_V_WBo_W_tree,
+                                    const Vector3<T>& p_BoC_W,
+                                    Matrix3X<T>* Jv_WBc_W_tree) {
+    for (int j = 0; j < J_V_WBo_W_tree.cols(); ++j) {
+      const auto Jw_WB_W = J_V_WBo_W_tree.template block<3, 1>(0, j);
+      const auto Jv_WBo_W = J_V_WBo_W_tree.template block<3, 1>(3, j);
+      Jv_WBc_W_tree->col(j) = Jv_WBo_W + Jw_WB_W.cross(p_BoC_W);
+    }
+  };
 
   const int num_surfaces = surfaces.size();
   for (int surface_index = 0; surface_index < num_surfaces; ++surface_index) {
@@ -891,6 +932,27 @@ void DiscreteUpdateManager<T>::AppendDiscreteContactPairsForHydroelasticContact(
     const RigidTransform<T>& X_WB =
         plant().EvalBodyPoseInWorld(context, body_B);
 
+    // The generalized velocities [v_start, v_start + nv) of A's and B's trees.
+    // The range is empty for a body that isn't in a tree (e.g., World) or
+    // whose tree has no dofs, since such a body contributes nothing to the
+    // contact Jacobian.
+    const int v_start_A =
+        treeA_has_dofs ? forest.trees(tree_A_index).v_start() : 0;
+    const int nv_A = treeA_has_dofs ? forest.trees(tree_A_index).nv() : 0;
+    const int v_start_B =
+        treeB_has_dofs ? forest.trees(tree_B_index).v_start() : 0;
+    const int nv_B = treeB_has_dofs ? forest.trees(tree_B_index).nv() : 0;
+    const Matrix6X<T>* J_V_WAo_W_tree =
+        treeA_has_dofs
+            ? &eval_body_spatial_velocity_jacobian(body_A, v_start_A, nv_A)
+            : nullptr;
+    const Matrix6X<T>* J_V_WBo_W_tree =
+        treeB_has_dofs
+            ? &eval_body_spatial_velocity_jacobian(body_B, v_start_B, nv_B)
+            : nullptr;
+    const bool same_tree =
+        treeA_has_dofs && treeB_has_dofs && tree_A_index == tree_B_index;
+
     for (int face = 0; face < s.num_faces(); ++face) {
       const T& Ae = s.area(face);  // Face element area.
 
@@ -942,17 +1004,24 @@ void DiscreteUpdateManager<T>::AppendDiscreteContactPairsForHydroelasticContact(
         // is measured and expressed in W).
         const Vector3<T>& p_WC = s.centroid(face);
 
+        // Contact point position relative to each body.
+        const Vector3<T> p_AC_W = p_WC - X_WA.translation();
+        const Vector3<T> p_BC_W = p_WC - X_WB.translation();
+
         // Since v_AcBc_W = v_WBc - v_WAc the relative velocity Jacobian
         // will be:
         //   J_AcBc_W = Jv_WBc_W - Jv_WAc_W.
         // That is the relative velocity at C is v_AcBc_W = J_AcBc_W * v.
-        internal_tree().CalcJacobianTranslationalVelocity(
-            context, JacobianWrtVariable::kV, body_A.body_frame(), frame_W,
-            p_WC, frame_W, frame_W, &Jv_WAc_W);
-        internal_tree().CalcJacobianTranslationalVelocity(
-            context, JacobianWrtVariable::kV, body_B.body_frame(), frame_W,
-            p_WC, frame_W, frame_W, &Jv_WBc_W);
-        Jv_AcBc_W = Jv_WBc_W - Jv_WAc_W;
+        // J_AcBc_W is zero outside of the columns of A's and B's trees, so we
+        // only compute those columns.
+        if (treeA_has_dofs) {
+          shift_jacobian_to_point(*J_V_WAo_W_tree, p_AC_W, &Jv_WAc_W);
+        }
+        if (treeB_has_dofs) {
+          shift_jacobian_to_point(*J_V_WBo_W_tree, p_BC_W, &Jv_WBc_W);
+        }
+        const auto Jv_WAc_W_tree = Jv_WAc_W.leftCols(nv_A);
+        const auto Jv_WBc_W_tree = Jv_WBc_W.leftCols(nv_B);
 
         // Define a contact frame C at the contact point such that the
         // z-axis Cz equals nhat_AB_W. The tangent vectors are arbitrary,
@@ -969,35 +1038,39 @@ void DiscreteUpdateManager<T>::AppendDiscreteContactPairsForHydroelasticContact(
                                &v_AcBc_W_ss);
         const Vector3<T> v_AcBc_C_ss = R_WC.transpose() * v_AcBc_W_ss;
 
-        // Contact velocity stored in the current context (previous time
-        // step).
-        const Vector3<T> v_AcBc_W = Jv_AcBc_W * v;
-        const Vector3<T> v_AcBc_C = R_WC.transpose() * v_AcBc_W;
-        const T vn0 = v_AcBc_C(2);
+        // Normal component of the contact velocity stored in the current
+        // context (previous time step). We compute it from the assembled
+        // Jacobian blocks so that, for contact within a tree, the velocity
+        // common to A and B cancels in the block before it multiplies v.
+        T vn0 = 0.0;
 
         // We have at most two blocks per contact.
         std::vector<typename DiscreteContactPair<T>::JacobianTreeBlock>
             jacobian_blocks;
         jacobian_blocks.reserve(2);
 
-        // Tree A contribution to contact Jacobian Jv_W_AcBc_C.
-        if (treeA_has_dofs) {
-          const SpanningForest::Tree& tree_A = forest.trees(tree_A_index);
-          Matrix3X<T> J = R_WC.matrix().transpose() *
-                          Jv_AcBc_W.middleCols(tree_A.v_start(), tree_A.nv());
+        if (same_tree) {
+          // A and B share a single block of contact Jacobian Jv_W_AcBc_C.
+          MatrixX<T> J =
+              R_WC.matrix().transpose() * (Jv_WBc_W_tree - Jv_WAc_W_tree);
+          vn0 = J.row(2).dot(v.segment(v_start_A, nv_A));
           jacobian_blocks.emplace_back(tree_A_index,
                                        MatrixBlock<T>(std::move(J)));
-        }
-
-        // Tree B contribution to contact Jacobian Jv_W_AcBc_C.
-        // This contribution must be added only if B is different from A.
-        if ((treeB_has_dofs && !treeA_has_dofs) ||
-            (treeB_has_dofs && tree_B_index != tree_A_index)) {
-          const SpanningForest::Tree& tree_B = forest.trees(tree_B_index);
-          Matrix3X<T> J = R_WC.matrix().transpose() *
-                          Jv_AcBc_W.middleCols(tree_B.v_start(), tree_B.nv());
-          jacobian_blocks.emplace_back(tree_B_index,
-                                       MatrixBlock<T>(std::move(J)));
+        } else {
+          // Tree A contribution to contact Jacobian Jv_W_AcBc_C.
+          if (treeA_has_dofs) {
+            MatrixX<T> J = -R_WC.matrix().transpose() * Jv_WAc_W_tree;
+            vn0 += J.row(2).dot(v.segment(v_start_A, nv_A));
+            jacobian_blocks.emplace_back(tree_A_index,
+                                         MatrixBlock<T>(std::move(J)));
+          }
+          // Tree B contribution to contact Jacobian Jv_W_AcBc_C.
+          if (treeB_has_dofs) {
+            MatrixX<T> J = R_WC.matrix().transpose() * Jv_WBc_W_tree;
+            vn0 += J.row(2).dot(v.segment(v_start_B, nv_B));
+            jacobian_blocks.emplace_back(tree_B_index,
+                                         MatrixBlock<T>(std::move(J)));
+          }
         }
 
         // For a triangle, its centroid has the fixed barycentric
@@ -1025,12 +1098,6 @@ void DiscreteUpdateManager<T>::AppendDiscreteContactPairsForHydroelasticContact(
 
         // phi < 0 when in penetration.
         const T phi0 = -p0 / g;
-
-        // Contact point position relative to each body.
-        const Vector3<T>& p_WA = X_WA.translation();
-        const Vector3<T> p_AC_W = p_WC - p_WA;
-        const Vector3<T>& p_WB = X_WB.translation();
-        const Vector3<T> p_BC_W = p_WC - p_WB;
 
         DiscreteContactPair<T> contact_pair{
             .jacobian = std::move(jacobian_blocks),

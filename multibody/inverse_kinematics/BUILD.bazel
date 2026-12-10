@@ -119,6 +119,7 @@ drake_cc_library(
         "minimum_distance_upper_bound_constraint.cc",
         "orientation_constraint.cc",
         "orientation_cost.cc",
+        "orientation_vector_constraint.cc",
         "point_to_line_distance_constraint.cc",
         "point_to_point_distance_constraint.cc",
         "polyhedron_constraint.cc",
@@ -140,6 +141,7 @@ drake_cc_library(
         "minimum_distance_upper_bound_constraint.h",
         "orientation_constraint.h",
         "orientation_cost.h",
+        "orientation_vector_constraint.h",
         "point_to_line_distance_constraint.h",
         "point_to_point_distance_constraint.h",
         "polyhedron_constraint.h",
@@ -151,6 +153,7 @@ drake_cc_library(
         "//common:default_scalars",
         "//math:geometric_transform",
         "//math:gradient",
+        "//math:vector3_util",
         "//multibody/plant",
         "//planning:collision_checker",
         "//solvers:constraint",
@@ -203,7 +206,7 @@ drake_cc_googletest(
     deps = [
         ":add_multibody_plant_constraints",
         "//common/test_utilities:eigen_matrix_compare",
-        "//solvers:snopt_solver",
+        "//solvers:ipopt_solver",
         "//solvers:solve",
     ],
 )
@@ -351,6 +354,7 @@ drake_cc_googletest(
     deps = [
         ":inverse_kinematics_test_utilities",
         ":kinematic_evaluators",
+        "//common/test_utilities:expect_throws_message",
         "//math:geometric_transform",
     ],
 )
@@ -360,6 +364,18 @@ drake_cc_googletest(
     deps = [
         ":inverse_kinematics_test_utilities",
         ":kinematic_evaluators",
+    ],
+)
+
+drake_cc_googletest(
+    name = "orientation_vector_constraint_test",
+    deps = [
+        ":inverse_kinematics_test_utilities",
+        ":kinematic_evaluators",
+        "//common/test_utilities:eigen_matrix_compare",
+        "//common/test_utilities:expect_throws_message",
+        "//math:geometric_transform",
+        "//math:vector3_util",
     ],
 )
 

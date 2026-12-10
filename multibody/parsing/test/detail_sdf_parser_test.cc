@@ -433,6 +433,194 @@ TEST_F(SdfParserTest, ParentModelNameWithStringWorld) {
   EXPECT_NO_THROW(plant_.GetModelInstanceByName("2::b"));
 }
 
+// A world-scope reference to a model's link or frame must find the model that
+// this parse added, even when its name differs from the one in the file because
+// of the parent model name (the Parser prefix) or auto-renaming.
+class SdfParserWorldScopeNamesTest : public SdfParserTest {
+ public:
+  static constexpr char kEarlierFoo[] = R"""(
+<sdf version='1.8'>
+  <model name='foo'><link name='link'/></model>
+</sdf>)""";
+
+  // A world with a model `foo` that contains a nested model `bar`. Two joints
+  // and a frame refer to the links in these models by their world-scope names.
+  static constexpr char kWorld[] = R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'>
+      <link name='link'/>
+      <model name='bar'><link name='inner_link'/></model>
+    </model>
+    <joint name='world_joint' type='fixed'>
+      <parent>world</parent><child>foo::link</child>
+    </joint>
+    <joint name='nested_joint' type='fixed'>
+      <parent>foo::link</parent><child>foo::bar::inner_link</child>
+    </joint>
+    <frame name='world_frame' attached_to='foo::bar::inner_link'/>
+  </world>
+</sdf>)""";
+
+  void ParseEarlierFoo() { AddModelsFromSdfString(kEarlierFoo); }
+
+  // Checks the joints and frame that kWorld makes, given that parsing it made
+  // the model instance `foo_name`.
+  void CheckWorld(const std::string& foo_name) {
+    ASSERT_TRUE(plant_.HasModelInstanceNamed(foo_name));
+    const ModelInstanceIndex foo = plant_.GetModelInstanceByName(foo_name);
+    const ModelInstanceIndex bar =
+        plant_.GetModelInstanceByName(foo_name + "::bar");
+    const RigidBody<double>& link = plant_.GetBodyByName("link", foo);
+    const RigidBody<double>& inner_link =
+        plant_.GetBodyByName("inner_link", bar);
+    const Joint<double>& world_joint = plant_.GetJointByName("world_joint");
+    EXPECT_EQ(&world_joint.parent_body(), &plant_.world_body());
+    EXPECT_EQ(&world_joint.child_body(), &link);
+    const Joint<double>& nested_joint = plant_.GetJointByName("nested_joint");
+    EXPECT_EQ(&nested_joint.parent_body(), &link);
+    EXPECT_EQ(&nested_joint.child_body(), &inner_link);
+    EXPECT_EQ(&plant_.GetFrameByName("world_frame").body(), &inner_link);
+  }
+};
+
+// Joints with <drake:independent_frames/> name frames rather than links; they
+// too use the models' names in the plant.
+TEST_F(SdfParserWorldScopeNamesTest, IndependentFrames) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'><link name='link'/><frame name='model_frame' attached_to='link'/></model>
+    <joint name='world_joint' type='fixed'>
+      <drake:independent_frames/>
+      <parent>world</parent><child>foo::model_frame</child>
+    </joint>
+  </world>
+</sdf>)""");
+  const Joint<double>& world_joint = plant_.GetJointByName("world_joint");
+  EXPECT_EQ(
+      &world_joint.child_body(),
+      &plant_.GetBodyByName("link", plant_.GetModelInstanceByName("foo_1")));
+}
+
+// The poses of the joints and frames are those the file gives, so SDFormat
+// resolved them using the names as written in the file, not the plant's names.
+TEST_F(SdfParserWorldScopeNamesTest, Poses) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'>
+      <pose>1 0 0 0 0 0</pose>
+      <link name='link'/>
+      <model name='bar'>
+        <pose>0 5 0 0 0 0</pose>
+        <link name='inner_link'/>
+      </model>
+    </model>
+    <joint name='world_joint' type='fixed'>
+      <pose>0 0 3 0 0 0</pose>
+      <parent>world</parent><child>foo::link</child>
+    </joint>
+    <joint name='nested_joint' type='fixed'>
+      <parent>foo::link</parent><child>foo::bar::inner_link</child>
+    </joint>
+    <frame name='world_frame' attached_to='foo'><pose>0 2 0 0 0 0</pose></frame>
+  </world>
+</sdf>)""");
+  const ModelInstanceIndex foo = plant_.GetModelInstanceByName("foo_1");
+  const RigidBody<double>& link = plant_.GetBodyByName("link", foo);
+  // The frame is attached to the model by its bare name.
+  EXPECT_EQ(&plant_.GetFrameByName("world_frame").body(), &link);
+  plant_.Finalize();
+  auto context = plant_.CreateDefaultContext();
+  const auto pose = [&](const Frame<double>& frame) {
+    return frame.CalcPoseInWorld(*context).translation().eval();
+  };
+  EXPECT_TRUE(
+      CompareMatrices(pose(link.body_frame()), Vector3d(1, 0, 0), kEps));
+  EXPECT_TRUE(CompareMatrices(
+      pose(plant_
+               .GetBodyByName("inner_link",
+                              plant_.GetModelInstanceByName("foo_1::bar"))
+               .body_frame()),
+      Vector3d(1, 5, 0), kEps));
+  EXPECT_TRUE(CompareMatrices(pose(plant_.GetFrameByName("world_frame")),
+                              Vector3d(1, 2, 0), kEps));
+}
+
+// Each of several models is found under its own name in the plant.
+TEST_F(SdfParserWorldScopeNamesTest, SeveralModels) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'><link name='link'/></model>
+    <model name='baz'><link name='link'/></model>
+    <joint name='between_models' type='fixed'>
+      <parent>baz::link</parent><child>foo::link</child>
+    </joint>
+  </world>
+</sdf>)""");
+  const Joint<double>& between_models = plant_.GetJointByName("between_models");
+  EXPECT_EQ(
+      &between_models.parent_body(),
+      &plant_.GetBodyByName("link", plant_.GetModelInstanceByName("baz")));
+  EXPECT_EQ(
+      &between_models.child_body(),
+      &plant_.GetBodyByName("link", plant_.GetModelInstanceByName("foo_1")));
+}
+
+// A world frame can be attached to a world joint, which resolves to the body
+// the joint's child names.
+TEST_F(SdfParserWorldScopeNamesTest, FrameAttachedToJoint) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(R"""(
+<sdf version='1.8'>
+  <world name='test_world'>
+    <model name='foo'><link name='link'/></model>
+    <joint name='world_joint' type='fixed'>
+      <parent>world</parent><child>foo::link</child>
+    </joint>
+    <frame name='joint_frame' attached_to='world_joint'/>
+  </world>
+</sdf>)""");
+  EXPECT_EQ(
+      &plant_.GetFrameByName("joint_frame").body(),
+      &plant_.GetBodyByName("link", plant_.GetModelInstanceByName("foo_1")));
+}
+
+TEST_F(SdfParserWorldScopeNamesTest, NoRenaming) {
+  AddModelsFromSdfString(kWorld);
+  CheckWorld("foo");
+}
+
+TEST_F(SdfParserWorldScopeNamesTest, ParentModelName) {
+  AddModelsFromSdfString(kWorld, "pre");
+  CheckWorld("pre::foo");
+}
+
+TEST_F(SdfParserWorldScopeNamesTest, ParentModelNameAfterEarlierModel) {
+  ParseEarlierFoo();
+  AddModelsFromSdfString(kWorld, "pre");
+  CheckWorld("pre::foo");
+  // The earlier model is not welded to the world.
+  EXPECT_EQ(plant_.num_joints(), 2);
+}
+
+TEST_F(SdfParserWorldScopeNamesTest, AutoRenaming) {
+  options_.enable_auto_renaming = true;
+  ParseEarlierFoo();
+  AddModelsFromSdfString(kWorld);
+  CheckWorld("foo_1");
+  EXPECT_EQ(plant_.num_joints(), 2);
+}
+
 TEST_F(SdfParserTest, EntireInertialTagOmitted) {
   AddSceneGraph();
   // Test that parsing a link with no inertial tag yields the expected result
@@ -924,6 +1112,82 @@ TEST_F(SdfParserTest, WorldJointNotFixedError) {
   </model>
 </world>
 )""");
+  EXPECT_THAT(
+      TakeError(),
+      MatchesRegex(".*Only fixed joints are permitted in world joints.*"));
+}
+
+// A mimic on a world joint is diagnosed, rather than failing to find the joint.
+// The mimic can be an official one on either axis, or a drake:mimic tag.
+constexpr char kWorldJointMimicTemplate[] = R"""(
+<world name='test_world'>
+  <model name='leader_model'>
+    <link name='base'/>
+    <link name='leader_link'/>
+    <joint name='leader' type='revolute'>
+      <parent>base</parent>
+      <child>leader_link</child>
+      <axis><xyz>0 0 1</xyz></axis>
+    </joint>
+  </model>
+  <model name='follower_model'><link name='follower_link'/></model>
+  <joint name='world_weld' type='{0}'>
+    <parent>world</parent>
+    <child>follower_model::follower_link</child>
+    {1}
+  </joint>
+</world>
+)""";
+
+// Returns an element named `tag` (e.g., "axis") that contains a mimic element.
+std::string AxisWithMimic(const std::string& tag) {
+  return fmt::format(R"""(<{0}>
+  <xyz>0 0 1</xyz>
+  <mimic joint='leader_model::leader'>
+    <multiplier>2</multiplier>
+    <offset>0</offset>
+    <reference>0</reference>
+  </mimic>
+</{0}>)""",
+                     tag);
+}
+
+// The regular expression for the error, given the path of the mimic element.
+std::string WorldJointMimicError(const std::string& path) {
+  return fmt::format(
+      ".*Joint 'world_weld' has a {} element, but mimic is not supported on "
+      "world joints.*",
+      path);
+}
+
+TEST_F(SdfParserTest, WorldJointMimicAxisError) {
+  ParseTestString(fmt::format(fmt::runtime(kWorldJointMimicTemplate), "fixed",
+                              AxisWithMimic("axis")),
+                  "1.11");
+  EXPECT_THAT(TakeError(), MatchesRegex(WorldJointMimicError("axis/mimic")));
+}
+
+TEST_F(SdfParserTest, WorldJointMimicAxis2Error) {
+  ParseTestString(fmt::format(fmt::runtime(kWorldJointMimicTemplate), "fixed",
+                              AxisWithMimic("axis2")),
+                  "1.11");
+  EXPECT_THAT(TakeError(), MatchesRegex(WorldJointMimicError("axis2/mimic")));
+}
+
+TEST_F(SdfParserTest, WorldJointDrakeMimicError) {
+  ParseTestString(
+      fmt::format(fmt::runtime(kWorldJointMimicTemplate), "fixed",
+                  "<drake:mimic joint='leader_model::leader' multiplier='2' "
+                  "offset='0'/>"),
+      "1.11");
+  EXPECT_THAT(TakeError(), MatchesRegex(WorldJointMimicError("drake:mimic")));
+}
+
+// A world joint that is neither fixed nor mimic-free is diagnosed as not fixed.
+TEST_F(SdfParserTest, WorldJointNotFixedWithMimicError) {
+  ParseTestString(fmt::format(fmt::runtime(kWorldJointMimicTemplate),
+                              "revolute", AxisWithMimic("axis")),
+                  "1.11");
   EXPECT_THAT(
       TakeError(),
       MatchesRegex(".*Only fixed joints are permitted in world joints.*"));
@@ -4331,6 +4595,10 @@ class GeometrySdfParserTest : public SdfParserTest {
   void TestForParsedGeometry(const char* sdf_name, geometry::Role role) {
     const std::string full_name = FindResourceOrThrow(sdf_name);
     AddModelsFromSdfFile(full_name);
+    EXPECT_THAT(TakeWarning(),
+                MatchesRegex(".*<drake:capsule> element is deprecated.*"));
+    EXPECT_THAT(TakeWarning(),
+                MatchesRegex(".*<drake:ellipsoid> element is deprecated.*"));
     plant_.Finalize();
 
     const auto frame_id =

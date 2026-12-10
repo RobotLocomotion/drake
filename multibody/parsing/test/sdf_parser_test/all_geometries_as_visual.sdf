@@ -37,8 +37,6 @@
       </visual>
       <!-- This element is for testing the <drake:capsule> spelling. -->
       <!-- Immediately above, we tested the standard <capsule> spelling. -->
-      <!-- TODO(azeey): We should deprecate use of <drake:capsule>
-        per https://github.com/RobotLocomotion/drake/issues/14837 -->
       <visual name="DrakeCapsule">
         <geometry>
           <drake:capsule>
@@ -82,8 +80,6 @@
       </visual>
       <!-- This element is for testing the <drake:ellipsoid> spelling. -->
       <!-- Immediately above, we tested the standard <ellipsoid> spelling. -->
-      <!-- TODO(azeey): We should deprecate use of <drake:ellipsoid>
-        per https://github.com/RobotLocomotion/drake/issues/14837 -->
       <visual name="DrakeEllipsoid">
         <geometry>
           <drake:ellipsoid>

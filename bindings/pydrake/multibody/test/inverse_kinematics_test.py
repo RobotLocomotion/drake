@@ -6,6 +6,7 @@ import gc
 import math
 import textwrap
 import unittest
+import weakref
 
 import numpy as np
 
@@ -45,6 +46,7 @@ class TestInverseKinematics(unittest.TestCase):
         plant_context = diagram.GetMutableSubsystemContext(
             self.plant, diagram_context
         )
+        self.plant_context = plant_context
         self.body1_frame = self.plant.GetBodyByName("body1").body_frame()
         self.body2_frame = self.plant.GetBodyByName("body2").body_frame()
         self.ik_two_bodies = ik.InverseKinematics(
@@ -93,6 +95,15 @@ class TestInverseKinematics(unittest.TestCase):
             q=self.q,
             prog=self.prog,
             plant_context=self.ik_two_bodies.context(),
+        )
+        self.assertEqual(len(bindings), 3)
+        bindings = ik.AddMultibodyPlantConstraints(
+            plant=self.plant,
+            q=self.q,
+            prog=self.prog,
+            plant_context=self.ik_two_bodies.context(),
+            position_tolerance=0.01,
+            angle_tolerance=0.02,
         )
         self.assertEqual(len(bindings), 3)
 
@@ -239,6 +250,16 @@ class TestInverseKinematics(unittest.TestCase):
             R_AbarA.matrix().transpose().dot(R_AbarBbar.dot(R_BbarB.matrix()))
         )
         self.assertGreater(R_AB.trace(), 1 + 2 * math.cos(theta_bound) - 1e-6)
+
+    def test_AddOrientationVectorConstraint(self):
+        binding = self.ik_two_bodies.AddOrientationVectorConstraint(
+            frameAbar=self.body1_frame,
+            R_AbarA=RotationMatrix(),
+            frameBbar=self.body2_frame,
+            R_BbarB=RotationMatrix(),
+            angle_tolerance=0.01,
+        )
+        self.assertIsInstance(binding, mp.Binding[mp.Constraint])
 
     def test_AddOrientationCost(self):
         binding = self.ik_two_bodies.AddOrientationCost(
@@ -568,6 +589,108 @@ class TestInverseKinematics(unittest.TestCase):
         result = mp.Solve(self.prog)
         self.assertTrue(result.is_success())
         self.assertTrue(np.allclose(result.GetSolution(ik.q()), q_val))
+
+    def test_bindings_keep_inverse_kinematics_alive(self):
+        """The binding returned by each Add*() method borrows the
+        InverseKinematics object's context, so it must keep that object alive.
+        """
+        W = self.plant.world_frame()
+        B1 = self.body1_frame
+        B2 = self.body2_frame
+        v3 = np.array([0.1, 0.2, 0.3])
+        inspector = self.scene_graph.model_inspector()
+        geometry_ids = [
+            inspector.GetGeometryIdByName(
+                self.plant.GetBodyFrameIdOrThrow(
+                    self.plant.GetBodyByName(name).index()
+                ),
+                pydrake.geometry.Role.kProximity,
+                f"two_bodies::{name}_collision",
+            )
+            for name in ["body1", "body2"]
+        ]
+        R = RotationMatrix()
+        calls = {
+            "AddPositionConstraint5": lambda x: x.AddPositionConstraint(
+                B1, v3, W, -v3, v3
+            ),
+            "AddPositionConstraint6": lambda x: x.AddPositionConstraint(
+                B1, v3, W, RigidTransform(), -v3, v3
+            ),
+            "AddPositionCost": lambda x: x.AddPositionCost(
+                B1, v3, B2, v3, np.eye(3)
+            ),
+            "AddOrientationConstraint": lambda x: x.AddOrientationConstraint(
+                B1, R, B2, R, 0.1
+            ),
+            "AddOrientationVectorConstraint": (
+                lambda x: x.AddOrientationVectorConstraint(B1, R, B2, R, 0.1)
+            ),
+            "AddOrientationCost": lambda x: x.AddOrientationCost(
+                B1, R, B2, R, 1.0
+            ),
+            "AddManipulabilityCost": lambda x: x.AddManipulabilityCost(
+                B1, B2, 1.0
+            ),
+            "AddGazeTargetConstraint": lambda x: x.AddGazeTargetConstraint(
+                B1, v3, v3, B2, v3, 0.1
+            ),
+            "AddAngleBetweenVectorsConstraint": (
+                lambda x: x.AddAngleBetweenVectorsConstraint(
+                    B1, v3, B2, v3, 0.1, 0.2
+                )
+            ),
+            "AddAngleBetweenVectorsCost": (
+                lambda x: x.AddAngleBetweenVectorsCost(B1, v3, B2, v3, 1.0)
+            ),
+            "AddMinimumDistanceLowerBoundConstraint": (
+                lambda x: x.AddMinimumDistanceLowerBoundConstraint(0.1)
+            ),
+            "AddMinimumDistanceUpperBoundConstraint": (
+                lambda x: x.AddMinimumDistanceUpperBoundConstraint(0.1, 0.01)
+            ),
+            "AddDistanceConstraint": lambda x: x.AddDistanceConstraint(
+                tuple(geometry_ids), 0.1, 0.2
+            ),
+            "AddPointToLineDistanceConstraint": (
+                lambda x: x.AddPointToLineDistanceConstraint(
+                    B1, v3, B2, v3, v3, 0.1, 0.2
+                )
+            ),
+            "AddPointToPointDistanceConstraint": (
+                lambda x: x.AddPointToPointDistanceConstraint(
+                    B1, v3, B2, v3, 0.1, 0.2
+                )
+            ),
+            "AddPolyhedronConstraint": lambda x: x.AddPolyhedronConstraint(
+                B1, B2, np.zeros((3, 2)), np.zeros((1, 6)), np.zeros(1)
+            ),
+        }
+        for name, call in calls.items():
+            with self.subTest(method=name):
+                dut = ik.InverseKinematics(
+                    plant=self.plant, plant_context=self.plant_context
+                )
+                dut_ref = weakref.ref(dut)
+                binding = call(dut)
+                del dut
+                gc.collect()
+                self.assertIsNotNone(dut_ref())
+                # Releasing the binding releases the InverseKinematics.
+                del binding
+                gc.collect()
+                self.assertIsNone(dut_ref())
+
+                # A binding stored on the InverseKinematics object forms a
+                # cycle that the garbage collector can still reclaim.
+                dut = ik.InverseKinematics(
+                    plant=self.plant, plant_context=self.plant_context
+                )
+                dut_ref = weakref.ref(dut)
+                dut.stored_binding = call(dut)
+                del dut
+                gc.collect()
+                self.assertIsNone(dut_ref())
 
     def test_AddUnitQuaternionConstraintOnPlant(self):
         prog = mp.MathematicalProgram()
@@ -1035,6 +1158,22 @@ class TestConstraints(unittest.TestCase):
             plant_context=variables.plant_context,
         )
         self.assertIsInstance(constraint, mp.Constraint)
+
+    @check_type_variables
+    def test_orientation_vector_constraint(self, variables):
+        constraint = ik.OrientationVectorConstraint(
+            plant=variables.plant,
+            frameAbar=variables.body1_frame,
+            R_AbarA=RotationMatrix.MakeXRotation(0.1),
+            frameBbar=variables.body2_frame,
+            R_BbarB=RotationMatrix(),
+            angle_tolerance=0.02,
+            plant_context=variables.plant_context,
+        )
+        self.assertIsInstance(constraint, mp.Constraint)
+        self.assertEqual(constraint.num_constraints(), 3)
+        np.testing.assert_array_equal(constraint.upper_bound(), [0.02] * 3)
+        np.testing.assert_array_equal(constraint.lower_bound(), [-0.02] * 3)
 
     @check_type_variables
     def test_orientation_cost(self, variables):

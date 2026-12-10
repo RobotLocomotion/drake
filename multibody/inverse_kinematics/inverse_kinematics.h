@@ -19,6 +19,9 @@ namespace multibody {
  * takes a `plant_context` and use `Joint::Lock` on the joints in that Context
  * that should be fixed during IK.
  *
+ * The constructor imposes the plant's own constraints (such as welds and joint
+ * limits) using AddMultibodyPlantConstraints(), with its default tolerances.
+ *
  * @ingroup planning_kinematics
  */
 class InverseKinematics {
@@ -175,12 +178,33 @@ class InverseKinematics {
    * @param theta_bound The bound on the angle difference between frame A's
    * orientation and frame B's orientation. It is denoted as θ_bound in the
    * documentation. @p theta_bound is in radians.
+   * @see AddOrientationVectorConstraint(), which converges better when θ_bound
+   * is zero or small.
    */
   solvers::Binding<solvers::Constraint> AddOrientationConstraint(
       const Frame<double>& frameAbar,
       const math::RotationMatrix<double>& R_AbarA,
       const Frame<double>& frameBbar,
       const math::RotationMatrix<double>& R_BbarB, double theta_bound);
+
+  /**
+   * Constrains each component of the Euler vector a_AB = θ⋅k̂ of R_AB, the
+   * orientation of frame B relative to frame A, to lie within
+   * ±`angle_tolerance`. See OrientationVectorConstraint for details.
+   *
+   * @param frameAbar frame A_bar, the frame A is fixed to frame A_bar.
+   * @param R_AbarA The orientation of frame A measured in frame A_bar.
+   * @param frameBbar frame B_bar, the frame B is fixed to frame B_bar.
+   * @param R_BbarB The orientation of frame B measured in frame B_bar.
+   * @param angle_tolerance The bound on the magnitude of each component of
+   * a_AB, in radians.
+   * @throws std::exception if `angle_tolerance` is negative or NaN.
+   */
+  solvers::Binding<solvers::Constraint> AddOrientationVectorConstraint(
+      const Frame<double>& frameAbar,
+      const math::RotationMatrix<double>& R_AbarA,
+      const Frame<double>& frameBbar,
+      const math::RotationMatrix<double>& R_BbarB, double angle_tolerance);
 
   /** Adds a cost of the form `c * (1 - cos(θ))`, where θ is the angle between
    * the orientation of frame A and the orientation of frame B, and @p c is a
