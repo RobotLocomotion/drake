@@ -517,8 +517,6 @@ void SapDriver<T>::AddDistanceConstraints(const systems::Context<T>& context,
     auto make_constraint_jacobian = [this, &Jv_ApBq_W](BodyIndex bodyA,
                                                        BodyIndex bodyB) {
       const SpanningForest& forest = get_forest();
-      // World (and any body fused to World) is not in any tree, so its tree
-      // index is invalid and must not be passed to forest.trees().
       const TreeIndex treeA_index = forest.link_to_tree_index(bodyA);
       const bool treeA_has_dofs =
           treeA_index.is_valid() && forest.trees(treeA_index).has_dofs();
@@ -531,11 +529,11 @@ void SapDriver<T>::AddDistanceConstraints(const systems::Context<T>& context,
       // it fails as fast as possible. Currently, the earliest this can happen
       // is in MbP::Finalize() after the topology has been finalized.
       if (!treeA_has_dofs && !treeB_has_dofs) {
-        const std::string msg = fmt::format(
+        const std::string message = fmt::format(
             "Creating a distance constraint between bodies '{}' and '{}' "
             "where both are welded to the world is not allowed.",
             plant().get_body(bodyA).name(), plant().get_body(bodyB).name());
-        throw std::runtime_error(msg);
+        throw std::runtime_error(message);
       }
 
       // Both bodies A and B belong to the same tree or one of them is the
@@ -619,8 +617,6 @@ void SapDriver<T>::AddBallConstraints(
     // SapDistanceConstraint.
     auto make_constraint_jacobian = [this, &Jv_ApBq_W, &body_A, &body_B]() {
       const SpanningForest& forest = get_forest();
-      // World (and any body fused to World) is not in any tree, so its tree
-      // index is invalid and must not be passed to forest.trees().
       const TreeIndex treeA_index = forest.link_to_tree_index(body_A.index());
       const TreeIndex treeB_index = forest.link_to_tree_index(body_B.index());
       const bool treeA_has_dofs =
@@ -724,8 +720,6 @@ void SapDriver<T>::AddWeldConstraints(
                                         const RigidBody<T>& bodyB) {
       const SpanningForest& forest = get_forest();
 
-      // World (and any body fused to World) is not in any tree, so its tree
-      // index is invalid and must not be passed to forest.trees().
       const TreeIndex treeA_index = forest.link_to_tree_index(bodyA.index());
       const bool treeA_has_dofs =
           treeA_index.is_valid() && forest.trees(treeA_index).has_dofs();
