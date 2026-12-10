@@ -518,25 +518,44 @@ GTEST_TEST(AdditionalTests, QuaternionsAndJointLimitsAndLocks1) {
       prog2.GetInitialGuess(q2.segment(joint1.position_start(), 4)),
       Eigen::Vector4d(1, 0, 0, 0)));  // Drake ordering, not Eigen's.
 
-  // Returns joint1's initial guess, given its quaternion in the context.
-  auto initial_guess = [&](const Eigen::Vector4d& wxyz) {
-    joint1.SetQuaternion(&*context, Eigen::Quaternion<double>(
-                                        wxyz[0], wxyz[1], wxyz[2], wxyz[3]));
+  // Returns the initial guess for `joint`, given its quaternion in the
+  // context. If `joint` is locked, also checks that it is held there.
+  auto initial_guess = [&](const QuaternionFloatingJoint<double>& joint,
+                           const Eigen::Vector4d& wxyz) {
+    joint.SetQuaternion(&*context, Eigen::Quaternion<double>(wxyz[0], wxyz[1],
+                                                             wxyz[2], wxyz[3]));
     solvers::MathematicalProgram prog3;
     auto q3 = prog3.NewContinuousVariables(plant->num_positions());
     AddMultibodyPlantConstraints(plant, q3, &prog3, context.get());
-    return prog3.GetInitialGuess(q3.segment(joint1.position_start(), 4)).eval();
+    const int start = joint.position_start();
+    const Eigen::Vector4d guess = prog3.GetInitialGuess(q3.segment<4>(start));
+    if (joint.is_locked(*context)) {
+      const auto& bounds = prog3.bounding_box_constraints().front().evaluator();
+      EXPECT_TRUE(
+          CompareMatrices(bounds->lower_bound().segment<4>(start), guess));
+      EXPECT_TRUE(
+          CompareMatrices(bounds->upper_bound().segment<4>(start), guess));
+    }
+    return guess;
   };
-  // Quaternions whose squared norm would overflow or underflow still keep
-  // their orientation.
-  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d(0, 1e200, 0, 0)),
-                              Eigen::Vector4d(0, 1, 0, 0)));
-  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d(0, 1e-200, 0, 0)),
-                              Eigen::Vector4d(0, 1, 0, 0)));
-  // A zero quaternion can't be normalized, so its initial guess is the
-  // identity.
-  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d::Zero()),
-                              Eigen::Vector4d(1, 0, 0, 0)));
+  // joint1 is unlocked and joint2 is locked; both are treated alike.
+  for (const QuaternionFloatingJoint<double>* joint : {&joint1, &joint2}) {
+    SCOPED_TRACE(joint->name());
+    // Quaternions whose squared norm, or even norm, would overflow or
+    // underflow still keep their orientation.
+    EXPECT_TRUE(
+        CompareMatrices(initial_guess(*joint, Eigen::Vector4d(0, 1e200, 0, 0)),
+                        Eigen::Vector4d(0, 1, 0, 0)));
+    EXPECT_TRUE(
+        CompareMatrices(initial_guess(*joint, Eigen::Vector4d(0, 1e-200, 0, 0)),
+                        Eigen::Vector4d(0, 1, 0, 0)));
+    EXPECT_TRUE(
+        CompareMatrices(initial_guess(*joint, Eigen::Vector4d::Constant(1e308)),
+                        Eigen::Vector4d::Constant(0.5)));
+    // A zero quaternion can't be normalized, so it is replaced by the identity.
+    EXPECT_TRUE(CompareMatrices(initial_guess(*joint, Eigen::Vector4d::Zero()),
+                                Eigen::Vector4d(1, 0, 0, 0)));
+  }
 }
 
 // Tests the interaction between joint locking and constraints, in the unusual
