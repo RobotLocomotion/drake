@@ -29,6 +29,7 @@ drake_cc_package_library(
         ":gray_code",
         ":linear_solve",
         ":matrix_util",
+        ":newton_with_bisection",
         ":partial_permutation",
         ":quadratic_form",
         ":real_roots",
@@ -279,6 +280,15 @@ drake_cc_library(
 )
 
 drake_cc_library(
+    name = "newton_with_bisection",
+    srcs = ["newton_with_bisection.cc"],
+    hdrs = ["newton_with_bisection.h"],
+    deps = [
+        "//common:essential",
+    ],
+)
+
+drake_cc_library(
     name = "partial_permutation",
     srcs = ["partial_permutation.cc"],
     hdrs = ["partial_permutation.h"],
@@ -303,6 +313,7 @@ drake_cc_library(
     srcs = ["real_roots.cc"],
     hdrs = ["real_roots.h"],
     deps = [
+        ":newton_with_bisection",
         "//common:essential",
     ],
 )
@@ -499,6 +510,13 @@ drake_cc_googletest(
         ":matrix_util",
         "//common/symbolic:expression",
         "//common/test_utilities:eigen_matrix_compare",
+    ],
+)
+
+drake_cc_googletest(
+    name = "newton_with_bisection_test",
+    deps = [
+        ":newton_with_bisection",
     ],
 )
 
