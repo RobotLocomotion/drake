@@ -45,6 +45,7 @@
 #include "drake/multibody/tree/planar_joint.h"
 #include "drake/multibody/tree/prismatic_joint.h"
 #include "drake/multibody/tree/prismatic_spring.h"
+#include "drake/multibody/tree/quaternion_floating_joint.h"
 #include "drake/multibody/tree/revolute_joint.h"
 #include "drake/multibody/tree/revolute_spring.h"
 #include "drake/multibody/tree/scoped_name.h"
@@ -2476,6 +2477,16 @@ bool AddDrakeJointFromSpecification(const SDFormatDiagnostic& diagnostic,
     Vector3d damping = ParseVector3(diagnostic, node, "drake:damping");
     plant->AddJoint(std::make_unique<PlanarJoint<double>>(
         joint_name, *parent_frame, *child_frame, damping));
+  } else if (joint_type == "floating") {
+    if (node->HasElement("drake:damping")) {
+      diagnostic.Error(
+          node, fmt::format("<drake:joint name='{}'>: <drake:damping> is not "
+                            "supported for a floating joint.",
+                            joint_name));
+      return false;
+    }
+    plant->AddJoint(std::make_unique<QuaternionFloatingJoint<double>>(
+        joint_name, *parent_frame, *child_frame));
   } else if (joint_type == "curvilinear") {
     // Defaults for optional tags
     Vector3d plane_normal(0, 0, 1);

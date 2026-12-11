@@ -1468,8 +1468,18 @@ In both formats, the drake:joint element is used as a substitute for standard
 joint elements, to allow support for non-standard joint types. The overall
 semantics are the same as for a standard joint.
 
-In SDFormat, the supported `type` values are `curvilinear` and `planar`. The element must
-contain nested `drake:parent`, `drake:child`, and `drake:damping` elements.
+In SDFormat, the supported `type` values are `curvilinear`, `floating` and
+`planar`. The element must contain nested `drake:parent` and `drake:child`
+elements. The `drake:damping` element is:
+- required for `planar`,
+- optional for `curvilinear` (the default is zero), and
+- not allowed for `floating`, which is a
+  drake::multibody::QuaternionFloatingJoint with zero damping.
+
+A `floating` joint starts with its child frame coincident with its parent frame.
+The `<pose>` of the child link is not used for this, because a link only gets
+its `<pose>` as a default pose when no joint connects it to a parent.
+
 For now, a `drake:joint` always has independent frames, so it may contain a
 `drake:independent_frames` element but doesn't need one (see
 @ref tag_drake_independent_frames).
