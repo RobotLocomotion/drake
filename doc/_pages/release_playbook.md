@@ -27,23 +27,25 @@ etc.) are supported only on Ubuntu (not macOS).
    for the first run. Instructions can be found atop its source code:
    [``relnotes.py``](https://github.com/RobotLocomotion/drake/blob/master/tools/release_engineering/relnotes.py).
       * The output is draft release notes in ``doc/_release-notes/v1.N.0.md``.
-      * The version numbers in ``doc/_pages/from_binary.md`` should also have
-      been automatically upgraded.
+      * The version numbers in ``doc/_pages/from_binary.md`` and
+      ``doc/_pages/apt.md`` should also have been automatically upgraded.
    Commit the results.
 4. Push that branch and then open a new pull request titled:
    ```
    [doc] Add release notes v1.N.0
    ```
    Make sure that "Allow edits by maintainers" on the GitHub PR page is
-   enabled (the checkbox is checked). Set the labels ``release notes: none``
-   and ``status: defer ci`` to disable CI while notes-only updates are ongoing.
+   enabled (the checkbox is checked). Set the labels ``release notes: none``,
+   ``status: single reviewer ok``, and ``status: defer ci`` (to disable CI
+   while notes-only updates are ongoing).
 5. Make gradual updates to the release notes using
   ``tools/release_engineering/relnotes``, with ``--action=update`` to
   refresh the file.
    * Try to avoid updating the release notes to refer to changes newer than
-     the likely release, i.e., if you run ``--update`` on the morning you're
-     actually doing the release, be sure to pass the ``--target_commit=``
-     argument to avoid including commits that will not be part of the tag.
+     the likely release, i.e., if you run ``--action=update`` on the morning
+     you're actually doing the release, be sure to pass the
+     ``--target_commit=`` argument to avoid including commits that will not
+     be part of the tag.
 6. For release notes, on an ongoing basis, clean up and relocate the commit
    notes to properly organized and wordsmithed bullet points. See [Polishing
    the release notes](#polishing-the-release-notes).
@@ -93,14 +95,14 @@ the main body of the document:
     discouraged
 
 * Use exactly the same wording for the boilerplate items:
-  * Every dependency upgrade line should be "Upgrade dependency libfoobar to
-    1.2.3" or "Upgrade dependency funrepo to latest commit".
+  * Every dependency upgrade line should be "Update dependency libfoobar to
+    1.2.3" or "Update dependency funrepo to latest commit".
   * Dependencies should be referred to by their ``workspace`` name.
   * Only one dependency change per line. Even if both meshcat and meshcat-python
     were upgraded in the same pull request, they each should get their own
     line in the release notes.
 
-* Keep all bullet points to one line.
+* Generally keep bullet points to one line.
   * Using hard linebreaks to stay under 80 columns makes the bullet lists hard
     to maintain over time.
 
@@ -145,7 +147,9 @@ the main body of the document:
       ``newest_commit`` whose changes are enumerated in the notes.
 4. Re-enable CI by removing the label ``status: defer ci`` and commenting
    ``@drake-jenkins-bot retest this please`` to trigger a re-run.
-5. Wait for the wheel builds to complete, and then download release artifacts:
+5. Steps 3 and 4 can be done while the staging builds from step 2 are still
+   running. Before going further, make sure that all of the staging builds
+   have succeeded, and then download release artifacts:
    1. Use the
       ``tools/release_engineering/download_release_candidate`` tool with the
       ``--version`` option to download and verify all binaries.  (Its usage
@@ -159,7 +163,8 @@ the main body of the document:
    a new release".  Note that this page has neither history nor undo.  Be
    slow and careful!
    1. Tag version is: v1.N.0
-   2. Target is: [the git sha from the `--find-git-sha` in step 1.v]
+   2. Target is: the git sha from step 1 (the newest commit of the
+      ``nightly-release`` branch).
      *  You should select the commit from Target > Recent Commits. The search
         via commit does not work if you don't use the correct length.
    3. Release title is: Drake v1.N.0
@@ -212,7 +217,7 @@ for advice on managing api tokens.
    1. You will need your PyPI username and password for this. (Do not use drake-robot.)
    2. Run:
       ```
-      $ cd tmp
+      $ cd /tmp
       $ python3 -m venv env
       $ env/bin/pip install twine
       $ env/bin/twine upload /tmp/drake-release/v1.N.0/*.whl
