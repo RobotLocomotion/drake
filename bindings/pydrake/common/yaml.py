@@ -458,7 +458,7 @@ def _merge_yaml_dict_item_into_target(
         if not isinstance(yaml_value, list):
             raise RuntimeError(
                 f"Expected a sequence for '{name}' but instead got yaml data"
-                f" of type {type(yaml_value)} ({yaml_value!r})"
+                f" of type {type(yaml_value)}"
             )
         new_value = []
         for sub_yaml_value in yaml_value:
@@ -491,7 +491,7 @@ def _merge_yaml_dict_item_into_target(
         if not isinstance(yaml_value, collections.abc.Mapping):
             raise RuntimeError(
                 f"Expected a mapping for '{name}' but instead got yaml data"
-                f" of type {type(yaml_value)} ({yaml_value!r})"
+                f" of type {type(yaml_value)}"
             )
         if options.retain_map_defaults:
             old_value = getter()
@@ -526,9 +526,9 @@ def _merge_yaml_dict_item_into_target(
                 setter(yaml_value)
                 return
             # Check if the scalar can be converted to the default type (i.e.,
-            # the first type in the Union) when no type tag has been given. If
-            # the default type is a primitive, we must be careful to use the
-            # safe conversion routine.
+            # the first type in the Union) when no type tag has been given,
+            # using the same scalar-promotion rules that we used earlier in this
+            # method (when handling primitives that were not part of a Union).
             default_type = generic_args[0]
             default_typed_value = None
             if default_type in list(_PRIMITIVE_YAML_TYPES):
@@ -536,13 +536,8 @@ def _merge_yaml_dict_item_into_target(
                     yaml_value=yaml_value,
                     value_schema=default_type,
                 )
-            elif typing.get_origin(default_type) is None:
-                # (A generic like list[str] must not be built from a scalar;
-                # list[str]("abc") would be ['a', 'b', 'c'].)
-                try:
-                    default_typed_value = default_type(yaml_value)
-                except Exception:
-                    pass
+            elif default_type == Path and yaml_value_type == str:
+                default_typed_value = Path(yaml_value)
             if default_typed_value is not None:
                 setter(default_typed_value)
                 return
@@ -612,7 +607,7 @@ def _merge_yaml_dict_item_into_target(
     if not isinstance(yaml_value, collections.abc.Mapping):
         raise RuntimeError(
             f"Expected a mapping for '{name}' but instead got yaml data"
-            f" of type {type(yaml_value)} ({yaml_value!r})"
+            f" of type {type(yaml_value)}"
         )
     old_value = getter()
     new_value = copy.deepcopy(old_value)

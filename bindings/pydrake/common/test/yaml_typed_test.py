@@ -86,12 +86,6 @@ class ListStruct:
 
 
 @dc.dataclass
-class OptionalListStruct:
-    value: list[float] | None = None
-    __eq__ = _dataclass_eq
-
-
-@dc.dataclass
 class MapStruct:
     value: dict[str, float] = dc.field(
         default_factory=lambda: dict(nominal_float=nan)
@@ -108,6 +102,12 @@ class InnerStruct:
 @dc.dataclass
 class OptionalByteStruct:
     value: bytes | None = b"\x02\x03\x04"
+    __eq__ = _dataclass_eq
+
+
+@dc.dataclass
+class OptionalListStruct:
+    value: list[float] | None = dc.field(default_factory=lambda: [nan])
     __eq__ = _dataclass_eq
 
 

@@ -254,6 +254,8 @@ struct OptionalVectorStruct {
     a->Visit(DRAKE_NVP(value));
   }
 
+  OptionalVectorStruct() { value = std::vector<double>{kNominalDouble}; }
+
   std::optional<std::vector<double>> value;
 };
 
