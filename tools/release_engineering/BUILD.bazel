@@ -2,16 +2,38 @@ load("//tools/lint:lint.bzl", "add_lint_tests")
 load(
     "//tools/skylark:drake_py.bzl",
     "drake_py_binary",
+    "drake_py_library",
+    "drake_py_unittest",
 )
 
 package(default_visibility = ["//visibility:private"])
 
+drake_py_library(
+    name = "module_py",
+    srcs = ["__init__.py"],
+    deps = ["//tools:module_py"],
+)
+
+# Offline (no network) text processing for relnotes; unit tested.
+drake_py_library(
+    name = "relnotes_text",
+    srcs = ["relnotes_text.py"],
+    deps = [":module_py"],
+)
+
+drake_py_unittest(
+    name = "relnotes_text_test",
+    deps = [":relnotes_text"],
+)
+
 # This program is used by a small subset of Drake maintainers (and depends on
-# maintainer-only packages) and relies on manual testing.
+# maintainer-only packages). Its network-facing parts rely on manual testing;
+# its text processing is unit tested via relnotes_text_test.
 drake_py_binary(
     name = "relnotes",
     srcs = ["relnotes.py"],
     deps = [
+        ":relnotes_text",
         "@github3_py_internal//:github3_py",
     ],
 )
