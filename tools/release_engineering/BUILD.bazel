@@ -2,16 +2,38 @@ load("//tools/lint:lint.bzl", "add_lint_tests")
 load(
     "//tools/skylark:drake_py.bzl",
     "drake_py_binary",
+    "drake_py_library",
+    "drake_py_unittest",
 )
 
 package(default_visibility = ["//visibility:private"])
 
+drake_py_library(
+    name = "module_py",
+    srcs = ["__init__.py"],
+    deps = ["//tools:module_py"],
+)
+
+# Offline (no network) text processing for relnotes; unit tested.
+drake_py_library(
+    name = "relnotes_text",
+    srcs = ["relnotes_text.py"],
+    deps = [":module_py"],
+)
+
+drake_py_unittest(
+    name = "relnotes_text_test",
+    deps = [":relnotes_text"],
+)
+
 # This program is used by a small subset of Drake maintainers (and depends on
-# maintainer-only packages) and relies on manual testing.
+# maintainer-only packages). Its network-facing parts rely on manual testing;
+# its text processing is unit tested via relnotes_text_test.
 drake_py_binary(
     name = "relnotes",
     srcs = ["relnotes.py"],
     deps = [
+        ":relnotes_text",
         "@github3_py_internal//:github3_py",
     ],
 )
@@ -25,10 +47,89 @@ drake_py_binary(
     ],
 )
 
+# Shared facts about release artifacts and CI jobs; unit tested.
+drake_py_library(
+    name = "release_info",
+    srcs = ["release_info.py"],
+    deps = [":module_py"],
+)
+
+drake_py_unittest(
+    name = "release_info_test",
+    deps = [":release_info"],
+)
+
 # N.B. Since this downloads files, this is not put under test.
 drake_py_binary(
     name = "download_release_candidate",
     srcs = ["download_release_candidate.py"],
+    deps = [":release_info"],
+)
+
+# Launching and monitoring the staging builds on Jenkins; unit tested
+# against a fake Jenkins.
+drake_py_library(
+    name = "release_staging",
+    srcs = ["release_staging.py"],
+    deps = [":module_py"],
+)
+
+drake_py_unittest(
+    name = "release_staging_test",
+    deps = [":release_staging"],
+)
+
+# Checks the sha, the notes, Jenkins health, and already-staged files, then
+# (with --execute) launches the release staging builds.
+# N.B. Since this queries servers, this is not put under test; its launch
+# logic is tested via release_staging_test.
+drake_py_binary(
+    name = "stage_release",
+    srcs = ["stage_release.py"],
+    deps = [
+        ":release_info",
+        ":release_staging",
+    ],
+)
+
+# Starts the release's parameterless Jenkins jobs (docs build, mirror to S3).
+# N.B. Since this talks to Jenkins, this is not put under test; its launch
+# logic is tested via release_staging_test.
+drake_py_binary(
+    name = "run_release_job",
+    srcs = ["run_release_job.py"],
+    deps = [
+        ":release_info",
+        ":release_staging",
+    ],
+)
+
+# Verifies a published release on GitHub, the S3 mirror, PyPI, and apt.
+# N.B. Since this queries servers, this is not put under test.
+drake_py_binary(
+    name = "verify_release",
+    srcs = ["verify_release.py"],
+    deps = [":release_info"],
+)
+
+# Offline scanning helpers for check_website; unit tested.
+drake_py_library(
+    name = "website_scan",
+    srcs = ["website_scan.py"],
+    deps = [":module_py"],
+)
+
+drake_py_unittest(
+    name = "website_scan_test",
+    deps = [":website_scan"],
+)
+
+# Checks drake.mit.edu docs (playbook step 9).
+# N.B. Since this queries servers, this is not put under test.
+drake_py_binary(
+    name = "check_website",
+    srcs = ["check_website.py"],
+    deps = [":website_scan"],
 )
 
 # Convert drake .tar.gz archives into .deb archives.
