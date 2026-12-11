@@ -66,7 +66,17 @@ class SapDriverTest {
 struct TestConfig {
   // This is a gtest test suffix; no underscores or spaces.
   std::string description;
+  // If true, body A is the world body itself (rather than a body welded to
+  // it) and bodyA_anchored is ignored.
+  bool bodyA_is_world{};
   bool bodyA_anchored{};
+  // If true, body B is welded to the world. Combined with a body A that has
+  // no DOFs, the constraint is rejected.
+  bool bodyB_anchored{};
+  // If true, the constraint is added with its bodies in the order (B, A)
+  // instead of (A, B), so that body A is the constraint's second body. Only
+  // used when body A has no DOFs.
+  bool swap_bodies{};
   bool hard_constraint{};
 };
 
@@ -81,13 +91,9 @@ std::ostream& operator<<(std::ostream& out, const TestConfig& c) {
 // distance constraint connecting point P on body A and point Q on body B.
 class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
  public:
-  // Makes the model described in the fixture's documentation.
-  // @param[in] anchor_bodyA If true, body A will be anchored to the world.
-  // Otherwise body A has 6 DOFs as body B does.
-  // @param[in] use_hard_constraint_defaults If true, it uses the
-  // MultibodyPlant::AddDistanceConstraint() defaults for a hard constraint with
-  // no dissipation.
-  void MakeModel(bool anchor_bodyA, bool use_hard_constraint_defaults) {
+  // Makes the model described in the fixture's documentation, configured as
+  // described by `config`.
+  void MakeModel(const TestConfig& config) {
     plant_.set_discrete_contact_approximation(
         DiscreteContactApproximation::kSap);
 
@@ -98,16 +104,28 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
     const SpatialInertia<double> M_BBcm =
         SpatialInertia<double>::SolidSphereWithMass(mass, radius);
 
-    bodyA_ = &plant_.AddRigidBody("A", M_BBcm);
+    if (config.bodyA_is_world) {
+      bodyA_ = &plant_.world_body();
+    } else {
+      bodyA_ = &plant_.AddRigidBody("A", M_BBcm);
+      if (config.bodyA_anchored) {
+        plant_.WeldFrames(plant_.world_frame(), bodyA_->body_frame());
+      }
+    }
     bodyB_ = &plant_.AddRigidBody("B", M_BBcm);
-    if (anchor_bodyA) {
-      plant_.WeldFrames(plant_.world_frame(), bodyA_->body_frame());
+    if (config.bodyB_anchored) {
+      plant_.WeldFrames(plant_.world_frame(), bodyB_->body_frame());
     }
 
-    if (use_hard_constraint_defaults) {
-      plant_.AddDistanceConstraint(*bodyA_, p_AP_, *bodyB_, p_BQ_, kDistance_);
+    // The constraint's first and second bodies, with their points.
+    const RigidBody<double>& body1 = config.swap_bodies ? *bodyB_ : *bodyA_;
+    const Vector3d& p_1 = config.swap_bodies ? p_BQ_ : p_AP_;
+    const RigidBody<double>& body2 = config.swap_bodies ? *bodyA_ : *bodyB_;
+    const Vector3d& p_2 = config.swap_bodies ? p_AP_ : p_BQ_;
+    if (config.hard_constraint) {
+      plant_.AddDistanceConstraint(body1, p_1, body2, p_2, kDistance_);
     } else {
-      plant_.AddDistanceConstraint(*bodyA_, p_AP_, *bodyB_, p_BQ_, kDistance_,
+      plant_.AddDistanceConstraint(body1, p_1, body2, p_2, kDistance_,
                                    kStiffness_, kDissipation_);
     }
 
@@ -149,10 +167,23 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
 TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   const TestConfig& config = GetParam();
 
-  MakeModel(config.bodyA_anchored, config.hard_constraint);
+  MakeModel(config);
 
-  const int expected_num_velocities = config.bodyA_anchored ? 6 : 12;
-  EXPECT_EQ(plant_.num_velocities(), expected_num_velocities);
+  // Body A has no DOFs if it is anchored to the world or is the world.
+  const bool bodyA_has_dofs = !config.bodyA_is_world && !config.bodyA_anchored;
+  const bool bodyB_has_dofs = !config.bodyB_anchored;
+  EXPECT_EQ(plant_.num_velocities(), 6 * (bodyA_has_dofs + bodyB_has_dofs));
+
+  // A constraint between two bodies that are World or welded to it is
+  // rejected (in either order).
+  if (!bodyA_has_dofs && !bodyB_has_dofs) {
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        SapDriverTest::EvalContactProblemCache(sap_driver(), *context_),
+        ".*both are welded to the world.*");
+    return;
+  }
+  ASSERT_TRUE(bodyB_has_dofs);
+  ASSERT_FALSE(config.swap_bodies && bodyA_has_dofs);
 
   // Place Bo at known distance from Ao; this does *not* satisfy the
   // constraint. We'll observe a non-zero value when evaluating the constraint
@@ -176,11 +207,13 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   // Verify it is a SapHolonomicConstraint as expected.
   ASSERT_NE(constraint, nullptr);
 
-  // One clique if body A is anchored, two if not.
-  const int expected_num_cliques = config.bodyA_anchored ? 1 : 2;
+  // One clique if body A has no DOFs, two if it does.
+  const int expected_num_cliques = bodyA_has_dofs ? 2 : 1;
   EXPECT_EQ(constraint->num_cliques(), expected_num_cliques);
   if (expected_num_cliques == 1) {
-    EXPECT_EQ(constraint->first_clique(), 1);  // i.e. body B's tree
+    // Body B's tree. An anchored body A forms tree 0 (with no DOFs), while
+    // the world body is in no tree.
+    EXPECT_EQ(constraint->first_clique(), config.bodyA_is_world ? 0 : 1);
     EXPECT_THROW(constraint->second_clique(), std::exception);
   } else {
     EXPECT_EQ(constraint->first_clique(), 0);
@@ -209,7 +242,8 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
 
   // The constraint function for a distance constraint is defined as:
   //   g = |p_PQ| - kDistance.
-  // We verify its value.
+  // We verify its value. It does not depend on the order of the bodies, so
+  // neither g nor its Jacobian changes when the bodies are swapped.
   const VectorXd& g = constraint->constraint_function();
   const Vector1d g_expected(kDistanceAoBo - p_AP_.x() + p_BQ_.x() - kDistance_);
   EXPECT_TRUE(CompareMatrices(g, g_expected));
@@ -249,6 +283,17 @@ std::vector<TestConfig> MakeTestCases() {
       {.description = "TwoCliquesWithDefaultValues",
        .bodyA_anchored = false,
        .hard_constraint = true},
+      {.description = "WorldBodyA", .bodyA_is_world = true},
+      {.description = "WorldBodyB",
+       .bodyA_is_world = true,
+       .swap_bodies = true},
+      {.description = "WorldAndAnchoredBody",
+       .bodyA_is_world = true,
+       .bodyB_anchored = true},
+      {.description = "AnchoredBodyAndWorld",
+       .bodyA_is_world = true,
+       .bodyB_anchored = true,
+       .swap_bodies = true},
   };
 }
 
