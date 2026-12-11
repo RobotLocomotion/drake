@@ -66,6 +66,43 @@ drake_py_binary(
     deps = [":release_info"],
 )
 
+# Prints (does not execute) the plan for the release staging builds, after
+# checking the sha, the notes, Jenkins health, and already-staged files.
+# N.B. Since this queries servers, this is not put under test.
+drake_py_binary(
+    name = "stage_release",
+    srcs = ["stage_release.py"],
+    deps = [":release_info"],
+)
+
+# Verifies a published release on GitHub, the S3 mirror, PyPI, and apt.
+# N.B. Since this queries servers, this is not put under test.
+drake_py_binary(
+    name = "verify_release",
+    srcs = ["verify_release.py"],
+    deps = [":release_info"],
+)
+
+# Offline scanning helpers for check_website; unit tested.
+drake_py_library(
+    name = "website_scan",
+    srcs = ["website_scan.py"],
+    deps = [":module_py"],
+)
+
+drake_py_unittest(
+    name = "website_scan_test",
+    deps = [":website_scan"],
+)
+
+# Checks drake.mit.edu docs (playbook step 9).
+# N.B. Since this queries servers, this is not put under test.
+drake_py_binary(
+    name = "check_website",
+    srcs = ["check_website.py"],
+    deps = [":website_scan"],
+)
+
 # Convert drake .tar.gz archives into .deb archives.
 drake_py_binary(
     name = "repack_deb",
