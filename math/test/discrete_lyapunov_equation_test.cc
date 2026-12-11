@@ -498,6 +498,37 @@ GTEST_TEST(RealDiscreteLyapunovEquation, PreserveSmallPivotInFourStateSystem) {
       CompareMatrices(X, X_expected, 1e-13, MatrixCompareType::relative));
 }
 
+GTEST_TEST(RealDiscreteLyapunovEquation, CancelLargeSylvesterTerms) {
+  MatrixXd A = MatrixXd::Zero(7, 7);
+  A(1, 0) = 2;
+  A(0, 1) = -0.125;
+  A.block<4, 1>(2, 6) << 16, 16, -16, -16;
+  MatrixXd Q_unit = MatrixXd::Zero(7, 7);
+  for (int j = 2; j < 6; ++j) {
+    Q_unit(1, j) = Q_unit(j, 1) = 1;
+  }
+
+  // The four terms in (Aᵀ Q A)(0, 6) are ±2^1023 and cancel exactly.
+  // Aᵀ Q A = 0 everywhere, so X = Q. Scale before comparing entries.
+  const double scale = std::ldexp(1.0, 1018);
+  const MatrixXd X = RealDiscreteLyapunovEquation(A, scale * Q_unit);
+  ASSERT_TRUE(X.allFinite());
+  EXPECT_TRUE(CompareMatrices(X / scale, Q_unit, 1e-13));
+}
+
+GTEST_TEST(RealDiscreteLyapunovEquation, ScaleRightHandSideThroughLocalSolve) {
+  // The solution is (h, h). The second row has RHS h - (-h) and pivot 2.
+  // Its unscaled RHS overflows even though both solution entries fit.
+  const double h = std::ldexp(1.0, 1023);
+  Eigen::Matrix2d S;
+  S << 0, -1, 0, 3;
+  const Vector1d s_11 = Vector1d::Ones();
+  const Eigen::Vector2d C(-h, h);
+  const MatrixXd X = internal::SolveTransposedDiscreteSylvester(S, s_11, C);
+  ASSERT_TRUE(X.allFinite());
+  EXPECT_TRUE(CompareMatrices(X / h, Eigen::Vector2d::Ones(), 1e-13));
+}
+
 }  // namespace
 }  // namespace math
 }  // namespace drake
