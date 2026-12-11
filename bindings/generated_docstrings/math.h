@@ -804,7 +804,10 @@ Precondition:
 RuntimeError when the pre-conditions are not satisfied.
 
 Note:
-    We only use the lower triangular part of Y.)""";
+    We only use the lower triangular part of Y.
+
+See also:
+    MaybeDecomposePSDmatrixIntoXtransposeTimesX)""";
       } DecomposePSDmatrixIntoXtransposeTimesX;
       // Symbol: drake::math::DecomposePositiveQuadraticForm
       struct /* DecomposePositiveQuadraticForm */ {
@@ -1703,6 +1706,48 @@ Eigen linear solver.)""";
           const char* doc = R"""()""";
         } type;
       } MatGradMultMat;
+      // Symbol: drake::math::MaybeDecomposePSDmatrixIntoXtransposeTimesX
+      struct /* MaybeDecomposePSDmatrixIntoXtransposeTimesX */ {
+        // Source: drake/math/quadratic_form.h
+        const char* doc =
+R"""(For a symmetric positive semidefinite matrix Y, decompose it into XᵀX,
+where the number of rows in X equals to the rank of Y. Notice that
+this decomposition is not unique. For any orthonormal matrix U, s.t
+UᵀU = identity, X_prime = UX also satisfies X_primeᵀX_prime = Y. Here
+we only return one valid decomposition.
+
+Parameter ``Y``:
+    A symmetric positive semidefinite matrix.
+
+Parameter ``zero_tol``:
+    We will need to check if some value (for example, the absolute
+    value of Y's eigenvalues) is smaller than zero_tol. If it is, then
+    we deem that value as 0.
+
+Parameter ``X``:
+    On success, the matrix X that satisfies XᵀX = Y and X.rows() =
+    rank(Y). On failure, the contents are unspecified.
+
+Returns:
+    std∷nullopt on success. Otherwise, returns a human-readable error
+    string describing why the decomposition failed (typically because
+    Y is not positive semidefinite).
+
+Precondition:
+1. zero_tol is non-negative.
+     2. X != nullptr.
+
+    $Raises:
+
+RuntimeError when the pre-conditions are not satisfied, or when Y is
+not square.
+
+Note:
+    We only use the lower triangular part of Y.
+
+See also:
+    DecomposePSDmatrixIntoXtransposeTimesX)""";
+      } MaybeDecomposePSDmatrixIntoXtransposeTimesX;
       // Symbol: drake::math::NormalizeVector
       struct /* NormalizeVector */ {
         // Source: drake/math/normalize_vector.h
