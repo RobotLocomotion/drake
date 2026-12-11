@@ -494,10 +494,10 @@ class MujocoParser {
       }
       plant_->SetDefaultFloatingBaseBodyPose(child, X_WC);
     } else if (type == "ball") {
-      index =
-          plant_
-              ->AddJoint<BallRpyJoint>(name, parent, X_PJ, child, X_CJ, damping)
-              .index();
+      index = AddJointWithImplicitFrames<BallRpyJoint>(
+                  plant_, name, parent, X_PJ, child, X_CJ, authored_body_names_,
+                  damping)
+                  .index();
       if (limited) {
         WarnUnsupportedAttribute(*node, "range");
       }
@@ -509,11 +509,10 @@ class MujocoParser {
       // ref*axis between the joint and the child body, and setting the default
       // position to ref (which we do below).
       X_CJ = X_CJ * RigidTransformd(ref * axis);
-      index = plant_
-                  ->AddJoint<PrismaticJoint>(
-                      name, parent, X_PJ, child, X_CJ, axis,
-                      -std::numeric_limits<double>::infinity(),
-                      std::numeric_limits<double>::infinity(), damping)
+      index = AddJointWithImplicitFrames<PrismaticJoint>(
+                  plant_, name, parent, X_PJ, child, X_CJ, authored_body_names_,
+                  axis, -std::numeric_limits<double>::infinity(),
+                  std::numeric_limits<double>::infinity(), damping)
                   .index();
       if (limited) {
         plant_->get_mutable_joint(index).set_position_limits(
@@ -529,9 +528,9 @@ class MujocoParser {
       // of position = 0. This is equivalent to rotating the joint frame by
       // -ref and setting the default position to ref (which we do below).
       X_CJ = X_CJ * RigidTransformd(AngleAxisd(ref, axis), Vector3d::Zero());
-      index = plant_
-                  ->AddJoint<RevoluteJoint>(name, parent, X_PJ, child, X_CJ,
-                                            axis, damping)
+      index = AddJointWithImplicitFrames<RevoluteJoint>(
+                  plant_, name, parent, X_PJ, child, X_CJ, authored_body_names_,
+                  axis, damping)
                   .index();
       if (limited) {
         if (angle_ == kDegree) {
@@ -1350,6 +1349,19 @@ class MujocoParser {
     }
   }
 
+  // Adds to `names` the name of every <body> element at or under `node`. A body
+  // with no name gets a default one, but those never begin with a `$`.
+  static void CollectBodyNames(XMLElement* node, std::set<std::string>* names) {
+    for (XMLElement* child = node->FirstChildElement(); child;
+         child = child->NextSiblingElement()) {
+      if (std::string_view(child->Name()) == "body") {
+        const char* body_name = child->Attribute("name");
+        if (body_name != nullptr) names->insert(body_name);
+      }
+      CollectBodyNames(child, names);
+    }
+  }
+
   // Parse sub-elements of `<default>`, for a particular `element name`,
   // updating `default_map`. Implements the inheritance mechanism for
   // defaults; see
@@ -2147,6 +2159,13 @@ class MujocoParser {
       ParseAsset(asset_node);
     }
 
+    // Note the names of all the bodies before adding any joints.
+    authored_body_names_.clear();
+    if (workspace_.reserved_frame_names != nullptr) {
+      authored_body_names_ = *workspace_.reserved_frame_names;
+    }
+    CollectBodyNames(node, &authored_body_names_);
+
     // Parses the model's world link elements.
     for (XMLElement* link_node = node->FirstChildElement("worldbody");
          link_node; link_node = link_node->NextSiblingElement("worldbody")) {
@@ -2233,6 +2252,10 @@ class MujocoParser {
   MultibodyPlant<double>* const plant_;
   geometry::SceneGraph<double>* const scene_graph_;
   ModelInstanceIndex model_instance_{};
+  // The names of all the <body> elements of the model being parsed. A body is
+  // added after the joints of the bodies that precede it, so joint frames must
+  // avoid these names; see AddImplicitJointFrame().
+  std::set<std::string> authored_body_names_;
   std::filesystem::path main_mjcf_path_{};
   // For elements that originated from an <include>d file, the directory of
   // that included file (used to resolve relative include and asset paths).

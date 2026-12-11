@@ -1,9 +1,12 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 
 #include <sdf/Element.hh>
@@ -447,6 +450,43 @@ bool ValidateJointDryFriction(
 void SetDefaultJointDryFriction(
     const drake::internal::DiagnosticPolicy& diagnostic, double dry_friction,
     JointIndex joint_index, MultibodyPlant<double>* plant);
+
+// Adds the frame that a parser makes on one side of the joint named
+// `joint_name`: a frame fixed to `frame_B` at pose `X_BF`, in `joint_instance`.
+// The frame is an implementation detail of the model, so it is flagged as such
+// (see Frame::is_implementation_detail()). It is named `$<joint_name>_parent`
+// or `$<joint_name>_child` per `side`, and more `$`s are prepended until the
+// name is free, so that it never collides with a name the model file authored.
+// A name is taken if `joint_instance` already has a frame by that name, or if
+// it is in `reserved_names`. A parser must pass in every authored frame and
+// body name that the plant might not hold yet when it adds the joint.
+const Frame<double>& AddImplicitJointFrame(
+    MultibodyPlant<double>* plant, const Frame<double>& frame_B,
+    const math::RigidTransformd& X_BF, ModelInstanceIndex joint_instance,
+    std::string_view joint_name, JointFrameSide side,
+    const std::set<std::string>& reserved_names = {});
+
+// Adds a joint of type JointType<double>, named `name`, between the `parent`
+// and `child` bodies, with joint frames Jp fixed to the parent at `X_PJp` and
+// Jc fixed to the child at `X_CJc`. Both frames are always added, whatever the
+// poses, using AddImplicitJointFrame(). The remaining `args` go to the joint's
+// constructor, after the two frames.
+template <template <typename> class JointType, typename... Args>
+const JointType<double>& AddJointWithImplicitFrames(
+    MultibodyPlant<double>* plant, const std::string& name,
+    const RigidBody<double>& parent, const math::RigidTransformd& X_PJp,
+    const RigidBody<double>& child, const math::RigidTransformd& X_CJc,
+    const std::set<std::string>& reserved_names, Args&&... args) {
+  const ModelInstanceIndex joint_instance = child.model_instance();
+  const Frame<double>& frame_Jp =
+      AddImplicitJointFrame(plant, parent.body_frame(), X_PJp, joint_instance,
+                            name, JointFrameSide::kParent, reserved_names);
+  const Frame<double>& frame_Jc =
+      AddImplicitJointFrame(plant, child.body_frame(), X_CJc, joint_instance,
+                            name, JointFrameSide::kChild, reserved_names);
+  return plant->AddJoint(std::make_unique<JointType<double>>(
+      name, frame_Jp, frame_Jc, std::forward<Args>(args)...));
+}
 
 }  // namespace internal
 }  // namespace multibody
