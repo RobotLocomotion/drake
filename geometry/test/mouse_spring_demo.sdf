@@ -37,7 +37,8 @@
     </joint>
 
     <!-- A row of free compliant hydroelastic boxes resting on the ground. The
-         0.1 m boxes have a mass of 1 kg each. -->
+         0.1 m boxes have a mass of 1 kg each. One box's name contains "/"
+         (which Drake replaces with U+233F in meshcat paths). -->
     <link name="box_0">
       <pose>-0.3 0 0.05 0 0 0</pose>
       <inertial>
@@ -77,7 +78,7 @@
       </collision>
     </link>
 
-    <link name="box_1">
+    <link name="box_0/box_1">
       <pose>0 0 0.05 0 0 0</pose>
       <inertial>
         <mass>1.0</mass>

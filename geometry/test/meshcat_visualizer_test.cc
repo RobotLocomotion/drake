@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -764,6 +765,62 @@ GTEST_TEST(MeshcatVisualizerTest, MultipleModels) {
                   "/drake/visualizer/second/iiwa14/iiwa_link_{}", link)),
               "");
   }
+}
+
+// Decodes the most recent transform that `meshcat` holds for `path`.
+Eigen::Matrix4d GetTransformMatrix(const Meshcat& meshcat,
+                                   std::string_view path) {
+  const std::string message = meshcat.GetPackedTransform(path);
+  EXPECT_FALSE(message.empty());
+  if (message.empty()) {
+    return Eigen::Matrix4d::Constant(std::numeric_limits<double>::quiet_NaN());
+  }
+  msgpack::object_handle oh = msgpack::unpack(message.data(), message.size());
+  const auto decoded = oh.get().as<internal::SetTransformData>();
+  return Eigen::Map<const Eigen::Matrix4d>(decoded.matrix);
+}
+
+// A "/" in a frame or geometry name is replaced by "⌿" (U+233F) in its Meshcat
+// path, so a body
+// named "a/b" is not nested under a body named "a" (#25303). Were it nested,
+// Meshcat would compose the two world poses and draw "a/b" in the wrong place.
+GTEST_TEST(MeshcatVisualizerTest, SlashInNames) {
+  auto meshcat = std::make_shared<Meshcat>();
+
+  systems::DiagramBuilder<double> builder;
+  auto [plant, scene_graph] = AddMultibodyPlantSceneGraph(&builder, 0.0);
+  const auto M =
+      multibody::SpatialInertia<double>::SolidBoxWithMass(1.0, 0.1, 0.1, 0.1);
+  const auto& a = plant.AddRigidBody("a", M);
+  const auto& b = plant.AddRigidBody("a/b", M);
+  plant.RegisterVisualGeometry(a, math::RigidTransformd(), Box(0.1, 0.1, 0.1),
+                               "box", Eigen::Vector4d(1, 0, 0, 1));
+  plant.RegisterVisualGeometry(b, math::RigidTransformd(), Box(0.1, 0.1, 0.1),
+                               "box/1", Eigen::Vector4d(1, 0, 0, 1));
+  // A is flipped upside down; B hangs below it.
+  const math::RigidTransformd X_WA(math::RotationMatrixd::MakeXRotation(M_PI),
+                                   Eigen::Vector3d(0, 0, 2));
+  const math::RigidTransformd X_AB(Eigen::Vector3d(0, 0, -0.5));
+  plant.WeldFrames(plant.world_frame(), a.body_frame(), X_WA);
+  plant.WeldFrames(a.body_frame(), b.body_frame(), X_AB);
+  plant.Finalize();
+  MeshcatVisualizer<double>::AddToBuilder(&builder, scene_graph, meshcat);
+  auto diagram = builder.Build();
+  auto context = diagram->CreateDefaultContext();
+  diagram->ForcedPublish(*context);
+
+  // Body "a/b" is a sibling of "a", not its child, and its geometry "box/1" is
+  // a single element.
+  EXPECT_TRUE(meshcat->HasPath("/drake/visualizer/a\u233Fb/box\u233F1"));
+  EXPECT_FALSE(meshcat->HasPath("/drake/visualizer/a/b"));
+  // Each body's transform is its pose in the world.
+  const double kTol = 1e-14;
+  EXPECT_TRUE(
+      CompareMatrices(GetTransformMatrix(*meshcat, "/drake/visualizer/a"),
+                      X_WA.GetAsMatrix4(), kTol));
+  EXPECT_TRUE(CompareMatrices(
+      GetTransformMatrix(*meshcat, "/drake/visualizer/a\u233Fb"),
+      (X_WA * X_AB).GetAsMatrix4(), kTol));
 }
 
 // Use geometry properties to control which geometry is shown.

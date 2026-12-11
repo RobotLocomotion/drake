@@ -865,6 +865,12 @@ Ignore those for now; we'll need to circle back and fix them later.
         << "- You should see a hand icon when mousing over a draggable box "
            "with CTRL held.\n"
         << "- You should be able to drag the boxes around..\n"
+        << "- Dragging any one of the boxes should move *only* that box.\n"
+        << "- In the scene tree (Controls > Scene > drake > visualizer > "
+           "mouse_spring_demo), the boxes should be listed as siblings. The "
+           " model file has names containing the \"/\" character which will "
+           "appear as \"\u233F\": \"box_0\", \"box_0\u233Fbox_1\", and "
+           "\"box_2\" in the browser.\n"
         << "- Click 'Stop Dragging Demo' (in the Controls), or press Escape in "
            "the browser window to stop the sim.\n"
         << std::endl;

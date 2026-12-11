@@ -3668,12 +3668,19 @@ working directory. - The "working directory" is fixed to be "/drake"
 in the current implementation. So any relative path "foo" will be
 treated as "/drake/foo". - Delete("/foo") will remove all objects,
 transforms, and properties in "/foo" and its children from the scene
-tree. - Delete() is equivalent to Delete("") or Delete("/drake/"). -
-SetObject("/foo", ...) places the object at "/foo/<object>", where
-"<object>" is a hard-coded suffix used for all objects. You can use
-the Delete("/foo/<object>") to delete the object only (and not the
-children of "/foo") and must use SetProperty("/foo/<object>", ...) to
-change object-specific properties.
+tree. - Every "/" in a path is a separator; a name cannot contain a
+"/". Drake's visualizers (e.g., MeshcatVisualizer) replace each "/" in
+the name of a model instance, body, frame, or geometry with "⌿"
+(U+233F APL FUNCTIONAL SYMBOL SLASH BAR). For example, a body named
+"a/b" appears in the scene tree as "a⌿b", and not the node b as child
+of node a. Including the "⌿" character in any of those elements' names
+will lead to unpredictable results. - Delete() is equivalent to
+Delete("") or Delete("/drake/"). - SetObject("/foo", ...) places the
+object at "/foo/<object>", where "<object>" is a hard-coded suffix
+used for all objects. You can use the Delete("/foo/<object>") to
+delete the object only (and not the children of "/foo") and must use
+SetProperty("/foo/<object>", ...) to change object-specific
+properties.
 
 The root directory contains a number of elements that are set up
 automatically in the browser. These include "/Background", "/Lights",
@@ -5520,6 +5527,14 @@ illustration role (see geometry_roles for more details). It can be
 configured to visualize geometries with other roles. Only one role can
 be specified. See DrakeVisualizer which uses the same mechanisms for
 more details.
+
+Each geometry is placed in Meshcat at a path built from its frame's
+name and its own name, with each "∷" in those names becoming a "/".
+Because Meshcat interprets every "/" as a path separator, any "/"
+within a name is replaced with "⌿" (U+233F APL FUNCTIONAL SYMBOL SLASH
+BAR). For example, a body named "finger/left" appears in the scene
+tree as "finger⌿left". Naming a model instance, body, frame, or
+geometry with "⌿" leads to unpredictable results.
 
 MeshcatVisualizer can visualize surface velocity declared on bodies in
 multibody∷MultibodyPlant. It does so by advecting visible textures

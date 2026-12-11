@@ -228,7 +228,10 @@ GTEST_TEST(TransformGeometryNameTest, SampledResults) {
       {"extra:::colon", "extra/:colon"},
       {"empty::::slash", "empty//slash"},
       {"suffixed::", "suffixed/"},
-      {"final_trio:::", "final_trio/:"}};
+      {"final_trio:::", "final_trio/:"},
+      {"has/slash", "has\u233Fslash"},
+      {R"(back\slash)", R"(back\slash)"},
+      {"scope::a/b", "scope/a\u233Fb"}};
   // clang-format on
   for (const auto& [name, transformed] : test_names) {
     const GeometryId id = scene_graph.RegisterAnchoredGeometry(
@@ -236,6 +239,31 @@ GTEST_TEST(TransformGeometryNameTest, SampledResults) {
     EXPECT_EQ(TransformGeometryName(id, scene_graph.model_inspector()),
               transformed);
   }
+}
+
+GTEST_TEST(MeshcatPathTest, SlashReplacement) {
+  // The replacement character is U+233F APL FUNCTIONAL SYMBOL SLASH BAR.
+  EXPECT_EQ(kMeshcatSlashReplacement, "\u233F");
+}
+
+GTEST_TEST(MeshcatPathTest, NameToSegment) {
+  EXPECT_EQ(NameToMeshcatPathSegment(""), "");
+  EXPECT_EQ(NameToMeshcatPathSegment("plain"), "plain");
+  EXPECT_EQ(NameToMeshcatPathSegment("a/b"), "a\u233Fb");
+  EXPECT_EQ(NameToMeshcatPathSegment("/"), "\u233F");
+  EXPECT_EQ(NameToMeshcatPathSegment("/a//b/"), "\u233Fa\u233F\u233Fb\u233F");
+  // Nothing else is special.
+  EXPECT_EQ(NameToMeshcatPathSegment(R"(a\b::c)"), R"(a\b::c)");
+}
+
+GTEST_TEST(MeshcatPathTest, ScopedNameToPath) {
+  EXPECT_EQ(ScopedNameToMeshcatPath("body"), "body");
+  EXPECT_EQ(ScopedNameToMeshcatPath("model::body"), "model/body");
+  EXPECT_EQ(ScopedNameToMeshcatPath("a::b::c"), "a/b/c");
+  EXPECT_EQ(ScopedNameToMeshcatPath("model::a/b"), "model/a\u233Fb");
+  EXPECT_EQ(ScopedNameToMeshcatPath("m/n::a/b"), "m\u233Fn/a\u233Fb");
+  // Every "/" in the result corresponds to exactly one "::".
+  EXPECT_EQ(ScopedNameToMeshcatPath("/::/"), "\u233F/\u233F");
 }
 
 }  // namespace
