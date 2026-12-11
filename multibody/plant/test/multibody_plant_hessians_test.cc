@@ -50,6 +50,9 @@ using Matrix6Xd = Matrix6X<double>;
 // The largest disagreement with autodiff observed over the cases below is
 // about 6 ε.
 constexpr double kTolerance = 64 * std::numeric_limits<double>::epsilon();
+// Slack for platform-dependent FMA contraction.
+constexpr double kJacobianTolerance =
+    4 * std::numeric_limits<double>::epsilon();
 
 // Computes H𝑠_V_ABp_E by automatic differentiation of
 // CalcJacobianSpatialVelocity() on an AutoDiffXd copy of `plant`, at the
@@ -94,7 +97,8 @@ std::vector<Matrix6Xd> CalcHessianViaAutoDiff(
 }
 
 // Computes H𝑠_V_ABp_E with CalcHessianSpatialVelocity(), checks it against
-// CalcHessianViaAutoDiff() and returns it.
+// CalcHessianViaAutoDiff(), checks the optional J𝑠_V_ABp_E output against
+// CalcJacobianSpatialVelocity(), and returns H𝑠_V_ABp_E.
 std::vector<Matrix6Xd> CheckHessian(
     const MultibodyPlant<double>& plant, const Context<double>& context,
     JacobianWrtVariable with_respect_to, const Frame<double>& frame_B,
@@ -118,6 +122,22 @@ std::vector<Matrix6Xd> CheckHessian(
         << ", frame_B = " << frame_B.name() << ", frame_A = " << frame_A.name()
         << ", frame_E = " << frame_E.name() << ", slice " << i;
   }
+
+  // Requesting J leaves H unchanged.
+  std::vector<Matrix6Xd> H_with_J;
+  MatrixXd J =
+      MatrixXd::Constant(6, n, std::numeric_limits<double>::quiet_NaN());
+  plant.CalcHessianSpatialVelocity(context, with_respect_to, frame_B, p_BoBp_B,
+                                   frame_A, frame_E, &H_with_J, &J);
+  EXPECT_EQ(ssize(H_with_J), n);
+  for (int i = 0; i < ssize(H_with_J); ++i) EXPECT_EQ(H_with_J[i], H[i]);
+  MatrixXd J_expected(6, n);
+  plant.CalcJacobianSpatialVelocity(context, with_respect_to, frame_B, p_BoBp_B,
+                                    frame_A, frame_E, &J_expected);
+  EXPECT_TRUE(CompareMatrices(J, J_expected, kJacobianTolerance))
+      << "with_respect_to = " << static_cast<int>(with_respect_to)
+      << ", frame_B = " << frame_B.name() << ", frame_A = " << frame_A.name()
+      << ", frame_E = " << frame_E.name();
   return H;
 }
 
@@ -448,6 +468,14 @@ TEST_F(WeldedIiwaTest, OutputHandling) {
                                          JacobianWrtVariable::kV, *frame_B_,
                                          kArbitraryPoint, L3, W, &H),
       ".*was passed the Context of a system[\\s\\S]*");
+  const int nv = plant_->num_velocities();
+  for (const auto& [rows, cols] : {std::pair(6, nv - 1), std::pair(5, nv)}) {
+    MatrixXd J(rows, cols);
+    DRAKE_EXPECT_THROWS_MESSAGE(plant_->CalcHessianSpatialVelocity(
+                                    *context_, JacobianWrtVariable::kV,
+                                    *frame_B_, kArbitraryPoint, L3, W, &H, &J),
+                                ".*Js_V_ABp_E->(rows|cols)\\(\\) == .*");
+  }
 
   std::vector<Matrix6Xd> H_expected;
   plant_->CalcHessianSpatialVelocity(*context_, JacobianWrtVariable::kV,
@@ -870,6 +898,12 @@ GTEST_TEST(EmptyPlantTest, NoPositions) {
         *context, with_respect_to, body.body_frame(), kArbitraryPoint,
         plant.world_frame(), body.body_frame(), &H);
     EXPECT_TRUE(H.empty());
+    H.resize(2);
+    MatrixXd J(6, 0);
+    EXPECT_NO_THROW(plant.CalcHessianSpatialVelocity(
+        *context, with_respect_to, body.body_frame(), kArbitraryPoint,
+        plant.world_frame(), body.body_frame(), &H, &J));
+    EXPECT_TRUE(H.empty());
   }
 }
 
@@ -884,6 +918,12 @@ GTEST_TEST(EmptyPlantTest, WorldOnly) {
     std::vector<Matrix6Xd> H(2);
     plant.CalcHessianSpatialVelocity(*context, with_respect_to, world,
                                      kArbitraryPoint, world, world, &H);
+    EXPECT_TRUE(H.empty());
+    H.resize(2);
+    MatrixXd J(6, 0);
+    EXPECT_NO_THROW(plant.CalcHessianSpatialVelocity(*context, with_respect_to,
+                                                     world, kArbitraryPoint,
+                                                     world, world, &H, &J));
     EXPECT_TRUE(H.empty());
   }
 }

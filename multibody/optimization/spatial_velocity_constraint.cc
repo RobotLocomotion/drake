@@ -127,11 +127,10 @@ void EvalClosedFormGradient(
   const auto v = x_value.tail(nv);
 
   Eigen::MatrixXd Jv_V_AC_A(6, nv);
-  plant.CalcJacobianSpatialVelocity(*context, JacobianWrtVariable::kV, frameB,
-                                    p_BC, frameA, frameA, &Jv_V_AC_A);
   std::vector<Matrix6X<double>> HJv_V_AC_A;
   plant.CalcHessianSpatialVelocity(*context, JacobianWrtVariable::kV, frameB,
-                                   p_BC, frameA, frameA, &HJv_V_AC_A);
+                                   p_BC, frameA, frameA, &HJv_V_AC_A,
+                                   &Jv_V_AC_A);
 
   Matrix6X<double> dV_dx(6, nq + nv);
   if (plant.IsVelocityEqualToQDot()) {

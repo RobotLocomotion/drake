@@ -676,18 +676,25 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
         [](const Class* self, const systems::Context<T>& context,
             JacobianWrtVariable with_respect_to, const Frame<T>& frame_B,
             const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
-            const Frame<T>& frame_A, const Frame<T>& frame_E) {
-          std::vector<Matrix6X<T>> Hs_V_ABp_E;
-          self->CalcHessianSpatialVelocity(context, with_respect_to, frame_B,
-              p_BoBp_B, frame_A, frame_E, &Hs_V_ABp_E);
-          // Return the n slices of 6 x n as one array of shape (n, 6, n).
-          const int n = static_cast<int>(Hs_V_ABp_E.size());
-          MatrixX<T> stacked(6 * n, n);
-          for (int i = 0; i < n; ++i) {
-            stacked.template middleRows<6>(6 * i) = Hs_V_ABp_E[i];
-          }
-          return py::cast(std::move(stacked)).attr("reshape")(n, 6, n);
-        };
+            const Frame<T>& frame_A, const Frame<T>& frame_E,
+            bool return_jacobian) -> py::object {
+      const int n = GetVariableSize<T>(*self, with_respect_to);
+      std::vector<Matrix6X<T>> Hs_V_ABp_E;
+      MatrixX<T> Js_V_ABp_E(6, n);
+      self->CalcHessianSpatialVelocity(context, with_respect_to, frame_B,
+          p_BoBp_B, frame_A, frame_E, &Hs_V_ABp_E,
+          return_jacobian ? &Js_V_ABp_E : nullptr);
+      // Return the n slices of 6 x n as one array of shape (n, 6, n).
+      MatrixX<T> stacked(6 * n, n);
+      for (int i = 0; i < n; ++i) {
+        stacked.template middleRows<6>(6 * i) = Hs_V_ABp_E[i];
+      }
+      py::object result = py::cast(std::move(stacked)).attr("reshape")(n, 6, n);
+      if (return_jacobian) {
+        return py::make_tuple(result, std::move(Js_V_ABp_E));
+      }
+      return result;
+    };
     cls  // BR
         .def("CalcJacobianSpatialVelocity", CalcJacobianSpatialVelocity,
             py::arg("context"), py::arg("with_respect_to"), py::arg("frame_B"),
@@ -696,12 +703,15 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
         .def("CalcHessianSpatialVelocity", CalcHessianSpatialVelocity,
             py::arg("context"), py::arg("with_respect_to"), py::arg("frame_B"),
             py::arg("p_BoBp_B"), py::arg("frame_A"), py::arg("frame_E"),
+            py::arg("return_jacobian") = false,
             (std::string(cls_doc.CalcHessianSpatialVelocity.doc) + R"""(
 
 Note: The above is for the C++ documentation. In Python, this function
 returns the n matrices as one array of shape (n, 6, n), where n is nq
 for JacobianWrtVariable.kQDot and nv for JacobianWrtVariable.kV. Since
-Python indices start at 0, ``result[i - 1]`` is Dᵢ(J𝑠_V_ABp_E).)""")
+Python indices start at 0, ``result[i - 1]`` is Dᵢ(J𝑠_V_ABp_E). With
+``return_jacobian=True``, it returns the tuple ``(result, Js_V_ABp_E)``
+instead, where ``Js_V_ABp_E`` is the 6 x n matrix J𝑠_V_ABp_E.)""")
                 .c_str())
         .def(
             "CalcJacobianAngularVelocity",

@@ -76,9 +76,17 @@ double ManipulabilityCost::CalcManipulabilityIndex(
   // index alone would depend on the point.) Off-path columns are zero, so
   // dropping them leaves J Jᵀ unchanged.
   Eigen::MatrixXd J_full(6, nv);
-  plant_.CalcJacobianSpatialVelocity(*context_, JacobianWrtVariable::kV, frameB,
-                                     Eigen::Vector3d::Zero(), frameA, frameA,
-                                     &J_full);
+  std::vector<Matrix6X<double>> H;
+  if (dw_dq != nullptr) {
+    // Taking the derivatives in A (frame_E = A) matches J's expressed-in frame.
+    plant_.CalcHessianSpatialVelocity(*context_, JacobianWrtVariable::kV,
+                                      frameB, Eigen::Vector3d::Zero(), frameA,
+                                      frameA, &H, &J_full);
+  } else {
+    plant_.CalcJacobianSpatialVelocity(*context_, JacobianWrtVariable::kV,
+                                       frameB, Eigen::Vector3d::Zero(), frameA,
+                                       frameA, &J_full);
+  }
   Matrix6X<double> J(6, n);
   for (int k = 0; k < n; ++k) J.col(k) = J_full.col(path_velocities_[k]);
 
@@ -101,11 +109,6 @@ double ManipulabilityCost::CalcManipulabilityIndex(
         qr.householderQ() * Eigen::MatrixXd::Identity(n, 6);
     const Matrix6X<double> dw_dJ =
         w * R.triangularView<Eigen::Upper>().solve(Q.transpose());
-    // Taking the derivatives in A (frame_E = A) matches J's expressed-in frame.
-    std::vector<Matrix6X<double>> H;
-    plant_.CalcHessianSpatialVelocity(*context_, JacobianWrtVariable::kV,
-                                      frameB, Eigen::Vector3d::Zero(), frameA,
-                                      frameA, &H);
     // Off-path velocities move neither body or both rigidly, so they leave
     // J_AB_A unchanged: ∂w/∂vᵢ = 0 and Hᵢ needn't be read.
     Eigen::VectorXd dw_dv = Eigen::VectorXd::Zero(nv);
