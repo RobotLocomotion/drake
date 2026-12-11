@@ -1305,7 +1305,8 @@ class MultibodyTree {
                                   const Eigen::Ref<const Vector3<T>>& p_BP,
                                   const Frame<T>& frame_A,
                                   const Frame<T>& frame_E,
-                                  std::vector<Matrix6X<T>>* Hs_V_ABp_E) const;
+                                  std::vector<Matrix6X<T>>* Hs_V_ABp_E,
+                                  EigenPtr<MatrixX<T>> Js_V_ABp_E) const;
 
   // See MultibodyPlant method.
   void CalcJacobianAngularVelocity(const systems::Context<T>& context,
