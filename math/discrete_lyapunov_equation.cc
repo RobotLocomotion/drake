@@ -1,5 +1,6 @@
 #include "drake/math/discrete_lyapunov_equation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -116,6 +117,71 @@ Matrix2d Solve2By2RealDiscreteLyapunovEquation(
   return X;
 }
 
+namespace {
+
+// Represents mantissa * 2^exponent. The separate exponent lets finite
+// products and partial sums cancel even outside the range of a double.
+struct ScaledSum {
+  double mantissa{};
+  int exponent{};
+
+  void Add(double term_mantissa, int term_exponent) {
+    if (term_mantissa == 0) return;
+    const int common =
+        mantissa == 0 ? term_exponent : std::max(exponent, term_exponent);
+    const double total = std::ldexp(mantissa, exponent - common) +
+                         std::ldexp(term_mantissa, term_exponent - common);
+    int adjustment;
+    mantissa = std::frexp(total, &adjustment);
+    exponent = mantissa == 0 ? 0 : common + adjustment;
+  }
+};
+
+// Retry only a block whose ordinary residual overflowed. Keep the final RHS
+// representable through the local solve, even when C - known exceeds DBL_MAX.
+int CalcScaledResidual(const Eigen::Ref<const MatrixXd>& S_1,
+                       const Eigen::Ref<const MatrixXd>& s_11,
+                       const Eigen::Ref<const MatrixXd>& C, const MatrixXd& X,
+                       int i, int p, Matrix2d* R) {
+  const int n = s_11.rows();
+  if (!S_1.block(0, i, i, p).allFinite() || !s_11.allFinite() ||
+      !C.middleRows(i, p).allFinite() || !X.topRows(i).allFinite()) {
+    return 0;
+  }
+  ScaledSum sums[2][2];
+  int shift = 0;
+  for (int row = 0; row < p; ++row) {
+    for (int col = 0; col < n; ++col) {
+      ScaledSum& sum = sums[row][col];
+      for (int j = 0; j < i; ++j) {
+        for (int k = 0; k < n; ++k) {
+          int ea, eb, ex;
+          const double a = std::frexp(S_1(j, i + row), &ea);
+          const double b = std::frexp(s_11(k, col), &eb);
+          const double x = std::frexp(X(j, k), &ex);
+          sum.Add(-(a * b) * x, ea + eb + ex);
+        }
+      }
+      int ec;
+      const double c = std::frexp(C(i + row, col), &ec);
+      sum.Add(c, ec);
+      // Leave three bits of headroom for elimination on at most four rows.
+      shift =
+          std::max(shift, sum.exponent -
+                              (std::numeric_limits<double>::max_exponent - 3));
+    }
+  }
+  for (int row = 0; row < p; ++row) {
+    for (int col = 0; col < n; ++col) {
+      const ScaledSum& sum = sums[row][col];
+      (*R)(row, col) = std::ldexp(sum.mantissa, sum.exponent - shift);
+    }
+  }
+  return shift;
+}
+
+}  // namespace
+
 // Solves S₁ᵀ X s₁₁ - X = C, where S₁ is upper quasi-triangular and s₁₁ is
 // 1-by-1 or 2-by-2. Since S₁ᵀ is lower quasi-triangular, block row i of X
 // depends only on rows 0..i-1, so the block rows are determined in order.
@@ -159,6 +225,8 @@ MatrixXd SolveTransposedDiscreteSylvester(
         }
       }
     }
+    const int rhs_shift =
+        R.allFinite() ? 0 : CalcScaledResidual(S_1, s_11, C, X, i, p, &R);
     // Vectorize B X_i s₁₁ - X_i = R with column-major ordering:
     // (s₁₁ᵀ ⊗ B - I) vec(X_i) = vec(R).
     const int d{p * n};
@@ -182,6 +250,9 @@ MatrixXd SolveTransposedDiscreteSylvester(
     // The local operator is nonsingular. A rank cutoff can discard a small
     // pivot that is necessary for the solution.
     x.head(d) = M.topLeftCorner(d, d).partialPivLu().solve(rhs.head(d));
+    if (rhs_shift != 0) {
+      for (int j = 0; j < d; ++j) x(j) = std::ldexp(x(j), rhs_shift);
+    }
     for (int col = 0; col < n; ++col) {
       for (int row = 0; row < p; ++row) X(i + row, col) = x(col * p + row);
     }
