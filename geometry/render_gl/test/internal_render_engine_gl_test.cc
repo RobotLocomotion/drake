@@ -3259,6 +3259,144 @@ TEST_F(RenderEngineGlTest, UntexturedDiffuseMapShadowsMatchMaterial) {
   }
 }
 
+// Shadow-camera fitting must ignore receivers that the camera can't see, even
+// when they lie within the camera frustum's axis-aligned bounding box. We
+// render a shadowed scene three ways:
+//  - reference: no decoy.
+//  - outside: a "decoy" box that is inside the frustum's AABB but outside the
+//    frustum itself, so only the frustum-plane test can reject it. The image
+//    must match the reference.
+//  - control: a decoy that is inside the frustum, but hidden beneath the
+//    (opaque) floor. It can't appear in the image, but it *does* contribute to
+//    the fit, so the image must differ from the reference. This confirms that
+//    the "outside" comparison is sensitive to the fit.
+// A larger fit spreads the directional light's shadow map over a larger area at
+// lower resolution, changing the rendered shadow's stair-stepped edges.
+//
+// There's no spot-light counterpart. A spot light's fit only determines its
+// far plane; a decoy only pushes the far plane out, and the resulting change
+// in depth precision doesn't affect the rendered image. (Wrongly culling a
+// *visible* receiver would; the other spot-light shadow tests cover that.)
+TEST_F(RenderEngineGlTest, ShadowFitIgnoresReceiversOutsideFrustum) {
+  const RenderCameraCore core{
+      "unused", depth_camera_.core().intrinsics(), {kClipNear, 10.0}, {}};
+  const ColorRenderCamera camera(core, FLAGS_show_window);
+  // The camera looks straight down from z = 3. The frustum's AABB spans
+  // x ∈ [-5.5, 5.5], y ∈ [-4.1, 4.1] (the far plane's extent), and
+  // z ∈ [-7, 2.99]. The floor (4 x 4) fills the whole view.
+  const RigidTransformd X_WR(RotationMatrixd::MakeXRotation(M_PI),
+                             Vector3d(0, 0, 3));
+
+  auto render = [&](const std::optional<Vector3d>& p_WDecoy) {
+    RenderEngineGl renderer(
+        RenderEngineGlParams{.lights = {{.type = "directional",
+                                         .frame = "world",
+                                         .direction = {0.5, 0, -1}}},
+                             .cast_shadows = true,
+                             .shadow_map_size = 256});
+    renderer.UpdateViewpoint(X_WR);
+    PerceptionProperties props;
+    props.AddProperty("phong", "diffuse", Rgba(1, 1, 1));
+    renderer.RegisterVisual(GeometryId::get_new_id(), Box(4, 4, 0.1), props,
+                            RigidTransformd(Vector3d(0, 0, -0.05)), false);
+    // The caster is rotated so its shadow's edges aren't aligned with the
+    // shadow map's texels; that makes the rendered shadow sensitive to the
+    // shadow map's resolution.
+    renderer.RegisterVisual(
+        GeometryId::get_new_id(), Box(0.5, 0.5, 0.5), props,
+        RigidTransformd(RotationMatrixd::MakeZRotation(M_PI / 7),
+                        Vector3d(0, 0, 0.5)),
+        false);
+    if (p_WDecoy.has_value()) {
+      renderer.RegisterVisual(GeometryId::get_new_id(), Box(0.1, 0.1, 0.1),
+                              props, RigidTransformd(*p_WDecoy), false);
+    }
+    ImageRgba8U color(kWidth, kHeight);
+    EXPECT_NO_THROW(renderer.RenderColorImage(camera, &color));
+    return color;
+  };
+
+  const ImageRgba8U reference = render(std::nullopt);
+  // At this decoy's depth (~0.2 m), the frustum's half-height is only ~0.08 m.
+  // The fit also clips receivers to the frustum's AABB in the light frame;
+  // offsetting the decoy along y (to which the light direction is
+  // perpendicular) keeps it inside that AABB too.
+  EXPECT_EQ(render(Vector3d(0, 3.5, 2.8)), reference);
+  // Beneath the floor and displaced against the light direction, this decoy
+  // widens the fit.
+  EXPECT_NE(render(Vector3d(-3, 0, -5)), reference);
+}
+
+// The frustum-plane test of a receiver must account for the full affine
+// transform T_WN (rotation *and* non-uniform scale), whose linear block isn't
+// symmetric. We render the same world-frame geometry two ways:
+//  - reference: a plank, long along Wx, as an unrotated Box(3, 0.2, 0.1).
+//  T_WN's
+//    linear block is diagonal.
+//  - rotated: the same plank as a Box(0.2, 3, 0.1) rotated 90° around Wz.
+// The plank is mostly outside the view; only its end is visible, and a small
+// caster's shadow falls on that end. The plank is the deepest receiver along
+// the light, so if it were (wrongly) culled, the shadow map's depth range would
+// end above it and the shadow would vanish. (E.g., transforming the planes with
+// M_WN rather than M_WNᵀ treats the rotated plank as long along Wy, placing it
+// entirely outside the view.)
+TEST_F(RenderEngineGlTest, ShadowReceiverCullingUsesFullTransform) {
+  const RenderCameraCore core{
+      "unused", depth_camera_.core().intrinsics(), {kClipNear, 10.0}, {}};
+  const ColorRenderCamera camera(core, FLAGS_show_window);
+  // The camera looks straight down from z = 3. At the plank's top face (depth
+  // 3), the view spans x ∈ [-1.66, 1.66].
+  const RigidTransformd X_WR(RotationMatrixd::MakeXRotation(M_PI),
+                             Vector3d(0, 0, 3));
+  for (const char* light_type : {"directional", "spot"}) {
+    SCOPED_TRACE(light_type);
+    auto render = [&](const Box& plank, const RotationMatrixd& R_WP) {
+      RenderEngineGl renderer(
+          RenderEngineGlParams{.lights = {{.type = light_type,
+                                           .position = Vector3d(-1, 0, 2),
+                                           .frame = "world",
+                                           .direction = {1, 0, -1},
+                                           .cone_angle = 60}},
+                               .cast_shadows = true,
+                               .shadow_map_size = 256});
+      renderer.UpdateViewpoint(X_WR);
+      PerceptionProperties props;
+      props.AddProperty("phong", "diffuse", Rgba(1, 1, 1));
+      // The plank spans x ∈ [1, 4]; its top face is at z = 0.
+      renderer.RegisterVisual(GeometryId::get_new_id(), plank, props,
+                              RigidTransformd(R_WP, Vector3d(2.5, 0, -0.05)),
+                              false);
+      // The caster spans x ∈ [0.85, 0.95], z ∈ [0.35, 0.45]. The light
+      // travels one unit in +Wx for every unit it descends, so the shadow on
+      // the plank spans x ∈ [1.2, 1.4].
+      renderer.RegisterVisual(GeometryId::get_new_id(), Box(0.1, 0.1, 0.1),
+                              props, RigidTransformd(Vector3d(0.9, 0, 0.4)),
+                              false);
+      ImageRgba8U color(kWidth, kHeight);
+      EXPECT_NO_THROW(renderer.RenderColorImage(camera, &color));
+      return color;
+    };
+
+    const ImageRgba8U reference =
+        render(Box(3, 0.2, 0.1), RotationMatrixd::Identity());
+    // Confirm the shadow falls on the plank's visible end in the reference.
+    // Image column u sees x = (u - cx) ⋅ 3 / fx at the plank's top face.
+    const double fx = core.intrinsics().focal_x();
+    const double cx = core.intrinsics().center_x();
+    auto column = [fx, cx](double x) {
+      return static_cast<int>(cx + x * fx / 3);
+    };
+    const int v = kHeight / 2;
+    const uint8_t shadowed = reference.at(column(1.3), v)[0];
+    const uint8_t lit = reference.at(column(1.55), v)[0];
+    EXPECT_LT(shadowed, lit);
+
+    EXPECT_EQ(
+        render(Box(0.2, 3, 0.1), RotationMatrixd::MakeZRotation(M_PI / 2)),
+        reference);
+  }
+}
+
 // When nothing the camera sees can receive shadows, the shadow-casting lights'
 // depth maps are cleared but nothing is drawn into them. This smoke test
 // confirms that such a frame renders correctly (only the clear color) and that
