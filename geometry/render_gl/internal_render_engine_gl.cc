@@ -1353,6 +1353,14 @@ RenderEngineGlParams CleanupLights(RenderEngineGlParams params) {
 
 }  // namespace
 
+RenderEngineGl::GlBuffer::GlBuffer() {
+  glCreateBuffers(1, &name_);
+}
+
+RenderEngineGl::GlBuffer::~GlBuffer() {
+  glDeleteBuffers(1, &name_);
+}
+
 RenderEngineGl::RenderEngineGl(RenderEngineGlParams params)
     : RenderEngine(RenderLabel::kDontCare),
       opengl_context_(make_unique<OpenGlContext>()),
@@ -1417,8 +1425,13 @@ RenderEngineGl::~RenderEngineGl() {
 
   // Delete vertex array objects.
   for (auto& geometry : geometries_) {
+    if (!geometry.is_defined()) continue;
     glDeleteVertexArrays(1, &geometry.vertex_array);
   }
+  // Drop this engine's ownership of the buffers it shares with its clones,
+  // deleting the buffers that no clone uses anymore. This must happen here,
+  // while the context is bound, rather than when the members are destroyed.
+  geometry_buffers_.clear();
 
   // Delete programs.
   for (auto& shader_type : shader_programs_) {
@@ -1450,8 +1463,11 @@ void RenderEngineGl::ImplementGeometry(const Capsule& capsule,
       MakeCapsule(resolution, capsule.radius(), capsule.length());
 
   const int geometry = CreateGlGeometry(render_mesh);
-
   AddPrimitiveInstance(geometry, user_data, Vector3d::Ones());
+
+  // Each capsule has its own OpenGL geometry, released with the capsule.
+  const auto& data = *static_cast<RegistrationData*>(user_data);
+  owned_geometries_[data.id].push_back(geometry);
 }
 
 void RenderEngineGl::ImplementGeometry(const Convex& convex, void* user_data) {
@@ -1522,8 +1538,9 @@ void RenderEngineGl::ImplementMeshesForSource(void* user_data,
   // MaybeMakeMeshFallbackmaterial() to avoid looking for foo.png.
   const fs::path filename =
       mesh_source.is_path() ? mesh_source.path() : fs::path();
+  const RegistrationData& data = *static_cast<RegistrationData*>(user_data);
+
   for (const auto& gl_mesh : meshes_.at(file_key)) {
-    const RegistrationData& data = *static_cast<RegistrationData*>(user_data);
     // If there is a material associated with the mesh, we will use it.
     // Otherwise, we recreate the fallback material based on user data and
     // defaults.
@@ -1541,6 +1558,11 @@ void RenderEngineGl::ImplementMeshesForSource(void* user_data,
     }
     AddGeometryInstance(gl_mesh.mesh_index, user_data, scale, material);
   }
+
+  // Register use of the cached meshes to support cache eviction.
+  DRAKE_DEMAND(!geometry_mesh_keys_.contains(data.id));
+  ++mesh_key_uses_[file_key];
+  geometry_mesh_keys_.emplace(data.id, file_key);
 }
 
 bool RenderEngineGl::DoRegisterVisual(GeometryId id, const Shape& shape,
@@ -1581,6 +1603,8 @@ bool RenderEngineGl::DoRegisterDeformableVisual(
                           parameters_.default_diffuse};
     AddGeometryInstance(mesh_index, &data, kUnitScale, material);
   }
+  // Each deformable mesh has its own OpenGL geometry, released with it.
+  owned_geometries_.emplace(id, gl_mesh_indices);
   deformable_meshes_.emplace(id, std::move(gl_mesh_indices));
   return true;
 }
@@ -1633,11 +1657,23 @@ void RenderEngineGl::DoUpdateDeformableConfigurations(
 }
 
 bool RenderEngineGl::DoRemoveGeometry(GeometryId id) {
+  // Removing the geometry releases the OpenGL geometries it owns (capsules and
+  // deformable meshes) and the cached meshes it was the last user of; that
+  // requires the context. Bind it before changing anything, so that failing to
+  // bind (e.g., because the context is current on another thread) leaves the
+  // engine unchanged. Like DoRegisterVisual(), it's left bound.
+  auto owned_iter = owned_geometries_.find(id);
+  auto key_iter = geometry_mesh_keys_.find(id);
+  const bool evicts = key_iter != geometry_mesh_keys_.end() &&
+                      mesh_key_uses_.at(key_iter->second) == 1;
+  if (owned_iter != owned_geometries_.end() || evicts) {
+    opengl_context_->MakeCurrent();
+  }
+
+  bool removed = false;
   // Clean up the convenience look up table for deformable if the id is
   // associated with a deformable geometry.
-  if (deformable_meshes_.contains(id)) {
-    deformable_meshes_.erase(id);
-  }
+  deformable_meshes_.erase(id);
   // Now remove the instances associated with the id (stored in visuals_).
   auto iter = visuals_.find(id);
   if (iter != visuals_.end()) {
@@ -1663,14 +1699,38 @@ bool RenderEngineGl::DoRemoveGeometry(GeometryId id) {
       maybe_remove_from_family(id, instance.shader_data, RenderType::kLabel);
     }
     visuals_.erase(iter);
-    return true;
+    removed = true;
   }
-  return false;
+
+  if (owned_iter != owned_geometries_.end()) {
+    for (const int index : owned_iter->second) {
+      ReleaseGlGeometry(index);
+    }
+    owned_geometries_.erase(owned_iter);
+    removed = true;
+  }
+
+  // Drop this geometry's use of its mesh cache entry, evicting the entry if
+  // this was its last user. N.B. A cache entry can be empty (e.g., a glTF file
+  // that defines no meshes); a geometry registered with such a file has no
+  // instances in visuals_ but is still a user of the entry.
+  if (key_iter != geometry_mesh_keys_.end()) {
+    const std::string key = std::move(key_iter->second);
+    geometry_mesh_keys_.erase(key_iter);
+    int& uses = mesh_key_uses_.at(key);
+    DRAKE_DEMAND(uses > 0);
+    if (--uses == 0) {
+      EvictCachedMeshes(key);
+    }
+    removed = true;
+  }
+  return removed;
 }
 
 unique_ptr<RenderEngine> RenderEngineGl::DoClone() const {
   // The clone still requires some last-minute patching before it can work
   // correctly.
+  // N.B. The copy shares ownership of this engine's buffers.
   auto clone = unique_ptr<RenderEngineGl>(new RenderEngineGl(*this));
 
   ScopeExit unbind([]() {
@@ -2061,9 +2121,6 @@ int RenderEngineGl::GetSphere() {
     sphere_ = CreateGlGeometry(render_mesh);
   }
 
-  geometries_[sphere_].throw_if_undefined(
-      "Built-in sphere has some invalid objects");
-
   return sphere_;
 }
 
@@ -2076,9 +2133,6 @@ int RenderEngineGl::GetCylinder() {
     RenderMesh render_mesh = MakeUnitCylinder(kLongitudeBands, 1);
     cylinder_ = CreateGlGeometry(render_mesh);
   }
-
-  geometries_[cylinder_].throw_if_undefined(
-      "Built-in cylinder has some invalid objects");
 
   return cylinder_;
 }
@@ -2095,9 +2149,6 @@ int RenderEngineGl::GetHalfSpace() {
     half_space_ = CreateGlGeometry(render_mesh);
   }
 
-  geometries_[half_space_].throw_if_undefined(
-      "Built-in half space has some invalid objects");
-
   return half_space_;
 }
 
@@ -2106,8 +2157,6 @@ int RenderEngineGl::GetBox() {
     RenderMesh render_mesh = MakeUnitBox();
     box_ = CreateGlGeometry(render_mesh);
   }
-
-  geometries_[box_].throw_if_undefined("Built-in box has some invalid objects");
 
   return box_;
 }
@@ -2193,8 +2242,7 @@ class RenderEngineGl::GltfMeshExtractor {
   The extractor does *not* automatically register the final RenderGlMesh
   instances. Those are created by calling ExtractMeshes() and the caller is
   responsible for taking ownership. */
-  GltfMeshExtractor(const MeshSource* mesh_source,
-                    std::vector<OpenGlGeometry>* geometries,
+  GltfMeshExtractor(const MeshSource* mesh_source, RenderEngineGl* engine,
                     TextureLibrary* texture_library)
       : mesh_source_(DRAKE_DEREF(mesh_source)),
         description_(mesh_source_.is_path()
@@ -2202,10 +2250,10 @@ class RenderEngineGl::GltfMeshExtractor {
                                        mesh_source_.description())
                          : fmt::format("the in-memory glTF file: '{}'",
                                        mesh_source_.description())),
-        geometries_(*geometries),
+        engine_(*engine),
         texture_library_(*texture_library) {
     DRAKE_DEMAND(mesh_source != nullptr);
-    DRAKE_DEMAND(geometries != nullptr);
+    DRAKE_DEMAND(engine != nullptr);
     DRAKE_DEMAND(texture_library != nullptr);
   }
 
@@ -2340,7 +2388,7 @@ class RenderEngineGl::GltfMeshExtractor {
    index buffer object in which it is stored (with a zero offset), the number
    of indices, and the numerical type that represents the indices. */
   struct IndexBuffer {
-    GLuint buffer{};
+    std::shared_ptr<const GlBuffer> buffer;
     int count{};
     GLenum type{};
   };
@@ -2519,7 +2567,7 @@ class RenderEngineGl::GltfMeshExtractor {
 
   /* Walks the node tree rooted at the node indicated by `node_index`. The mesh
    nodes are processed and added to `result` (with additional changes made to
-   this instance's geometries_ as needed).
+   the engine's geometries_ as needed).
 
    @param node_index       The index of the node to process.
    @param model            The full model (used to resolve the quantities
@@ -2599,8 +2647,9 @@ class RenderEngineGl::GltfMeshExtractor {
       geometry.N_MN.col(2) *= inv_scale_squared.z();
 
       /* Set the geometry's vertex and index buffers. */
-      geometry.vertex_buffer = GetOpenGlBuffer(p_buffer, model);
-      ConfigureIndexBuffer(prim, model, mesh_index, &geometry);
+      GlGeometryBuffers buffers{.vertex = GetOpenGlBuffer(p_buffer, model)};
+      geometry.vertex_buffer = buffers.vertex->name();
+      buffers.index = ConfigureIndexBuffer(prim, model, mesh_index, &geometry);
       const tinygltf::Accessor& position_accessor =
           model.accessors.at(prim.attributes.at("POSITION"));
       DRAKE_DEMAND(position_accessor.minValues.size() == 3);
@@ -2615,8 +2664,7 @@ class RenderEngineGl::GltfMeshExtractor {
           VertexSpec{.positions = p_attr, .normals = n_attr, .uvs = uv_attr};
       CreateVertexArray(&geometry);
 
-      const int g_index = ssize(geometries_);
-      geometries_.push_back(geometry);
+      const int g_index = engine_.AddGlGeometry(geometry, std::move(buffers));
 
       result->push_back(
           MakeRenderGlMesh(g_index, mesh_index, prim, model, data));
@@ -2630,7 +2678,7 @@ class RenderEngineGl::GltfMeshExtractor {
                                 const RegistrationData& data) {
     RenderGlMesh gl_mesh{.mesh_index = geometry_index};
 
-    const OpenGlGeometry& geometry = geometries_.at(geometry_index);
+    const OpenGlGeometry& geometry = engine_.geometries_.at(geometry_index);
     gl_mesh.uv_state = geometry.spec.uvs.components_per_element == 0
                            ? UvState::kNone
                            : UvState::kFull;
@@ -2746,37 +2794,40 @@ class RenderEngineGl::GltfMeshExtractor {
     return material;
   }
 
-  /* Returns the name of the OpenGL buffer that contains the data in the glTF
-   buffer indicated by `buffer_index` (creating the OpenGL object as needed).
+  /* Returns the OpenGL buffer that contains the data in the glTF buffer
+   indicated by `buffer_index` (creating the OpenGL object as needed).
 
-   Note: the buffer is created in the current active context and only deleted
-   *with the context*. */
-  GLuint GetOpenGlBuffer(int buffer_index, const tinygltf::Model& model) {
+   Note: the buffer is created in the current active context and deleted when
+   no geometry of the engine or its clones uses it anymore (see
+   RenderEngineGl::geometry_buffers_). */
+  std::shared_ptr<const GlBuffer> GetOpenGlBuffer(
+      int buffer_index, const tinygltf::Model& model) {
     if (buffers_.contains(buffer_index)) {
       return buffers_.at(buffer_index);
     }
     const tinygltf::Buffer& buffer = model.buffers.at(buffer_index);
-    GLuint buffer_id;
-    glCreateBuffers(1, &buffer_id);
-    glNamedBufferStorage(buffer_id, ssize(buffer.data), buffer.data.data(), 0);
-    buffers_[buffer_index] = buffer_id;
-    return buffer_id;
+    auto gl_buffer = std::make_shared<const GlBuffer>();
+    glNamedBufferStorage(gl_buffer->name(), ssize(buffer.data),
+                         buffer.data.data(), 0);
+    buffers_[buffer_index] = gl_buffer;
+    return gl_buffer;
   }
 
   /* Configures the given `geometry` with the appropriate index data as
    extracted from the given primitive (`prim`). This may include creating a new
    buffer object for the primitive *indices*. Upon successful completion, the
    `geometry` will have its index_buffer, index_count, type, and mode
-   configured.
+   configured, and the index buffer is returned.
 
    @pre `prim.indices` names an accessor that can be interpreted as element
         indices.
 
-   Note: the buffer is created in the current active context and only deleted
-   *with the context*. */
-  void ConfigureIndexBuffer(const tinygltf::Primitive& prim,
-                            const tinygltf::Model& model, int mesh_index,
-                            OpenGlGeometry* geometry) {
+   Note: the buffer is created in the current active context and deleted when
+   no geometry of the engine or its clones uses it anymore (see
+   RenderEngineGl::geometry_buffers_). */
+  std::shared_ptr<const GlBuffer> ConfigureIndexBuffer(
+      const tinygltf::Primitive& prim, const tinygltf::Model& model,
+      int mesh_index, OpenGlGeometry* geometry) {
     DRAKE_DEMAND(geometry != nullptr);
     if (prim.indices == -1) {
       policy_.Error(fmt::format(
@@ -2814,21 +2865,21 @@ class RenderEngineGl::GltfMeshExtractor {
        This creates that separate (but redundant) buffer. In the future, we
        may choose to eliminate the redundancy by eliminating the index data from
        the vertex data buffer. */
-      GLuint buffer_id;
-      glCreateBuffers(1, &buffer_id);
-      glNamedBufferStorage(buffer_id, buffer_view.byteLength,
+      auto gl_buffer = std::make_shared<const GlBuffer>();
+      glNamedBufferStorage(gl_buffer->name(), buffer_view.byteLength,
                            buffer.data.data() + offset, 0);
       index_buffers_[prim.indices] = {
-          .buffer = buffer_id,
+          .buffer = std::move(gl_buffer),
           .count = static_cast<int>(accessor.count),
           .type = static_cast<GLenum>(accessor.componentType)};
     }
     const IndexBuffer& indices = index_buffers_.at(prim.indices);
-    geometry->index_buffer = indices.buffer;
+    geometry->index_buffer = indices.buffer->name();
     geometry->index_count = indices.count;
     geometry->type = indices.type;
     /* Values of gltf.mesh.primitive.mode map to the corresponding gl values. */
     geometry->mode = static_cast<GLenum>(prim.mode);
+    return indices.buffer;
   }
 
   /* Creates a transform from the given `node` data. */
@@ -2943,7 +2994,7 @@ class RenderEngineGl::GltfMeshExtractor {
 
   /* We load an entire glTF buffer into an OpenGl buffer object. This maps the
    glTF buffer (named by its index) to its OpenGl object. */
-  map<int, GLuint> buffers_;
+  map<int, std::shared_ptr<const GlBuffer>> buffers_;
 
   // Note: this class has been written with the expectation that this policy
   // *throws* on invocation of Error(). Overriding the default throwing
@@ -2954,9 +3005,9 @@ class RenderEngineGl::GltfMeshExtractor {
    to the corresponding OpenGL index buffer. */
   map<int, IndexBuffer> index_buffers_;
 
-  /* The repository for newly created OpenGlGeometry instances. Extracted meshes
-   will strictly be appended. */
-  std::vector<OpenGlGeometry>& geometries_;
+  /* The engine that stores newly created OpenGlGeometry instances (see
+   RenderEngineGl::AddGlGeometry()). */
+  RenderEngineGl& engine_;
 
   /* The texture library for registering embedded textures in the glTF file. */
   TextureLibrary& texture_library_;
@@ -2996,11 +3047,6 @@ void RenderEngineGl::CacheFileMeshesMaybe(const MeshSource& mesh_source,
         int mesh_index = CreateGlGeometry(render_mesh);
         DRAKE_DEMAND(mesh_index >= 0);
 
-        geometries_[mesh_index].throw_if_undefined(
-            fmt::format("Error creating object for mesh '{}'.",
-                        mesh_source.description())
-                .c_str());
-
         file_meshes.push_back(
             {.mesh_index = mesh_index, .uv_state = render_mesh.uv_state});
 
@@ -3036,7 +3082,7 @@ void RenderEngineGl::CacheFileMeshesMaybe(const MeshSource& mesh_source,
       }
     } else {
       file_meshes =
-          GltfMeshExtractor(&mesh_source, &geometries_, texture_library_.get())
+          GltfMeshExtractor(&mesh_source, this, texture_library_.get())
               .ExtractMeshes(*data);
     }
     meshes_[file_key] = std::move(file_meshes);
@@ -3145,7 +3191,9 @@ int RenderEngineGl::CreateGlGeometry(const RenderMesh& render_mesh,
       render_mesh.positions.colwise().maxCoeff().cast<float>().transpose();
 
   // Create the vertex buffer object (VBO).
-  glCreateBuffers(1, &geometry.vertex_buffer);
+  GlGeometryBuffers buffers{.vertex = std::make_shared<const GlBuffer>(),
+                            .index = std::make_shared<const GlBuffer>()};
+  geometry.vertex_buffer = buffers.vertex->name();
 
   // We're representing the vertex data as a concatenation of positions,
   // normals, and texture coordinates (i.e., (VVVNNNUU)). There should be an
@@ -3178,7 +3226,7 @@ int RenderEngineGl::CreateGlGeometry(const RenderMesh& render_mesh,
   using indices_uint_t = decltype(render_mesh.indices)::Scalar;
   static_assert(sizeof(GLuint) == sizeof(indices_uint_t),
                 "If this fails, cast from unsigned int to GLuint");
-  glCreateBuffers(1, &geometry.index_buffer);
+  geometry.index_buffer = buffers.index->name();
   // The connectivity is always NOT modifiable.
   glNamedBufferStorage(geometry.index_buffer,
                        render_mesh.indices.size() * sizeof(GLuint),
@@ -3212,22 +3260,59 @@ int RenderEngineGl::CreateGlGeometry(const RenderMesh& render_mesh,
   // clang-format on
   CreateVertexArray(&geometry);
 
-  // Note: We won't need to call the corresponding glDeleteVertexArrays or
-  // glDeleteBuffers. The meshes we store are "canonical" meshes. Even if a
-  // particular GeometryId is removed, it was only referencing its corresponding
-  // canonical mesh. We keep all canonical meshes alive for the lifetime of the
-  // OpenGL context for convenient reuse.
+  return AddGlGeometry(geometry, std::move(buffers));
+}
+
+int RenderEngineGl::AddGlGeometry(const OpenGlGeometry& geometry,
+                                  GlGeometryBuffers buffers) {
+  geometry.throw_if_undefined(
+      "RenderEngineGl: OpenGL geometry has some invalid objects");
+  DRAKE_DEMAND(buffers.vertex != nullptr && buffers.index != nullptr);
+  DRAKE_DEMAND(buffers.vertex->name() == geometry.vertex_buffer);
+  DRAKE_DEMAND(buffers.index->name() == geometry.index_buffer);
+  if (!free_geometry_indices_.empty()) {
+    const int index = free_geometry_indices_.back();
+    free_geometry_indices_.pop_back();
+    geometries_[index] = geometry;
+    geometry_buffers_[index] = std::move(buffers);
+    return index;
+  }
   const int index = ssize(geometries_);
   geometries_.push_back(geometry);
+  geometry_buffers_.push_back(std::move(buffers));
   return index;
+}
+
+void RenderEngineGl::ReleaseGlGeometry(int index) {
+  DRAKE_ASSERT(opengl_context_->IsCurrent());
+  OpenGlGeometry& geometry = geometries_.at(index);
+  DRAKE_DEMAND(geometry.is_defined());
+  glDeleteVertexArrays(1, &geometry.vertex_array);
+  geometry_buffers_.at(index) = {};
+  geometry = OpenGlGeometry{};
+  free_geometry_indices_.push_back(index);
+}
+
+void RenderEngineGl::EvictCachedMeshes(const std::string& key) {
+  // TODO(ntfshard): Textures registered with texture_library_ for the
+  // evicted meshes (in-memory images, including those embedded in glTF files)
+  // are not released.
+  auto iter = meshes_.find(key);
+  DRAKE_DEMAND(iter != meshes_.end());
+  DRAKE_DEMAND(mesh_key_uses_.at(key) == 0);
+  for (const RenderGlMesh& mesh : iter->second) {
+    ReleaseGlGeometry(mesh.mesh_index);
+  }
+  meshes_.erase(iter);
+  mesh_key_uses_.erase(key);
 }
 
 void RenderEngineGl::UpdateVertexArrays() {
   DRAKE_ASSERT(opengl_context_->IsCurrent());
   // Creating the vertex arrays requires the context to be bound.
   for (auto& geometry : geometries_) {
-    // The only geometries in geometries_ should be fully defined.
-    DRAKE_ASSERT(geometry.is_defined());
+    // Slots freed by ReleaseGlGeometry() are undefined; skip them.
+    if (!geometry.is_defined()) continue;
     CreateVertexArray(&geometry);
   }
 }
