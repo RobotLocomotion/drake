@@ -23,8 +23,10 @@ etc.) are supported only on Ubuntu (not macOS).
 2. Create a local Drake branch named ``release_notes-v1.N.0`` (so that others
    can easily find and push to it after the PR is opened).
 3. Bootstrap the release notes file using the
-   ``tools/release_engineering/relnotes`` tooling, with ``--action=create``
-   for the first run. Instructions can be found atop its source code:
+   ``tools/release_engineering/relnotes`` tooling, with
+   ``--action=initial --version=v1.N.0 --prior_version=v1.(N-1).0``, which
+   creates the file and fills it in with everything merged since the prior
+   release. Instructions can be found atop its source code:
    [``relnotes.py``](https://github.com/RobotLocomotion/drake/blob/master/tools/release_engineering/relnotes.py).
       * The output is draft release notes in ``doc/_release-notes/v1.N.0.md``.
       * The version numbers in ``doc/_pages/from_binary.md`` and
@@ -39,13 +41,26 @@ etc.) are supported only on Ubuntu (not macOS).
    ``status: single reviewer ok``, and ``status: defer ci`` (to disable CI
    while notes-only updates are ongoing).
 5. Make gradual updates to the release notes using
-  ``tools/release_engineering/relnotes``, with ``--action=update`` to
-  refresh the file.
+   ``tools/release_engineering/relnotes``, with ``--action=update`` to
+   refresh the file. It is safe to re-run: it adds only PRs it hasn't added
+   before (it keeps a record in the file's trailing comment), so a PR whose
+   release notes label was fixed after the fact is picked up, while a bullet
+   you deliberately deleted is not re-added.
    * Try to avoid updating the release notes to refer to changes newer than
      the likely release, i.e., if you run ``--action=update`` on the morning
      you're actually doing the release, be sure to pass the
      ``--target_commit=`` argument to avoid including commits that will not
      be part of the tag.
+   * After editing the notes, run ``--action=check``. It reports any PR that
+     was dropped by mistake, broken links, structural damage, and how many
+     items are still unpolished. To leave a PR out on purpose, list its
+     number on an ``Intentionally omitted:`` line in the file's trailing
+     comment.
+   * Run ``--action=audit`` and review what it reports: deprecation markers
+     added or removed without the matching release notes label (or vice
+     versa), and ``release notes: none`` PRs that touch public API files.
+     Fix labels on the original PRs as needed, then ``--action=update``
+     will pick them up.
 6. For release notes, on an ongoing basis, clean up and relocate the commit
    notes to properly organized and wordsmithed bullet points. See [Polishing
    the release notes](#polishing-the-release-notes).
@@ -56,21 +71,59 @@ etc.) are supported only on Ubuntu (not macOS).
 8. As the release is nearly ready, post a call for action for feature teams to
    look at the draft document and provide suggestions (in reviewable) or fixes
    (as pushes).
-   * To help ensure that the "newly deprecated APIs" section is accurate, grep
-     the code for ``YYYY-MM-01`` deprecation notations, for the ``MM`` values
+   * To help ensure that the "newly deprecated APIs" section is accurate,
+     review the ``--action=audit`` report (above); it also helps to grep the
+     code for ``YYYY-MM-01`` deprecation notations, for the ``MM`` values
      that would have been associated with our +3 months typical period.
 9. As the release is nearly ready, check the website docs for regressions:
-   * Does the [Python API](/pydrake/index.html) appear normal? The site has a
-     full list of modules?
-   * Does the [C++ API](/doxygen_cxx/index.html) appear normal? The site has a
-     full list of topics and classes?
-   * Do all of the [tutorials](/tutorials/index.html) display correctly? Look
-     at the output cells for any error text or LaTeX salad.
+   the [Python API](/pydrake/index.html), the
+   [C++ API](/doxygen_cxx/index.html), and the
+   [tutorials](/tutorials/index.html).
+   1. Run ``bazel run //tools/release_engineering:check_website --
+      --work_dir=/tmp/drake-website-check
+      --baseline=$HOME/.config/drake_release/website_baseline.json
+      --save_baseline`` (``--work_dir`` is an empty directory). It checks what can be counted,
+      so you don't have to read every page:
+      * that the Python API lists a module for every pydrake package;
+      * the number of C++ API topics and classes;
+      * every tutorial, rendered as a browser would (so the LaTeX is
+        typeset): MathJax errors, raw LaTeX left unrendered, formulas in the
+        notebook that didn't render, and error/warning text in the outputs.
+      The ``--baseline`` file holds the results saved at the previous
+      release; the tool compares against them, reporting regressions as
+      problems and other changes for information, and ``--save_baseline``
+      then saves this run's results there for the next release (leave it off
+      if you're only trying things out). Investigate anything it reports as
+      a problem.
+   2. Then look at the pages yourself for what a script can't judge: open
+      each of the three links above and confirm that it looks normal (layout,
+      navigation, images and plots present). Skim two or three tutorials,
+      including any whose numbers looked unusual. You don't need to read
+      every page.
 
 ## Polishing the release notes
 
 Here are some guidelines for bringing commit notes from the relnotes tool into
 the main body of the document:
+
+* The relnotes tool writes the "Build dependencies" section in final form
+  (see the boilerplate wording below); review it rather than rewriting it.
+  * Many dependency updates also change some Drake code to keep up with the
+    dependency. The tool ignores the changes it can tell are not
+    user-visible (tests, ``*_internal.h`` headers, ``internal/`` directories,
+    implementation ``.cc`` files, build configuration), so most dependency
+    updates produce only their Build dependencies line. Only when a
+    dependency update also changes something that might be public (a public
+    header or the Python bindings) does it add a ``[DEP-CHECK]`` item to that
+    component's section, listing the files changed and other evidence. These
+    are the genuinely ambiguous cases: decide whether the change is visible
+    to users, and either turn the item into a real bullet or delete it.
+* Items tagged ``[no release notes label]`` or ``[check label]`` come from
+  PRs without a usable release notes label. Decide where they belong (or
+  that they don't belong), and fix the label on the PR.
+* Leave the template's empty "New features" / "Fixes" subsections alone
+  while polishing; they are removed at the very end (see "Cutting the
+  release").
 
 * Many commit messages can be cut down to their summary strings and used as-is.
 * File geometry/optimization changes under the "Mathematical Program" heading,
@@ -96,7 +149,8 @@ the main body of the document:
 
 * Use exactly the same wording for the boilerplate items:
   * Every dependency upgrade line should be "Update dependency libfoobar to
-    1.2.3" or "Update dependency funrepo to latest commit".
+    1.2.3" or "Update dependency funrepo to latest commit" (this is what the
+    relnotes tool generates).
   * Dependencies should be referred to by their ``workspace`` name.
   * Only one dependency change per line. Even if both meshcat and meshcat-python
     were upgraded in the same pull request, they each should get their own
@@ -118,6 +172,17 @@ the main body of the document:
       If not, then wait until tomorrow to try again.
    3. Open <https://github.com/RobotLocomotion/drake/commits/nightly-release/>;
       the top (newest) commit will be the git sha for this release.
+   4. Run ``bazel run //tools/release_engineering:stage_release -- --version
+      1.N.0``. It checks the items above (and that the sha matches the
+      ``newest_commit`` in the release notes, that nothing for this version is
+      already staged, and that the Staging view has the expected jobs), then
+      prints the sha and the command to launch each staging build. Fix any
+      problems it reports before continuing.
+      <!-- TODO(SeanCurtis-TRI): For now, stage_release only prints its plan;
+      the staging builds are launched by hand in step 2 (in the Jenkins web
+      UI, or with the curl commands it prints). Once we have a safe way to
+      test it end to end, stage_release will launch the staging builds
+      itself, and step 2 will collapse into running it. -->
 2. Launch the staging builds for that git commit sha:
    1. Open the following Jenkins jobs (e.g., each in its own
       new window, so you can copy-and-paste sha1 and version easily):
@@ -138,12 +203,24 @@ the main body of the document:
       - If you mistakenly provide the "v" in "release_version", your build will
         appear to work, but actually fail 5-6 minutes later.
    5. Click "Build"; each build will take around an hour, give or take.
+      * Alternatively, launch them with the ``curl`` commands printed by
+        ``stage_release`` (each should answer ``HTTP 201``). That requires a
+        Jenkins API token: in Jenkins, click your user name, then "Security",
+        then "Add new token", and save it as one line
+        ``<github-username>:<token>`` in
+        ``~/.config/drake_jenkins_api_token.txt`` (``chmod 600``).
    6. Wait for all staging jobs to succeed.  It's OK to work on release notes
       finishing touches in the meantime, but do not merge the release notes nor
       tag the release until all of the above-listed builds have succeeded.
-3. Update the release notes to have the ``YYYY-MM-DD`` we choose.
-   1. There is a dummy date 2099-12-31 nearby that should likewise be changed.
-   2. Make sure that the nightly build git sha from the prior steps matches the
+3. Update the release notes to have the ``YYYY-MM-DD`` we choose, by running
+   ``relnotes --action=finalize --version=v1.N.0 --release_date=YYYY-MM-DD``.
+   1. This sets both the ``released:`` date and the dummy date 2099-12-31.
+   2. It also applies the final structure of the notes: every top-level
+      section stays; an empty "New features" or "Fixes" subsection is
+      removed; a section with no items at all keeps a single "* None". (This
+      is done only now, never earlier.)
+   3. It then runs ``--action=check``, which must report no errors.
+   4. Make sure that the nightly build git sha from the prior steps matches the
       ``newest_commit`` whose changes are enumerated in the notes.
 4. Re-enable CI by removing the label ``status: defer ci`` and commenting
    ``@drake-jenkins-bot retest this please`` to trigger a re-run.
@@ -155,6 +232,10 @@ the main body of the document:
       ``--version`` option to download and verify all binaries.  (Its usage
       instructions are atop its source code:
       [download_release_candidate.py](https://github.com/RobotLocomotion/drake/blob/master/tools/release_engineering/download_release_candidate.py).)
+      * Adding ``--check_only`` only checks whether all of the staged binaries
+        exist yet, without downloading anything.
+      * When done, it lists the files to attach to the GitHub release, and
+        checks that they are exactly the expected set.
 6. Merge the release notes PR.
    1. Take care when squashing not to accept github's auto-generated commit message if it is not appropriate.
    2. After merge, go to <https://drake-jenkins.csail.mit.edu/view/Documentation/job/linux-noble-unprovisioned-gcc-bazel-nightly-documentation/> and push "Build now".
@@ -174,7 +255,8 @@ the main body of the document:
       * The version number
    5. Click the box labeled "Attach binaries by dropping them here or selecting
       them." and then choose for upload the **30** release files from
-      ``/tmp/drake-release/v1.N.0/...``:
+      ``/tmp/drake-release/v1.N.0/...`` (``download_release_candidate`` listed
+      them at the end of step 5):
       - 2: 1 source `.tar.gz` + 1 checksum
       - 10: 5 linux binary `.tar.gz` + 5 checksums
         ({noble} x {amd64, arm64} + {resolute} x {amd64, amd64v3, arm64})
@@ -195,10 +277,14 @@ the main body of the document:
    3. Mirror release artifacts to S3 by launching the
       [Mirror to S3](https://drake-jenkins.csail.mit.edu/view/Continuous%20Production/job/linux-noble-unprovisioned-gcc-bazel-continuous-mirror-to-s3)
       job from Jenkins.
-   4. Create a new GitHub issue on the [drake](https://github.com/RobotLocomotion/drake/issues/new/choose)
+   4. Once the mirror job is done, run ``bazel run
+      //tools/release_engineering:verify_release -- --version 1.N.0``. It
+      checks the GitHub release attachments, the S3 mirror, and apt (and
+      PyPI, which will only pass after the wheel upload below).
+   5. Create a new GitHub issue on the [drake](https://github.com/RobotLocomotion/drake/issues/new/choose)
       repository and select the "Post-Release Actions" template.
-   5. Announce on Drake Slack, ``#general``.
-   6. Party on, Wayne.
+   6. Announce on Drake Slack, ``#general``.
+   7. Party on, Wayne.
 
 ## Post-release wheel upload
 
@@ -225,3 +311,6 @@ for advice on managing api tokens.
       ```
    3. Confirm that all of the uploads succeeded without any error messages in
       your terminal.
+   4. Run ``bazel run //tools/release_engineering:verify_release -- --version
+      1.N.0`` again; it should now report that the release is complete
+      everywhere, including PyPI.
