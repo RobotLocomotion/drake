@@ -1,12 +1,16 @@
 import copy
 import itertools
+import operator
 import pickle
 import unittest
 import warnings
 
 import numpy as np
 
+from pydrake.autodiffutils import InitializeAutoDiff
 import pydrake.common
+from pydrake.common import _binder
+from pydrake.common._symbolic_array import SymbolicArray
 from pydrake.common.containers import EqualToDict
 from pydrake.common.deprecation import install_numpy_warning_filters
 from pydrake.common.test_utilities import numpy_compare
@@ -298,6 +302,299 @@ class TestMakeMatrixVariable(unittest.TestCase):
         self.assertEqual(a.shape, (3,))
         for i in range(3):
             self.assertEqual(repr(a[i]), f"Variable('a({i})', Boolean)")
+
+
+def _wrap(scalar):
+    # N.B. As the right operand of a Variable or Expression, an array of one
+    # float (e.g., [1.0]) is converted to a scalar by the bindings, so we use
+    # two elements.
+    return np.array([scalar, scalar], dtype=object).view(SymbolicArray)
+
+
+def _compare(op, a, b):
+    """Returns op(a, b), or else the exception that was raised."""
+    try:
+        return op(a, b)
+    except Exception as e:
+        return e
+
+
+@unittest.skipUnless(
+    _binder == "nanobind",
+    "Arrays of symbolic scalars are only specialized with nanobind.",
+)
+class TestSymbolicArray(unittest.TestCase):
+    """Tests the comparison operators on arrays of symbolic scalars that are
+    returned by the bindings (see #8315)."""
+
+    def _strs(self, array):
+        return [str(item) for item in array.flat]
+
+    def test_comparisons(self):
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        zeros = np.zeros(2)
+        self.assertEqual(self._strs(v == zeros), ["(v(0) == 0)", "(v(1) == 0)"])
+        self.assertEqual(self._strs(v != 1), ["(v(0) != 1)", "(v(1) != 1)"])
+        self.assertEqual(self._strs(v < 2), ["(v(0) < 2)", "(v(1) < 2)"])
+        self.assertEqual(self._strs(v <= v), ["True", "True"])
+        self.assertEqual(self._strs(v > [3, 4]), ["(v(0) > 3)", "(v(1) > 4)"])
+        self.assertEqual(self._strs(3 >= v), ["(v(0) <= 3)", "(v(1) <= 3)"])
+        for result in [v == zeros, v != 1, v < 2]:
+            self.assertEqual(result.dtype, object)
+            self.assertIsInstance(result[0], sym.Formula)
+
+    def test_two_dimensional(self):
+        m = sym.MakeMatrixContinuousVariable(2, 2, "m")
+        result = m == 0
+        self.assertEqual(result.shape, (2, 2))
+        self.assertIsInstance(result[1, 0], sym.Formula)
+
+    def test_derived_arrays(self):
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        # Arithmetic and views of the array keep the behavior.
+        for derived in [v * 2, v + np.ones(2), v[:1], v.reshape(2, 1), -v]:
+            result = derived <= 1
+            self.assertIsInstance(result.flat[0], sym.Formula)
+        # So do NumPy functions of the array.
+        A = np.eye(2)
+        for derived in [
+            np.dot(A, v),
+            np.concatenate([v, v]),
+            np.where([True, False], v, v),
+            np.hstack([v, v]),
+            np.cumsum(v),
+            np.tile(v, 2),
+        ]:
+            result = derived <= 1
+            self.assertIsInstance(result.flat[0], sym.Formula)
+        self.assertEqual(np.linalg.norm(np.ones(2)), np.sqrt(2))
+        # Elements and reductions are the usual scalars.
+        self.assertIsInstance(v[0], sym.Variable)
+        self.assertIsInstance(v.sum(), sym.Expression)
+        self.assertIsInstance(v @ np.ones(2), sym.Expression)
+
+    def test_polynomial_arrays(self):
+        x, y = sym.Variable("x"), sym.Variable("y")
+        p = sym.Polynomial(x * x + y)
+        q = sym.Polynomial(x)
+        arr = sym.Jacobian(np.array([p, q]), np.array([x, y]))
+        self.assertEqual(arr.dtype, object)
+        result = arr == arr
+        self.assertIsInstance(result.flat[0], sym.Formula)
+        self.assertEqual(result.shape, arr.shape)
+        self.assertIsInstance((arr != arr).flat[0], sym.Formula)
+
+    def test_repr(self):
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        self.assertTrue(repr(v).startswith("array("), repr(v))
+
+    def test_pickle_round_trip(self):
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        copied = pickle.loads(pickle.dumps(v))
+        self.assertEqual(type(copied), type(v))
+        self.assertTrue(all(a.EqualTo(b) for a, b in zip(v, copied)))
+
+    def test_pickle_golden(self):
+        # Unpickling must keep working after any refactoring of the class.
+        # These bytes were made by pickle.dumps(v, protocol=2) for
+        # v = MakeVectorContinuousVariable(2, "v").
+        golden = (
+            b"\x80\x02cnumpy.core."
+            b"multiarray\n_re"
+            b"construct\nq\x00cp"
+            b"ydrake.common."
+            b"_symbolic_arra"
+            b"y\nSymbolicArra"
+            b"y\nq\x01K\x00\x85q\x02c_cod"
+            b"ecs\nencode\nq\x03X"
+            b"\x01\x00\x00\x00bq\x04X\x06\x00\x00\x00la"
+            b"tin1q\x05\x86q\x06Rq\x07\x87q"
+            b"\x08Rq\t(K\x01K\x02\x85q\ncn"
+            b"umpy\ndtype\nq\x0bX"
+            b"\x02\x00\x00\x00O8q\x0c\x89\x88\x87q\rR"
+            b"q\x0e(K\x03X\x01\x00\x00\x00|q\x0fN"
+            b"NNJ\xff\xff\xff\xffJ\xff\xff\xff\xffK?"
+            b"tq\x10b\x89]q\x11(cpydr"
+            b"ake.symbolic\nV"
+            b"ariable\nq\x12)\x81q\x13"
+            b"\x8a\x10t\x00\x00\x00\x94+\x95\xe8\x00a\xc4\xea"
+            b"\xda\xff\xc0sX\x04\x00\x00\x00v(0)q"
+            b"\x14\x86q\x15bh\x12)\x81q\x16\x8a\x10u"
+            b"\x00\x00\x00\x94+\x95\xe8\x00a\xc4\xea\xda\xff\xc0"
+            b"sX\x04\x00\x00\x00v(1)q\x17\x86q"
+            b"\x18betq\x19b."
+        )
+        loaded = pickle.loads(golden)
+        self.assertIs(type(loaded), SymbolicArray)
+        self.assertEqual(self._strs(loaded), ["v(0)", "v(1)"])
+        self.assertEqual(
+            self._strs(loaded == 0), ["(v(0) == 0)", "(v(1) == 0)"]
+        )
+
+    def test_copy(self):
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        for copied in [copy.copy(v), copy.deepcopy(v)]:
+            self.assertEqual(type(copied), type(v))
+            self.assertEqual(
+                self._strs(copied == 0), ["(v(0) == 0)", "(v(1) == 0)"]
+            )
+
+    def test_as_symbolic_array(self):
+        plain = np.array([x, y])
+        self.assertEqual(type(plain), np.ndarray)
+        wrapped = sym.as_symbolic_array(plain)
+        self.assertEqual(type(wrapped), type(sym.MakeVectorVariable(2, "a")))
+        self.assertEqual(self._strs(wrapped == 0), ["(x == 0)", "(y == 0)"])
+        # It is a view, so the original array is unchanged.
+        self.assertEqual(type(plain), np.ndarray)
+        # It also works for arrays of other symbolic types, and for arrays that
+        # are already wrapped.
+        sym.as_symbolic_array(np.array([x + 1, y]))
+        sym.as_symbolic_array(wrapped)
+        # It works even when the bindings return plain arrays.
+        self.addCleanup(sym.set_symbolic_array_subclass_enabled, True)
+        sym.set_symbolic_array_subclass_enabled(False)
+        self.assertEqual(type(sym.as_symbolic_array(plain)), type(wrapped))
+
+    def test_as_symbolic_array_errors(self):
+        with self.assertRaisesRegex(TypeError, "ndarray.*got list"):
+            sym.as_symbolic_array([x, y])
+        with self.assertRaisesRegex(TypeError, "dtype=float64"):
+            sym.as_symbolic_array(np.zeros(2))
+        with self.assertRaisesRegex(TypeError, "found 1.5 of type float"):
+            sym.as_symbolic_array(np.array([x, 1.5]))
+
+    def test_comparison_result_types(self):
+        # For every pair of scalar types, comparing arrays of them gives the
+        # type that comparing the scalars gives (skipping the pairs that
+        # cannot be compared). This covers array vs. array and array vs.
+        # scalar in both orders.
+        poly = sym.Polynomial(x)
+        scalars = [
+            1.0,
+            x,
+            sym.Expression(x),
+            sym.Formula.True_(),
+            sym.Monomial(x),
+            poly,
+            sym.RationalFunction(poly),
+        ]
+
+        def check(expected, actual, description):
+            if isinstance(expected, bool):
+                self.assertEqual(actual.dtype, bool, description)
+            else:
+                self.assertEqual(actual.dtype, object, description)
+                self.assertEqual(
+                    {type(item) for item in actual},
+                    {type(expected)},
+                    description,
+                )
+
+        operators = [
+            operator.eq,
+            operator.ne,
+            operator.lt,
+            operator.le,
+            operator.gt,
+            operator.ge,
+        ]
+
+        tested = set()
+        for a, b in itertools.product(scalars, repeat=2):
+            for op in operators:
+                expected = _compare(op, a, b)
+                if isinstance(expected, Exception):
+                    continue
+                description = (
+                    f"{type(a).__name__} {op.__name__} {type(b).__name__}"
+                )
+                with self.subTest(description):
+                    check(expected, op(_wrap(a), _wrap(b)), description)
+                    check(expected, op(_wrap(a), b), description)
+                    # A Formula cannot be compared to any array on its right,
+                    # even a plain one.
+                    plain = _compare(op, a, np.array([b, b], dtype=object))
+                    if not isinstance(plain, TypeError):
+                        check(expected, op(a, _wrap(b)), description)
+                    tested.add((type(a), type(b)))
+        for T in [sym.Variable, sym.Expression, sym.Polynomial]:
+            self.assertIn((T, T), tested)
+        self.assertIn((sym.RationalFunction, sym.RationalFunction), tested)
+        self.assertIn((sym.Variable, float), tested)
+
+    def test_expression_arrays(self):
+        # Matrices of Expression from the bindings behave the same way.
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        e = sym.Jacobian(np.array([v[0] * v[0], v[1] * 3]), v)
+        self.assertEqual(e.dtype, object)
+        result = e <= 1
+        self.assertIsInstance(result.flat[0], sym.Formula)
+
+    def test_masks_are_bool_arrays(self):
+        # When nothing symbolic comes out of a comparison, we get the bool
+        # arrays that NumPy users expect (e.g., for indexing).
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        formulas = v == 0
+        mask = formulas == formulas
+        self.assertEqual(mask.dtype, bool)
+        self.assertEqual(len(formulas[mask]), 2)
+        # An object array of plain numbers is also not symbolic.
+        zeros = np.zeros_like(v)
+        self.assertEqual((zeros == 0).dtype, bool)
+        self.assertEqual(len(v[zeros == 0]), 2)
+
+    def test_ufunc_keywords(self):
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        # A SymbolicArray `where` is handled (it used to recurse forever).
+        mask = np.ones(2, dtype=bool).view(type(v))
+        out = np.empty(2, dtype=object)
+        result = np.add(v, 1, out=out, where=mask)
+        self.assertIs(result, out)
+        self.assertEqual(self._strs(out), ["(1 + v(0))", "(1 + v(1))"])
+        # An `out` of object dtype receives the Formulas.
+        buf = np.empty(2, dtype=object)
+        self.assertIs(np.equal(v, 0, out=buf), buf)
+        self.assertEqual(self._strs(buf), ["(v(0) == 0)", "(v(1) == 0)"])
+        # A caller-chosen signature is respected.
+        result = np.equal(v, 0, signature="OO->O")
+        self.assertIsInstance(result[0], sym.Formula)
+        # A float array that is a SymbolicArray still compares against a
+        # symbolic scalar to give Formulas.
+        floats = np.zeros(2).view(type(v))
+        self.assertIsInstance((floats <= v[0])[0], sym.Formula)
+
+    def test_opt_out(self):
+        self.addCleanup(sym.set_symbolic_array_subclass_enabled, True)
+        sym.set_symbolic_array_subclass_enabled(False)
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        self.assertEqual(type(v), np.ndarray)
+        with self.assertRaisesRegex(RuntimeError, "__nonzero__"):
+            v == 0  # noqa: B015
+        sym.set_symbolic_array_subclass_enabled(True)
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        self.assertNotEqual(type(v), np.ndarray)
+        self.assertIsInstance((v == 0)[0], sym.Formula)
+
+    def test_other_arrays_are_unchanged(self):
+        v = sym.MakeVectorContinuousVariable(2, "v")
+        # Arrays made by NumPy are plain, so comparisons still raise.
+        plain = np.array([v[0], v[1]])
+        self.assertEqual(type(plain), np.ndarray)
+        with self.assertRaisesRegex(RuntimeError, "__nonzero__"):
+            plain == 0  # noqa: B015
+        # Comparisons for the vectorized helpers still work on either kind.
+        self.assertEqual(
+            self._strs(drake_math.eq(plain, 0)), ["(v(0) == 0)", "(v(1) == 0)"]
+        )
+        # Arrays of non-object dtype (which can result from NumPy functions
+        # that preserve subclasses) compare as usual.
+        floats = np.array([1.0, 2.0]).view(type(v))
+        self.assertEqual(list(floats < 1.5), [True, False])
+        # Arrays of other scalar types are not specialized.
+        ad = InitializeAutoDiff(np.array([1.0, 2.0]))
+        self.assertEqual(type(ad), np.ndarray)
+        self.assertEqual(list(ad < 1.5), [True, False])
 
 
 class TestSymbolicVariables(unittest.TestCase):
