@@ -24,6 +24,19 @@ using std::make_shared;
 // mock/fake the callback and check it only gets called once despite multiple
 // collisions.
 
+// The callback data configures its request for a yes/no answer -- at most one
+// contact and no contact data -- using libccd's GJK at the tolerance Drake has
+// historically required of it.
+GTEST_TEST(CollisionsExistCallback, RequestConfiguration) {
+  const CollisionFilter collision_filter;
+  const CallbackData<FclBackend> data(&collision_filter);
+  EXPECT_EQ(data.request.num_max_contacts, 1);
+  EXPECT_FALSE(data.request.enable_contact);
+  EXPECT_EQ(data.request.gjk_tolerance, 2e-12);
+  EXPECT_EQ(data.request.gjk_solver_type, fcl::GJKSolverType::GST_LIBCCD);
+  EXPECT_FALSE(data.collisions_exist);
+}
+
 // This test confirms that the callback correctly returns whether collisions
 // exist. The pair of geometries (A, B) are created such that they collide.
 // Geometry C is created like geometry B but translated beyond any of the
@@ -63,11 +76,11 @@ GTEST_TEST(CollisionsExistCallback, Exist) {
   box_C.setTranslation(Vector3<double>(1., 1., 1.));
   data_C.write_to<FclBackend>(&box_C);
 
-  CallbackData data(&collision_filter);
-  Callback(&box_A, &box_B, &data);
+  CallbackData<FclBackend> data(&collision_filter);
+  Callback<FclBackend>(&box_A, &box_B, &data);
   EXPECT_TRUE(data.collisions_exist);
 
-  Callback(&box_A, &box_C, &data);
+  Callback<FclBackend>(&box_A, &box_C, &data);
   EXPECT_FALSE(data.collisions_exist);
 }
 
@@ -101,8 +114,8 @@ GTEST_TEST(CollisionsExistCallback, RespectsCollisionFilter) {
   data_B.write_to<FclBackend>(&box_B);
 
   // Make sure the pair collide.
-  CallbackData data_before(&collision_filter);
-  Callback(&box_A, &box_B, &data_before);
+  CallbackData<FclBackend> data_before(&collision_filter);
+  Callback<FclBackend>(&box_A, &box_B, &data_before);
   EXPECT_TRUE(data_before.collisions_exist);
 
   // Filter the pair (A, B); we'll put the ids in a set and simply return that
@@ -117,8 +130,8 @@ GTEST_TEST(CollisionsExistCallback, RespectsCollisionFilter) {
                          extract, false /* is_invariant */);
 
   // Make sure the pair no longer collides.
-  CallbackData data_after(&collision_filter);
-  Callback(&box_A, &box_B, &data_after);
+  CallbackData<FclBackend> data_after(&collision_filter);
+  Callback<FclBackend>(&box_A, &box_B, &data_after);
   EXPECT_FALSE(data_after.collisions_exist);
 }
 
