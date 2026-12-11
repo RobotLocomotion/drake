@@ -420,6 +420,9 @@ void TestSDPDualSolution1(const SolverInterface& solver, double tol,
 
 void TestTrivial1x1SDP(const SolverInterface& solver, double primal_tol,
                        bool check_dual, double dual_tol) {
+  // MosekSolver passes the 1x1 PSD constraint to MOSEK as a bound, making this
+  // an LP. MOSEK's presolve may then define only the basic solution, so this
+  // also tests MosekSolver's fallback from the interior-point solution.
   MathematicalProgram prog;
   auto x = prog.NewContinuousVariables<1>("x");
   auto scalar_psd_con =
