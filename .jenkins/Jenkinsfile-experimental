@@ -27,8 +27,8 @@ properties(props)
 // pull requests, but we should check anyways.
 if(env.CHANGE_ID) {
   if (pullRequest.labels.contains('status: defer ci')) {
-    currentBuild.result == 'ABORTED'
-    throw new Exception(
+    currentBuild.result = 'ABORTED'
+    error(
       "This pull request is labeled 'defer ci'. " +
       "This label will need to be removed in order for CI to pass " +
       "before merging."
@@ -41,6 +41,13 @@ if(env.CHANGE_ID) {
 library "drake-ci@${params.ciSha}"
 
 node(utils.getNodeLabel()) {
+  // The job may still be waiting in the queue, skip it if the PR was closed or
+  // merged in the meantime.
+  if (env.CHANGE_ID && pullRequest.state == 'closed') {
+    currentBuild.result = 'ABORTED'
+    error("Pull request #${env.CHANGE_ID} was closed while this build was " +
+          "waiting in the build queue, skipping.")
+  }
   stage('test') {
     timeout(600) {
       ansiColor('xterm') {
