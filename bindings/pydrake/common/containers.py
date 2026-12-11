@@ -118,6 +118,10 @@ class _DictKeyWrap(dict):
     def __ror__(self, other):
         if not isinstance(other, dict):
             return NotImplemented
+        # N.B. This is not `other.copy()` plus `update(self)`, because the
+        # result must have the type of `self` even when `other` is a plain
+        # `dict`. We copy `self` just to get an empty instance of that type,
+        # since `_DictKeyWrap` can't be constructed from a mapping.
         result = self.copy()
         dict.clear(result)
         result.update(other)
