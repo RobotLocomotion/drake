@@ -1,10 +1,16 @@
 #include "drake/math/real_roots.h"
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gtest/gtest.h>
 
 namespace drake {
@@ -252,6 +258,334 @@ GTEST_TEST(FindQuadraticRealRootsTest, DegenerateFiniteRootNearDoubleMax) {
   const std::array<double, 2> quadratic = FindQuadraticRealRoots(t, 4.0, 0.0);
   EXPECT_EQ(quadratic[0], expected);
   EXPECT_EQ(quadratic[1], 0.0);
+}
+
+/* Returns the number of doubles from x to y (0 iff x == y, counting -0.0 and
+ 0.0 as equal). Unlike a relative tolerance, this is meaningful for subnormal
+ values. */
+int64_t UlpDistance(double x, double y) {
+  const auto ordered = [](double v) {
+    const int64_t i = std::bit_cast<int64_t>(v);
+    return i >= 0 ? i : std::numeric_limits<int64_t>::min() - i;
+  };
+  const int64_t ix = ordered(x);
+  const int64_t iy = ordered(y);
+  return ix > iy ? ix - iy : iy - ix;
+}
+
+/* Reports whether `roots` matches the ascending `expected` roots, each to
+ within `max_ulps` ulps, with NaN padding after them. */
+::testing::AssertionResult RootsMatch(const std::array<double, 3>& roots,
+                                      const std::vector<double>& expected,
+                                      int64_t max_ulps = 8) {
+  for (int i = 0; i < 3; ++i) {
+    const bool ok = i < std::ssize(expected)
+                        ? isfinite(roots[i]) &&
+                              UlpDistance(roots[i], expected[i]) <= max_ulps
+                        : isnan(roots[i]);
+    if (!ok) {
+      return ::testing::AssertionFailure() << fmt::format(
+                 "roots = [{:a}, {:a}, {:a}], expected = [{:a}]", roots[0],
+                 roots[1], roots[2], fmt::join(expected, ", "));
+    }
+  }
+  return ::testing::AssertionSuccess();
+}
+
+/* Builds the coefficients of (x - r0)(x - r1)(x - r2). For suitably chosen
+ roots (small integers, scaled by powers of two), the coefficients are exact,
+ and so are the expected roots. */
+std::array<double, 4> CubicFromRoots(double r0, double r1, double r2) {
+  return {1.0, -(r0 + r1 + r2), r0 * r1 + r1 * r2 + r2 * r0, -r0 * r1 * r2};
+}
+
+/* A cubic's coefficients and its expected (ascending, finite) roots. */
+struct CubicCase {
+  const char* description;
+  double a, b, c, d;
+  std::vector<double> expected;
+};
+
+void CheckCubicCases(const std::vector<CubicCase>& cases) {
+  for (const auto& [description, a, b, c, d, expected] : cases) {
+    SCOPED_TRACE(description);
+    EXPECT_TRUE(RootsMatch(FindCubicRealRoots(a, b, c, d), expected));
+  }
+}
+
+GTEST_TEST(FindCubicRealRootsTest, DegenerateCases) {
+  CheckCubicCases({
+      {"non-zero constant", 0, 0, 0, 1, {}},
+      // Every x is a root; none can be enumerated.
+      {"identically zero", 0, 0, 0, 0, {}},
+      {"linear: 2x - 6", 0, 0, 2, -6, {3}},
+      {"quadratic: x² - 5x + 6", 0, 1, -5, 6, {2, 3}},
+      // d = 0: a root at zero plus the roots of the quadratic a⋅x² + b⋅x + c.
+      {"x⋅(x² + x + 1)", 1, 1, 1, 0, {0}},
+      {"x⋅(x² - 5x + 6)", 1, -5, 6, 0, {0, 2, 3}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, ClosedFormCases) {
+  CheckCubicCases({
+      // The expected root is correctly rounded.
+      {"one real root: x³ - x + 1", 1, 0, -1, 1, {-0x1.5320b74eca44bp+0}},
+      {"double root: (x - 1)²⋅(x - 2)", 1, -4, 5, -2, {1, 1, 2}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, TinyLeadingCoefficient) {
+  /* A leading coefficient that is tiny relative to the others means one huge
+   root (≈ -1/a) alongside moderate ones. The closed-form formulas alone lose
+   or fabricate the moderate roots here. All three roots must be reported.
+
+   The roots of a⋅x³ + x² - 5x + 6 approach 2 and 3 (the roots of the
+   quadratic) as a → 0, shifted by O(a): 2 + 8a and 3 - 27a to first order.
+   The huge root is ≈ -1/a - 5, since the roots sum to -1/a. For these values
+   of a, the second-order corrections are far below double precision. */
+  for (const double a : {1e-12, 1e-18, 1e-30, 1e-100, 1e-300}) {
+    SCOPED_TRACE(fmt::format("a = {}", a));
+    EXPECT_TRUE(RootsMatch(FindCubicRealRoots(a, 1.0, -5.0, 6.0),
+                           {-1 / a - 5, 2 + 8 * a, 3 - 27 * a}));
+  }
+}
+
+GTEST_TEST(FindCubicRealRootsTest, RootsAtAnyScale) {
+  /* The roots of a cubic don't depend on the scale of x: substituting x = s⋅y
+   scales every root by s. Construct cubics with exact roots {R⋅s, 2s, 3s}
+   for power-of-two s, so the coefficients are exact.
+
+   With R = 1, the roots are of the same magnitude; with R = -2³⁰ there is one
+   root ~10⁹ times larger than the others (as with a tiny leading
+   coefficient). Scales beyond 2^±64 exercise the solver's internal rescaling
+   of x. */
+  for (const double R : {1.0, -0x1p30}) {
+    for (int e = -200; e <= 200; e += 20) {
+      const double s = std::ldexp(1.0, e);
+      SCOPED_TRACE(fmt::format("R = {}, s = 2^{}", R, e));
+      const auto [a, b, c, d] = CubicFromRoots(R * s, 2 * s, 3 * s);
+      std::vector<double> expected{R * s, 2 * s, 3 * s};
+      std::sort(expected.begin(), expected.end());
+      EXPECT_TRUE(RootsMatch(FindCubicRealRoots(a, b, c, d), expected));
+    }
+  }
+}
+
+GTEST_TEST(FindCubicRealRootsTest, RootsOfVariedMagnitude) {
+  // Cubics built by CubicFromRoots() have exact coefficients.
+  const auto from_roots = [](const char* description, double r0, double r1,
+                             double r2) {
+    const auto [a, b, c, d] = CubicFromRoots(r0, r1, r2);
+    return CubicCase{description, a, b, c, d, {r0, r1, r2}};
+  };
+  constexpr double kBig = 0x1p20;
+  CheckCubicCases({
+      from_roots("one tiny root beside moderate ones", 0x1p-30, 1, 2),
+      // Deflating by the largest root leaves a quadratic whose own roots are
+      // widely separated. (2^±25 keeps every coefficient exact.)
+      from_roots("three widely separated magnitudes", 0x1p-25, 1, 0x1p25),
+      // With b = 0 the two large roots have nearly equal magnitude and
+      // opposite sign, so the deflated quadratic has a large root too.
+      from_roots("two large roots of opposite sign", -kBig, 1, kBig - 1),
+      {"single tiny real root: x³ + 2⁻⁶⁰⁰", 1, 0, 0, 0x1p-600, {-0x1p-200}},
+      {"single huge real root: 2⁻⁶⁰⁰⋅x³ - 1", 0x1p-600, 0, 0, -1, {0x1p200}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, CoefficientsOfWidelyDifferentMagnitude) {
+  /* The ratio between coefficients can be too extreme to survive normalizing
+   the coefficients alone (which would underflow the smaller ones to zero),
+   even though the roots are representable. */
+  CheckCubicCases({
+      {"1e-170⋅x³ - 1e170",
+       1e-170,
+       0,
+       0,
+       -1e170,
+       {std::cbrt(1e170) / std::cbrt(1e-170)}},
+      // The roots are ≈ -1e170 and ≈ ±1e85 (the corrections are far below
+      // double precision).
+      {"1e-170⋅x³ + x² - 1e170", 1e-170, 1, 0, -1e170, {-1e170, -1e85, 1e85}},
+      /* x²⋅(x + 1) = 2⁻¹⁹⁰⁰ → x ≈ -1 and x ≈ ±2⁻⁹⁵⁰. The largest root is ~1,
+       so the cubic needs no rescaling of x, but normalizing its coefficients
+       would still underflow d (which determines the small roots) to zero. */
+      {"2¹⁰⁰⁰⋅(x³ + x²) - 2⁻⁹⁰⁰",
+       0x1p1000,
+       0x1p1000,
+       0,
+       -0x1p-900,
+       {-1, -0x1p-950, 0x1p-950}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, SubnormalCoefficients) {
+  constexpr double s = 0x1p-1072;
+  const double r = std::sqrt(0x1p-1010 / 3);
+  CheckCubicCases({
+      {"2⁻¹⁰⁷²⋅(x - 1)(x - 2)(x - 3), all coefficients subnormal",
+       s,
+       -6 * s,
+       11 * s,
+       -6 * s,
+       {1, 2, 3}},
+      /* x²⋅(x + 3) = 2⁻¹⁰¹⁰: the roots are ≈ -3 and ≈ ±√(2⁻¹⁰¹⁰ / 3). Deflating
+       by -3 puts the quotient's constant term in the subnormal range, where it
+       has only a few significant bits, so the small roots must be polished
+       back to full precision against the cubic itself. */
+      {"2⁻⁶⁰⋅x²⋅(x + 3) - 2⁻¹⁰⁷⁰",
+       0x1p-60,
+       3 * 0x1p-60,
+       0,
+       -0x1p-1070,
+       {-3, -r, r}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, DeflationThreshold) {
+  /* When the largest root is much larger than the smallest, the solver stops
+   trusting the closed-form formulas for the smaller roots and instead deflates
+   by the largest root. Sweep the spread across that switch (from 2⁴ to 2²⁴,
+   spanning the ~10⁴ threshold) and require full accuracy on both sides.
+
+   The roots are {r0, r1, R}: small moderate roots of varied sign and shape,
+   and a large root R = ±k⋅2ʲ with small odd k. These are all exact
+   binary fractions with few significant bits, so the coefficients, and
+   therefore the expected roots, are exact. */
+  for (int j = 4; j <= 24; ++j) {
+    for (const double r0 : {1.0, -1.0}) {
+      for (const double r1 : {3.0, -3.0, 1.5, -0.75}) {
+        for (const double sign : {1.0, -1.0}) {
+          for (const double k : {1.0, 3.0, 5.0, 7.0}) {
+            const double R = sign * k * std::ldexp(1.0, j);
+            SCOPED_TRACE(fmt::format("roots = {}, {}, {}", r0, r1, R));
+            const auto [a, b, c, d] = CubicFromRoots(r0, r1, R);
+            std::vector<double> expected{r0, r1, R};
+            std::sort(expected.begin(), expected.end());
+            EXPECT_TRUE(RootsMatch(FindCubicRealRoots(a, b, c, d), expected));
+          }
+        }
+      }
+    }
+  }
+}
+
+/* The expected roots in the remaining tests that aren't exact by construction
+ are correctly rounded values certified offline in exact rational arithmetic
+ (bisection over the doubles on the exact sign of the cubic). Most of the
+ cubics were found by fuzzing earlier versions of FindCubicRealRoots(), with
+ coefficients each zero with probability 0.1 and otherwise ±m⋅2ᵉ, with
+ m ~ U[1, 2) and e ~ U[-1074, 1023] or U[-60, 60] (equally likely). */
+
+GTEST_TEST(FindCubicRealRootsTest, TinyRealRootBesideLargeComplexPair) {
+  /* Each cubic here has a single real root that is tiny compared to the
+   modulus of its complex pair. Deflating by that root would divide by a tiny
+   (or underflowed) value, so the solver instead estimates the root as -d/c
+   and polishes it against the cubic itself. */
+  CheckCubicCases({
+      // The complex pair has modulus ≈ 2¹⁰⁰.
+      {"x³ + 2²⁰⁰⋅x + 2⁻⁸⁰⁰", 1, 0, 0x1p200, 0x1p-800, {-0x1p-1000}},
+      // The exact root 2⁻⁹ beside a complex pair of modulus 1. The estimate
+      // -d/c is off by a relative ~2⁻⁸, so a single polishing step does not
+      // reach full precision.
+      {"(x - 2⁻⁹)⋅(x² + 1.875⋅x + 1)",
+       1,
+       1.875 - 0x1p-9,
+       1 - 1.875 * 0x1p-9,
+       -0x1p-9,
+       {0x1p-9}},
+      {"fuzzed: subnormal root",
+       -0x1.b1891a683758cp+21,
+       0x1.5fb447d018919p-949,
+       -0x1.67760ea326078p-38,
+       0x0.00000000000dep-1022,
+       {0x0.027869ca92c1fp-1022}},
+      {"fuzzed: subnormal root, x rescaled",
+       0x1.71caeb008bdd9p+749,
+       0x1.24ddd86f0c4c8p-32,
+       0x1.0cb45b85b1426p+5,
+       0x0.00000000fa536p-1022,
+       {-0x0.000000000773fp-1022}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, HugeRootBesideTinyRoots) {
+  /* Each cubic here has a huge root X and smaller ones (or a complex pair) so
+   tiny that, deflating by X, the textbook quotient a⋅x² + q1⋅x + q0 with
+   q0 = -d/X underflows (often to zero), collapsing the small roots to zero or
+   inventing a spurious root at zero. CalcDeflatedRoots() avoids that. */
+  CheckCubicCases({
+      // The small roots, of 2⁸⁰⁰⋅x² - 2⁻²⁰⁰⋅x - 2⁻¹⁰⁰⁰ ≈ 0, are ≈ ±2⁻⁹⁰⁰.
+      // Here q0 = 2⁻¹⁸⁰⁰ underflows to zero.
+      {"x³ + 2⁸⁰⁰⋅x² - 2⁻²⁰⁰⋅x - 2⁻¹⁰⁰⁰",
+       1,
+       0x1p800,
+       -0x1p-200,
+       -0x1p-1000,
+       {-0x1p800, -0x1p-900, 0x1p-900}},
+      {"fuzzed: small roots collapse to zero",
+       -0x1.f6342d94993e8p+71,
+       -0x1.e0757807bcde2p+936,
+       -0x1.cbf8851e22114p-805,
+       0x1.edc9540b10b11p-924,
+       {-0x1.e9d4b457c6e4bp+864, -0x1.0386be2288760p-930,
+        0x1.0386be2288760p-930}},
+      {"fuzzed: spurious roots at zero",
+       1,
+       -0x1.9daa76b4a4f58p+736,
+       0x1.eca3cb83f4eb0p-796,
+       -0x1.125e8af95865bp-424,
+       {0x1.9daa76b4a4f58p+736}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, LargeRootBesideUnrepresentableRoot) {
+  /* Each cubic here has a root X whose magnitude exceeds the largest finite
+   double, so it is not reported. Dropping the cubic term perturbs each other
+   root r by a relative ~|r/X|, which is large for a root near the largest
+   finite double, so such a root must be polished against the full cubic. */
+  CheckCubicCases({
+      // The huge root is ≈ -1e309.
+      {"subnormal a: 1e-309⋅x³ + x² - 5x + 6", 1e-309, 1, -5, 6, {2, 3}},
+      // Dropping the cubic term gives 2¹⁰²²/1.125.
+      {"roots ≈ {1, 2¹⁰²², 2¹⁰²⁵}",
+       0x0.2p-1022,
+       -0x1.2p+0,
+       0x1p+1022,
+       -0x1p+1022,
+       {0x1p+0, 0x1p+1022}},
+      {"roots ≈ {-2¹⁰²⁶, 1/3, 2¹⁰²⁰}",
+       0x0.1p-1022,
+       0x1.f8p-1,
+       -0x1p+1020,
+       0x1.5555555555555p+1018,
+       {0x1.5555555555555p-2, 0x1p+1020}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, CoefficientsNearLargestDouble) {
+  /* With coefficients near the largest finite double, forming the deflated
+   quadratic (see CalcDeflatedRoots()) can overflow even though the roots are
+   moderate. */
+  CheckCubicCases({
+      {"roots ≈ {-15000, 1, 1.5}",
+       0x1.bf67e5b7f093bp+1008,
+       0x1.998b44e14db1dp+1022,
+       -0x1.fffeb074a771cp+1023,
+       0x1.33358f343528fp+1023,
+       {-0x1.d4cp+13, 0x1.ffffffffffffep-1, 0x1.8000000000002p+0}},
+  });
+}
+
+GTEST_TEST(FindCubicRealRootsTest, NonFiniteCoefficientsThrows) {
+  for (const double bad : {std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+    for (int i = 0; i < 4; ++i) {
+      std::array<double, 4> coeffs{1.0, 1.0, 1.0, 1.0};
+      coeffs[i] = bad;
+      const auto [a, b, c, d] = coeffs;
+      EXPECT_THROW(FindCubicRealRoots(a, b, c, d), std::exception);
+    }
+  }
 }
 
 }  // namespace

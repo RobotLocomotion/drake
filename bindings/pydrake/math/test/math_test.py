@@ -704,6 +704,16 @@ class TestMath(unittest.TestCase):
         roots = mut.FindQuadraticRealRoots(a=1.0, b=0.0, c=1.0)
         self.assertTrue(np.all(np.isnan(roots)))
 
+    def test_cubic_real_roots(self):
+        # (x - 1)(x - 2)(x - 3).
+        roots = mut.FindCubicRealRoots(a=1.0, b=-6.0, c=11.0, d=-6.0)
+        np.testing.assert_allclose(roots, [1.0, 2.0, 3.0])
+        # x³ - x + 1 has a single real root.
+        roots = mut.FindCubicRealRoots(a=1.0, b=0.0, c=-1.0, d=1.0)
+        self.assertEqual(len(roots), 3)
+        self.assertFalse(np.isnan(roots[0]))
+        self.assertTrue(np.all(np.isnan(roots[1:])))
+
     def test_compute_numerical_gradient(self):
         option = mut.NumericalGradientOption(
             method=mut.NumericalGradientMethod.kCentral, function_accuracy=1e-15
