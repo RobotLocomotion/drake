@@ -2,6 +2,50 @@ import unittest
 
 from tools.release_engineering import relnotes_text as mut
 
+# A miniature notes template, shaped like doc/_release-notes/template.txt.
+TEMPLATE = """\
+<!-- This document is the template used by relnotes. -->
+# Announcements
+
+<!-- <relnotes for announcements go here> -->
+
+* None
+
+# Changes since v{prior_version}
+
+## Dynamical Systems
+
+<!-- <relnotes for systems go here> -->
+
+
+New features
+
+* None
+
+Fixes
+
+* None
+
+## Build dependencies
+
+<!-- <relnotes for workspace go here> -->
+
+* None
+
+# Notes
+
+
+Thanks.
+
+<!-- <begin issue links> -->
+<!-- <end issue links> -->
+
+<!--
+  Current oldest_commit {oldest} (exclusive).
+  Current newest_commit {newest} (inclusive).
+-->
+"""
+
 SHA = "0" * 40
 
 
@@ -263,6 +307,152 @@ class TestRecord(unittest.TestCase):
         out2 = mut.write_emitted(out, {"1": 2})
         self.assertEqual(mut.parse_emitted(out2), {"1": 2})
 
+    def test_omitted(self):
+        text = _notes(record="  Intentionally omitted: 12 34\n")
+        self.assertEqual(mut.parse_omitted(text), {"12", "34"})
+
+
+class TestCheck(unittest.TestCase):
+    def _check(self, text):
+        return mut.check(text, TEMPLATE)
+
+    def test_clean(self):
+        text = mut.write_emitted(
+            _notes(systems_fixes="* Fix a thing ([#7][_#7])", links=_link(7)),
+            {"7": 1},
+        )
+        errors, warnings, report = self._check(text)
+        self.assertEqual(errors, [])
+        self.assertIn("  Dynamical Systems: 1", report)
+        # Before the release date is set, the template's empty subsections
+        # are expected scaffolding: no error or warning, just a count.
+        self.assertEqual(warnings, [])
+        self.assertTrue(any("Release date not yet set" in x for x in report))
+
+    def test_dropped_and_omitted(self):
+        text = mut.write_emitted(_notes(), {"7": 1})
+        errors, _, _ = self._check(text)
+        self.assertTrue(any("cited nowhere" in e and "7" in e for e in errors))
+        text = text.replace("-->\n", "  Intentionally omitted: 7\n-->\n")
+        errors, _, _ = self._check(text)
+        self.assertEqual(errors, [])
+
+    def test_hand_added_and_fewer(self):
+        text = mut.write_emitted(
+            _notes(
+                announcements="* Big news ([#7][_#7])",
+                systems_fixes="* Fix ([#8][_#8])",
+                links=_link(7) + _link(8),
+            ),
+            {"7": 2},
+        )
+        _, warnings, _ = self._check(text)
+        self.assertTrue(any("hand-added" in w and "8" in w for w in warnings))
+        self.assertTrue(any("#7 2->1" in w for w in warnings))
+
+    def test_links(self):
+        text = _notes(systems_fixes="* Fix ([#7][_#7])", links=_link(8))
+        errors, _, _ = self._check(text)
+        self.assertTrue(any("without definitions: 7" in e for e in errors))
+        self.assertTrue(any("Unused link definitions: 8" in e for e in errors))
+
+    def test_structure(self):
+        # A section with no bullets at all is an error.
+        text = _notes().replace(
+            "<!-- <relnotes for announcements go here> -->\n\n* None\n",
+            "<!-- <relnotes for announcements go here> -->\n\n",
+        )
+        errors, _, _ = self._check(text)
+        self.assertTrue(any("Announcements: empty" in e for e in errors))
+        # Subsections where the template has none.
+        text = _notes(deps="Fixes\n\n* Update x ([#1][_#1])", links=_link(1))
+        errors, _, _ = self._check(text)
+        self.assertTrue(
+            any("subsections the template lacks" in e for e in errors)
+        )
+        # A missing heading.
+        text = _notes().replace("## Build dependencies\n", "")
+        errors, _, _ = self._check(text)
+        self.assertTrue(any("Missing headings" in e for e in errors))
+
+    def test_unpolished_count(self):
+        text = _notes(
+            systems_fixes=(
+                "* [fix] TBD raw ([#1][_#1])\n"
+                "* [DEP-CHECK] TBD dep ([#2][_#2])\n"
+                "* Polished ([#3][_#3])"
+            ),
+            links=_link(1) + _link(2) + _link(3),
+        )
+        _, _, report = self._check(text)
+        self.assertIn("  Dynamical Systems: 3  (2 unpolished)", report)
+
+
+class TestFinalize(unittest.TestCase):
+    def _section(self, text, heading, next_heading):
+        return text[text.index(heading) : text.index(next_heading)]
+
+    def test_policy(self):
+        text = _notes(
+            announcements="* News ([#1][_#1])\n* None",
+            systems_fixes="* Fix ([#2][_#2])",
+            links=_link(1) + _link(2),
+        )
+        out = mut.finalize(text, "2026-12-16")
+        # Stray None beside real items is removed.
+        ann = self._section(out, "# Announcements", "# Changes")
+        self.assertNotIn("* None", ann)
+        # Empty "New features" removed; "Fixes" kept.
+        sys_ = self._section(
+            out, "## Dynamical Systems", "## Build dependencies"
+        )
+        self.assertNotIn("New features", sys_)
+        self.assertIn("Fixes\n\n* Fix ([#2][_#2])", sys_)
+        self.assertNotIn("\n\n\n", sys_)
+        # The date is set, and check() (now enforcing the policy) is clean.
+        self.assertIn("\ndate: 2026-12-16\nreleased: 2026-12-16\n", out)
+        self.assertFalse(mut.is_undated(out))
+        errors, _, report = mut.check(out, TEMPLATE)
+        self.assertEqual(errors, [])
+        self.assertFalse(any("not yet set" in x for x in report))
+        # Running it again is an error (the placeholders are gone).
+        with self.assertRaisesRegex(ValueError, "already been run"):
+            mut.finalize(out, "2026-12-16")
+
+    def test_bad_date(self):
+        with self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
+            mut.finalize(_notes(), "12/16/2026")
+
+    def test_check_enforces_policy_once_dated(self):
+        # Dated by hand without applying the structure policy.
+        text = (
+            _notes(systems_fixes="* Fix ([#2][_#2])", links=_link(2))
+            .replace("date: 2099-12-31", "date: 2026-12-16")
+            .replace("released: YYYY-MM-DD", "released: 2026-12-16")
+        )
+        errors, _, _ = mut.check(text, TEMPLATE)
+        self.assertTrue(
+            any("New features: empty subsection" in e for e in errors)
+        )
+
+    def test_all_subsections_empty(self):
+        out = mut.finalize(_notes(), "2026-12-16")
+        sys_ = self._section(
+            out, "## Dynamical Systems", "## Build dependencies"
+        )
+        self.assertEqual(
+            sys_,
+            "## Dynamical Systems\n\n"
+            "<!-- <relnotes for systems go here> -->\n\n"
+            "* None\n\n",
+        )
+        errors, _, _ = mut.check(out, TEMPLATE)
+        self.assertEqual(errors, [])
+
+    def test_notes_section_untouched(self):
+        out = mut.finalize(_notes(), "2026-12-16")
+        self.assertIn("# Notes\n\n\nThanks.", out)
+
 
 class TestCodeChangeHelpers(unittest.TestCase):
     def test_deprecation_markers(self):
@@ -276,3 +466,12 @@ class TestCodeChangeHelpers(unittest.TestCase):
         added, removed = mut.deprecation_markers(diff)
         self.assertEqual(len(added), 2)
         self.assertEqual(len(removed), 1)
+
+    def test_is_public_api_file(self):
+        f = mut.is_public_api_file
+        self.assertTrue(f("multibody/tree/joint.h"))
+        self.assertTrue(f("bindings/pydrake/multibody/tree_py.cc"))
+        self.assertFalse(f("multibody/tree/joint.cc"))
+        self.assertFalse(f("planning/experimental/foo_internal.h"))
+        self.assertFalse(f("multibody/tree/test/joint_test.cc"))
+        self.assertFalse(f("tools/workspace/foo/repository.bzl"))

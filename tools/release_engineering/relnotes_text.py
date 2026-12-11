@@ -19,6 +19,9 @@ _EMITTED_PREFIX = "  Emitted by relnotes:"
 # The release notes subsections, within some sections.
 _SUBSECTIONS = ("New features", "Fixes")
 
+# PRs that an editor intentionally removed from the notes.
+_OMITTED_PREFIX = "  Intentionally omitted:"
+
 # The record lines are wrapped at this width.
 _RECORD_WIDTH = 79
 
@@ -58,7 +61,7 @@ def cited_prs(text):
 
 
 # -----------------------------------------------------------------------------
-# The emitted record.
+# The emitted / omitted record.
 
 
 def _parse_record_line(lines, prefix):
@@ -81,6 +84,11 @@ def parse_emitted(text):
     if not any(x.startswith(_EMITTED_PREFIX) for x in lines):
         return None
     return _parse_record_line(lines, _EMITTED_PREFIX)
+
+
+def parse_omitted(text):
+    """Returns the set of PRs an editor marked as intentionally omitted."""
+    return set(_parse_record_line(text.splitlines(), _OMITTED_PREFIX))
 
 
 def _wrap_record(prefix, tokens):
@@ -327,6 +335,264 @@ def tidy_dependencies(text):
 
 
 # -----------------------------------------------------------------------------
+# Structure policy, check, and finalize.
+
+_VERSION = re.compile(r"v\d+\.\d+\.\d+")
+
+
+def _sections(lines):
+    """Splits lines into [(heading_or_None, [body lines])]."""
+    out, cur = [], (None, [])
+    for line in lines:
+        if line.startswith("#"):
+            out.append(cur)
+            cur = (line, [])
+        else:
+            cur[1].append(line)
+    out.append(cur)
+    return out
+
+
+def _subsection_blocks(body):
+    """Splits a section body into [(label_or_None, [lines])], where label is
+    "New features" or "Fixes" (or None for the part before them)."""
+    out, cur = [], (None, [])
+    for line in body:
+        if line in _SUBSECTIONS:
+            out.append(cur)
+            cur = (line, [])
+        else:
+            cur[1].append(line)
+    out.append(cur)
+    return out
+
+
+def _bullets(lines):
+    return [x for x in lines if x.startswith("* ")]
+
+
+def _real(lines):
+    return [x for x in _bullets(lines) if x.strip() != "* None"]
+
+
+def template_structure(template_text):
+    """Returns {normalized heading: has_subsections} from the template."""
+    body = template_text.split("\n")
+    result = {}
+    for heading, sec in _sections(body):
+        if heading is None or not heading.startswith("#"):
+            continue
+        result[
+            _VERSION.sub(
+                "vX",
+                heading.replace("{prior_version}", "X").replace(
+                    "v{version}", "vX"
+                ),
+            )
+        ] = any(x in _SUBSECTIONS for x in sec)
+    return result
+
+
+def check(text, template_text):
+    """Checks release notes text. Returns (errors, warnings, report_lines).
+
+    Errors: PRs relnotes emitted that no bullet cites (unless recorded as
+    intentionally omitted); inline links without definitions or unused
+    definitions; headings that differ from the template; subsections in
+    sections whose template has none; a section left completely empty.
+    Warnings: PRs cited that relnotes never emitted (hand-added); PRs cited
+    in fewer bullets than emitted.
+
+    Once the release date has been set (by finalize), the structure policy
+    is also enforced, as errors: no placeholder ("* None"-only) subsections
+    and no "* None" beside real items. Before then, the template scaffolding
+    is expected and only counted in the report.
+    """
+    errors, warnings, report = [], [], []
+    lines = text.split("\n")
+    final = not is_undated(text)
+    scaffolding = 0
+    cited = cited_prs(text)
+    emitted = parse_emitted(text)
+    omitted = parse_omitted(text)
+    if emitted is None:
+        warnings.append(
+            "No 'Emitted by relnotes' record; PR accounting skipped. "
+            "(Run --action=update once to create it.)"
+        )
+    else:
+        # Only PR numbers can be cited; commits without a PR are skipped.
+        emitted = {k: v for k, v in emitted.items() if k.isdigit()}
+        dropped = set(emitted) - set(cited) - omitted
+        if dropped:
+            errors.append(
+                "PRs emitted by relnotes but cited nowhere (add them back, "
+                "or list them on an 'Intentionally omitted:' line): "
+                + " ".join(sorted(dropped, key=int))
+            )
+        added = set(cited) - set(emitted)
+        if added:
+            warnings.append(
+                "PRs cited but never emitted by relnotes (hand-added?): "
+                + " ".join(sorted(added, key=int))
+            )
+        fewer = [
+            f"#{n} {emitted[n]}->{cited[n]}"
+            for n in sorted(emitted, key=int)
+            if 0 < cited.get(n, 0) < emitted[n]
+        ]
+        if fewer:
+            warnings.append(
+                "PRs cited in fewer bullets than emitted (confirm intended): "
+                + ", ".join(fewer)
+            )
+    inline_all = set(_INLINE.findall(text))
+    defs = set(_DEFN.findall(text))
+    if inline_all - defs:
+        errors.append(
+            "Inline links without definitions: "
+            + " ".join(sorted(inline_all - defs, key=int))
+        )
+    if defs - inline_all:
+        errors.append(
+            "Unused link definitions: "
+            + " ".join(sorted(defs - inline_all, key=int))
+        )
+
+    expected = template_structure(template_text)
+    seen = []
+    for heading, body in _sections(lines):
+        if heading is None:
+            continue
+        norm = _VERSION.sub("vX", heading)
+        seen.append(norm)
+        if norm not in expected:
+            if heading.startswith(("# ", "## ")):
+                errors.append(f"Unexpected heading: {heading}")
+            continue
+        blocks = _subsection_blocks(body)
+        labels = [b[0] for b in blocks if b[0]]
+        if labels and not expected[norm]:
+            errors.append(f"{heading}: has subsections the template lacks")
+        has_anchor = any("<relnotes for" in x for x in body)
+        if has_anchor and not _bullets(body):
+            errors.append(f"{heading}: empty (needs '* None')")
+        unpolished = 0
+        for label, block in blocks:
+            real = _real(block)
+            nones = len(_bullets(block)) - len(real)
+            if label and not real:
+                scaffolding += 1
+                if final:
+                    errors.append(f"{heading} / {label}: empty subsection")
+            elif label is None and real and nones and final:
+                errors.append(f"{heading}: stray '* None' beside items")
+            unpolished += sum(
+                1
+                for x in real
+                if x.startswith("* [") and ("TBD" in x or "DEP-CHECK" in x)
+            )
+        n = len(_real(body))
+        if n or unpolished:
+            report.append(
+                f"  {heading.lstrip('# ')}: {n}"
+                + (f"  ({unpolished} unpolished)" if unpolished else "")
+            )
+    missing = [h for h in expected if h not in seen]
+    if missing:
+        errors.append("Missing headings: " + "; ".join(missing))
+    if not final:
+        report.append(
+            f"  (Release date not yet set; {scaffolding} empty template "
+            "subsections remain. --action=finalize sets the date and applies "
+            "the structure policy at the end.)"
+        )
+    return errors, warnings, report
+
+
+_DATE_PLACEHOLDER = "date: 2099-12-31"
+_RELEASED_PLACEHOLDER = "released: YYYY-MM-DD"
+
+
+def is_undated(text):
+    """Returns True iff the notes still have the template's date
+    placeholders (i.e., finalize has not yet been run)."""
+    lines = text.split("\n")
+    return _DATE_PLACEHOLDER in lines or _RELEASED_PLACEHOLDER in lines
+
+
+def finalize(text, release_date):
+    """The last edit before the release: sets the release date and applies
+    the release notes structure policy. This is NOT meant to be run while the
+    notes are still being polished; the template's empty subsections are
+    useful scaffolding until the end.
+
+    * The template's "date: 2099-12-31" and "released: YYYY-MM-DD" lines are
+      set to `release_date` (a "YYYY-MM-DD" string).
+    * Every top-level section stays.
+    * A "New features" or "Fixes" subsection with no real items is removed.
+    * A section left with no items at all gets exactly one "* None".
+    * A "* None" beside real items is removed.
+    """
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", release_date):
+        raise ValueError(f"Bad release date {release_date!r}; use YYYY-MM-DD")
+    lines = text.split("\n")
+    if _DATE_PLACEHOLDER not in lines or _RELEASED_PLACEHOLDER not in lines:
+        raise ValueError(
+            "The notes do not have the template's date placeholders; "
+            "has finalize already been run?"
+        )
+    lines = [
+        f"date: {release_date}"
+        if x == _DATE_PLACEHOLDER
+        else f"released: {release_date}"
+        if x == _RELEASED_PLACEHOLDER
+        else x
+        for x in lines
+    ]
+    out = []
+    for heading, body in _sections(lines):
+        if heading is not None:
+            out.append(heading)
+        if heading is None or heading.startswith("# Notes"):
+            out.extend(body)
+            continue
+        blocks = _subsection_blocks(body)
+        has_subsections = any(label for label, _ in blocks)
+        if not has_subsections and not _real(body):
+            out.extend(body)
+            continue
+        new_body = []
+        any_real = False
+        for label, block in blocks:
+            real = _real(block)
+            if label and not real:
+                continue
+            any_real = any_real or bool(real)
+            if label:
+                new_body.append(label)
+            new_body.extend(
+                x for x in block if x.strip() != "* None" or not real
+            )
+        if not any_real:
+            # Keep the leading part (anchor comment) and add a single None.
+            lead = [x for x in blocks[0][1] if x.strip() != "* None"]
+            while lead and lead[-1] == "":
+                lead.pop()
+            new_body = lead + ["", "* None", ""]
+        # Collapse runs of blank lines.
+        collapsed = []
+        for x in new_body:
+            if x == "" and collapsed and collapsed[-1] == "":
+                continue
+            collapsed.append(x)
+        if collapsed and collapsed[-1] != "":
+            collapsed.append("")
+        out.extend(collapsed)
+    return "\n".join(out)
+
+
+# -----------------------------------------------------------------------------
 # Code-change helpers.
 
 _DEPRECATION_MARKER = re.compile(
@@ -348,3 +614,17 @@ def deprecation_markers(diff_text):
         elif line.startswith("-") and _DEPRECATION_MARKER.search(line):
             removed.append(line[1:].strip())
     return added, removed
+
+
+def is_public_api_file(filename):
+    """Heuristic: does changing this file possibly change public API?"""
+    f = filename
+    if re.search(r"(/test/|/dev/|test_utilities/|/benchmarking/)", f):
+        return False
+    if f.startswith("bindings/pydrake/"):
+        return f.endswith((".py", ".cc", ".h"))
+    if f.startswith(("tools/", "doc/", "examples/", "tutorials/")):
+        return False
+    if f.endswith(".h"):
+        return not re.search(r"(_internal\.h$|/internal/)", f)
+    return False

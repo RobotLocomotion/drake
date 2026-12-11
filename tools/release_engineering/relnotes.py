@@ -43,6 +43,27 @@ Actions:
                      (merged and sorted); a dependency update that also
                      changes public Drake code gets a [DEP-CHECK] placeholder
                      in its component's section for a human to decide.
+  --action=check     Offline lint of the notes: every emitted PR still cited
+                     (or listed as intentionally omitted), link definitions,
+                     template structure, unpolished items. Run after edits.
+                     After finalize, also enforces the structure policy.
+  --action=finalize  Offline, ONLY at the very end, when the release date is
+                     chosen (requires --release_date=YYYY-MM-DD): sets the
+                     date, and applies the structure policy -- drop empty
+                     "New features"/"Fixes" subsections; a section with no
+                     items keeps a single "* None". Don't run it earlier; the
+                     empty subsections are useful scaffolding while
+                     polishing.
+  --action=audit     Report label problems in the notes' commit range:
+                     deprecation markers added/removed without the matching
+                     label (and vice versa), and "release notes: none" PRs
+                     that touch public API files.
+
+To record that a PR was intentionally left out of the notes, add its number
+to a line in the trailing comment block like:
+
+  Intentionally omitted: 12345 12346
+
 Examples:
 
 To start the release notes for a new release (this creates the notes file
@@ -57,6 +78,22 @@ notes (this is safe to repeat as often as needed):
 
   bazel-bin/tools/release_engineering/relnotes --action=update \
     --version=v1.2.0
+
+After editing the notes (by hand), to check that nothing was lost:
+
+  bazel-bin/tools/release_engineering/relnotes --action=check \
+    --version=v1.2.0
+
+To review label problems (e.g., unlabeled deprecations) in the release's
+commit range:
+
+  bazel-bin/tools/release_engineering/relnotes --action=audit \
+    --version=v1.2.0
+
+At the very end, when the release date is chosen:
+
+  bazel-bin/tools/release_engineering/relnotes --action=finalize \
+    --version=v1.2.0 --release_date=2026-12-16
 """
 
 import argparse
@@ -553,6 +590,102 @@ def _create(args, notes_dir, notes_filename, gh, drake):
     notes_filename.write_text(content, encoding="utf-8")
 
 
+def _check(notes_dir, notes_filename):
+    """The --action=check action. Returns a process exit code."""
+    text = notes_filename.read_text(encoding="utf-8")
+    template = (notes_dir / "template.txt").read_text(encoding="utf-8")
+    errors, warnings, report = relnotes_text.check(text, template)
+    for x in errors:
+        print(f"ERROR: {x}")
+    for x in warnings:
+        print(f"WARNING: {x}")
+    print("\n".join(report))
+    print("FAILED" if errors else "OK")
+    return 1 if errors else 0
+
+
+def _finalize(notes_dir, notes_filename, release_date):
+    """The --action=finalize action. Returns a process exit code."""
+    text = notes_filename.read_text(encoding="utf-8")
+    try:
+        text = relnotes_text.finalize(text, release_date)
+    except ValueError as e:
+        print(f"ERROR: {e}")
+        return 1
+    notes_filename.write_text(text, encoding="utf-8")
+    return _check(notes_dir, notes_filename)
+
+
+def _audit(notes_filename, drake, max_num_commits):
+    """The --action=audit action. Returns a process exit code."""
+    lines = notes_filename.read_text(encoding="utf-8").splitlines()
+    oldest, newest, _ = _read_commit_range(lines)
+    marker_problems = []
+    none_public = []
+    needle = "release notes: "
+    count = 0
+    for commit in drake.commits(sha=newest):
+        if commit.sha == oldest:
+            break
+        count += 1
+        if count > max_num_commits:
+            raise RuntimeError("Reached max_num_commits")
+        if len(commit.parents) > 1:
+            continue
+        subject = commit.message.splitlines()[0]
+        pr_num = _pr_num_from_subject(subject)
+        if pr_num is None:
+            continue
+        time.sleep(0.2)  # Try not to hit GitHub API rate limits.
+        labels = {
+            x["name"][len(needle) :]
+            for x in drake.pull_request(int(pr_num)).labels
+            if x["name"].startswith(needle)
+        }
+        comparison = drake.compare_commits(
+            base=commit.parents[0].get("sha"), head=commit.sha
+        )
+        files = [x.get("filename") for x in comparison.files]
+        diff = "\n".join(
+            x.get("patch", "") or ""
+            for x in comparison.files
+            if "/test/" not in x.get("filename")
+            and not x.get("filename").startswith("doc/_release-notes/")
+        )
+        added, removed = relnotes_text.deprecation_markers(diff)
+        if added and "newly deprecated" not in labels:
+            marker_problems.append(
+                f"#{pr_num} adds deprecation markers but lacks 'newly "
+                f"deprecated' ({subject})\n      e.g. {added[0][:100]}"
+            )
+        if removed and not added and "removal of deprecated" not in labels:
+            marker_problems.append(
+                f"#{pr_num} removes deprecation markers but lacks 'removal "
+                f"of deprecated' ({subject})\n      e.g. {removed[0][:100]}"
+            )
+        if "newly deprecated" in labels and not added:
+            marker_problems.append(
+                f"#{pr_num} is labeled 'newly deprecated' but adds no "
+                f"deprecation markers ({subject})"
+            )
+        if labels == {"none"}:
+            public = [f for f in files if relnotes_text.is_public_api_file(f)]
+            if public:
+                none_public.append(
+                    f"#{pr_num} ({subject})\n      "
+                    + ", ".join(public[:6])
+                    + (" ..." if len(public) > 6 else "")
+                )
+    else:
+        raise RuntimeError(f"Did not reach oldest_commit {oldest}")
+    print("== Deprecation markers vs. labels (review each):")
+    print("\n".join(f"  {x}" for x in marker_problems) or "  none")
+    print()
+    print("== 'release notes: none' PRs touching public API files (review):")
+    print("\n".join(f"  {x}" for x in none_public) or "  none")
+    return 0
+
+
 def _login(parser, token_file):
     """Returns (gh, drake) or exits with a helpful message."""
     path = os.path.expanduser(token_file)
@@ -587,7 +720,7 @@ def main():
     parser.add_argument(
         "--action",
         type=str,
-        choices=["initial", "create", "update"],
+        choices=["initial", "create", "update", "check", "finalize", "audit"],
         required=True,
         help="What to do; see the actions described above",
     )
@@ -620,6 +753,11 @@ def main():
         default="~/.config/readonly_github_api_token.txt",
         help="Uses an API token read from this filename (default: %(default)s)",
     )
+    parser.add_argument(
+        "--release_date",
+        type=str,
+        help="The release date (YYYY-MM-DD); required by --action=finalize",
+    )
     parser.add_argument("--verbose", action="store_true", default=False)
     args = parser.parse_args()
     if args.verbose:
@@ -647,6 +785,14 @@ def main():
         parser.error("Could not find release_notes directory")
     notes_filename = notes_dir / f"{args.version}.md"
 
+    # Offline actions.
+    if args.action == "check":
+        sys.exit(_check(notes_dir, notes_filename))
+    if args.action == "finalize":
+        if not args.release_date:
+            parser.error("--action=finalize requires --release_date")
+        sys.exit(_finalize(notes_dir, notes_filename, args.release_date))
+
     # Authenticate to GitHub.
     gh, drake = _login(parser, args.token_file)
 
@@ -659,9 +805,11 @@ def main():
         _create(args, notes_dir, notes_filename, gh, drake)
         if args.action == "initial":
             _update(args, notes_filename, gh, drake, args.target_commit)
-    else:
-        assert args.action == "update"
+    elif args.action == "update":
         _update(args, notes_filename, gh, drake, args.target_commit)
+    else:
+        assert args.action == "audit"
+        sys.exit(_audit(notes_filename, drake, args.max_num_commits))
 
 
 if __name__ == "__main__":
