@@ -110,8 +110,7 @@ the main body of the document:
   (see the boilerplate wording below); review it rather than rewriting it.
   * Many dependency updates also change some Drake code to keep up with the
     dependency. The tool ignores the changes it can tell are not
-    user-visible (tests, ``*_internal.h`` headers, ``internal/`` directories,
-    implementation ``.cc`` files, build configuration), so most dependency
+    user-visible (tests, internals, etc.), so most dependency
     updates produce only their Build dependencies line. Only when a
     dependency update also changes something that might be public (a public
     header or the Python bindings) does it add a ``[DEP-CHECK]`` item to that
@@ -165,53 +164,49 @@ the main body of the document:
 
 ## Cutting the release
 
-1. Find the git sha of the most recent nightly build:
-   1. Make sure <https://drake-jenkins.csail.mit.edu/view/Nightly%20Production/>
-      has nothing still running; if something is running, wait until it finishes.
-   2. Make sure <https://drake-jenkins.csail.mit.edu/view/Production/> is clean.
-      If not, then wait until tomorrow to try again.
-   3. Open <https://github.com/RobotLocomotion/drake/commits/nightly-release/>;
-      the top (newest) commit will be the git sha for this release.
-   4. Run ``bazel run //tools/release_engineering:stage_release -- --version
-      1.N.0``. It checks the items above (and that the sha matches the
-      ``newest_commit`` in the release notes, that nothing for this version is
-      already staged, and that the Staging view has the expected jobs), then
-      prints the sha and the command to launch each staging build. Fix any
-      problems it reports before continuing.
-      <!-- TODO(SeanCurtis-TRI): For now, stage_release only prints its plan;
-      the staging builds are launched by hand in step 2 (in the Jenkins web
-      UI, or with the curl commands it prints). Once we have a safe way to
-      test it end to end, stage_release will launch the staging builds
-      itself, and step 2 will collapse into running it. -->
-2. Launch the staging builds for that git commit sha:
-   1. Open the following Jenkins jobs (e.g., each in its own
-      new window, so you can copy-and-paste sha1 and version easily):
-      - [Linux x86_64 Wheel Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/linux-noble-unprovisioned-gcc-wheel-staging-release/)
-      - [Linux arm64 Wheel Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/linux-arm64-noble-unprovisioned-gcc-wheel-staging-release/)
-      - [macOS arm64 Wheel Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/mac-tahoe-clang-wheel-staging-release/)
-      - [Noble x86_64 Packaging Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/linux-noble-unprovisioned-gcc-cmake-staging-packaging/)
-      - [Noble arm64 Packaging Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/linux-arm64-noble-unprovisioned-gcc-cmake-staging-packaging/)
-      - [Resolute x86_64-v3 Packaging Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/linux-resolute-unprovisioned-gcc-cmake-staging-packaging/)
-      - [Resolute x86_64 Packaging Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/linux-amd64v1-resolute-unprovisioned-gcc-cmake-staging-packaging/)
-      - [Resolute arm64 Packaging Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/linux-arm64-resolute-unprovisioned-gcc-cmake-staging-packaging/)
-      - [macOS arm64 Packaging Staging](https://drake-jenkins.csail.mit.edu/view/Staging/job/mac-tahoe-clang-cmake-staging-packaging/)
-   2. In the upper right, click "sign in" (unless you're already signed in). This
-      will use your GitHub credentials.
-   3. Click "Build with Parameters".
-   4. Change "sha1" to the full **git sha** corresponding to
-      ``v1.N.0`` and "release_version" to ``1.N.0`` (no "v").
+1. Find the git sha of the most recent nightly build, and check that it's a
+   good time to release, by running ``bazel run
+   //tools/release_engineering:stage_release -- --version 1.N.0``. It
+   checks:
+   1. that <https://drake-jenkins.csail.mit.edu/view/Nightly%20Production/>
+      has nothing still running (if something is running, wait until it
+      finishes);
+   2. that <https://drake-jenkins.csail.mit.edu/view/Production/> is clean
+      (if not, then wait until tomorrow to try again);
+   3. that the sha is the top (newest) commit of
+      <https://github.com/RobotLocomotion/drake/commits/nightly-release/>,
+      and matches the ``newest_commit`` in the release notes;
+   4. that nothing for this version is already staged, that the Staging
+      view has the expected jobs and none is running, and that you have a
+      Jenkins API token (see below).
+   It prints the sha and the staging builds it would start. Fix any
+   problems it reports before continuing.
+2. Launch the staging builds for that git commit sha, by running it again
+   with ``--execute=1.N.0 --wait`` (the version, repeated as a deliberate
+   confirmation; no "v").
+   1. It starts each staging build, confirms that each received the right
+      sha and version, and prints their URLs. If any build fails to start
+      correctly, it stops the ones it started.
+   2. With ``--wait``, it then waits for all of them (each build takes
+      around an hour, give or take), reports the results, and checks that
+      every binary is staged. To re-run only builds that failed, add
+      ``--jobs=<job>[,<job>...]``.
+   3. It's OK to work on release notes finishing touches in the meantime,
+      but do not merge the release notes nor tag the release until all of
+      the staging builds have succeeded.
+   4. Launching requires a Jenkins API token (also used by
+      ``run_release_job`` in later steps): in Jenkins, click your user
+      name, then "Security", then "Add new token", and save it as one line
+      ``<github-username>:<token>`` in
+      ``~/.config/drake_jenkins_api_token.txt`` (``chmod 600``).
+   5. If you need to launch the builds by hand instead, open each staging
+      job listed by ``stage_release`` (in the
+      [Staging](https://drake-jenkins.csail.mit.edu/view/Staging/) view),
+      sign in (upper right; this uses your GitHub credentials), click "Build
+      with Parameters", set "sha1" to the full **git sha** and
+      "release_version" to ``1.N.0`` (no "v"), and click "Build".
       - If you mistakenly provide the "v" in "release_version", your build will
         appear to work, but actually fail 5-6 minutes later.
-   5. Click "Build"; each build will take around an hour, give or take.
-      * Alternatively, launch them with the ``curl`` commands printed by
-        ``stage_release`` (each should answer ``HTTP 201``). That requires a
-        Jenkins API token: in Jenkins, click your user name, then "Security",
-        then "Add new token", and save it as one line
-        ``<github-username>:<token>`` in
-        ``~/.config/drake_jenkins_api_token.txt`` (``chmod 600``).
-   6. Wait for all staging jobs to succeed.  It's OK to work on release notes
-      finishing touches in the meantime, but do not merge the release notes nor
-      tag the release until all of the above-listed builds have succeeded.
 3. Update the release notes to have the ``YYYY-MM-DD`` we choose, by running
    ``relnotes --action=finalize --version=v1.N.0 --release_date=YYYY-MM-DD``.
    1. This sets both the ``released:`` date and the dummy date 2099-12-31.
@@ -238,8 +233,12 @@ the main body of the document:
         checks that they are exactly the expected set.
 6. Merge the release notes PR.
    1. Take care when squashing not to accept github's auto-generated commit message if it is not appropriate.
-   2. After merge, go to <https://drake-jenkins.csail.mit.edu/view/Documentation/job/linux-noble-unprovisioned-gcc-bazel-nightly-documentation/> and push "Build now".
-      * If you don't have "Build now" click "Sign in" first in upper right.
+   2. After merge, start the documentation build: ``bazel run
+      //tools/release_engineering:run_release_job -- --job documentation
+      --execute=documentation --wait`` (run it first without ``--execute``
+      to check). It waits for the build and reports its result.
+      * To do it by hand instead, go to <https://drake-jenkins.csail.mit.edu/view/Documentation/job/linux-noble-unprovisioned-gcc-bazel-nightly-documentation/> and push "Build now".
+        If you don't have "Build now" click "Sign in" first in upper right.
 7. Open <https://github.com/RobotLocomotion/drake/releases> and choose "Draft
    a new release".  Note that this page has neither history nor undo.  Be
    slow and careful!
@@ -274,9 +273,12 @@ the main body of the document:
    1. Check that the link to drake.mit.edu docs from the GitHub release draft
       page actually works.
    2. Click "Publish release".
-   3. Mirror release artifacts to S3 by launching the
-      [Mirror to S3](https://drake-jenkins.csail.mit.edu/view/Continuous%20Production/job/linux-noble-unprovisioned-gcc-bazel-continuous-mirror-to-s3)
-      job from Jenkins.
+   3. Mirror release artifacts to S3: ``bazel run
+      //tools/release_engineering:run_release_job -- --job mirror_to_s3
+      --execute=mirror_to_s3 --wait``.
+      * To do it by hand instead, launch the
+        [Mirror to S3](https://drake-jenkins.csail.mit.edu/view/Continuous%20Production/job/linux-noble-unprovisioned-gcc-bazel-continuous-mirror-to-s3)
+        job from Jenkins.
    4. Once the mirror job is done, run ``bazel run
       //tools/release_engineering:verify_release -- --version 1.N.0``. It
       checks the GitHub release attachments, the S3 mirror, and apt (and

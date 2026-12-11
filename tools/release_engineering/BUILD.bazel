@@ -66,13 +66,42 @@ drake_py_binary(
     deps = [":release_info"],
 )
 
-# Prints (does not execute) the plan for the release staging builds, after
-# checking the sha, the notes, Jenkins health, and already-staged files.
-# N.B. Since this queries servers, this is not put under test.
+# Launching and monitoring the staging builds on Jenkins; unit tested
+# against a fake Jenkins.
+drake_py_library(
+    name = "release_staging",
+    srcs = ["release_staging.py"],
+    deps = [":module_py"],
+)
+
+drake_py_unittest(
+    name = "release_staging_test",
+    deps = [":release_staging"],
+)
+
+# Checks the sha, the notes, Jenkins health, and already-staged files, then
+# (with --execute) launches the release staging builds.
+# N.B. Since this queries servers, this is not put under test; its launch
+# logic is tested via release_staging_test.
 drake_py_binary(
     name = "stage_release",
     srcs = ["stage_release.py"],
-    deps = [":release_info"],
+    deps = [
+        ":release_info",
+        ":release_staging",
+    ],
+)
+
+# Starts the release's parameterless Jenkins jobs (docs build, mirror to S3).
+# N.B. Since this talks to Jenkins, this is not put under test; its launch
+# logic is tested via release_staging_test.
+drake_py_binary(
+    name = "run_release_job",
+    srcs = ["run_release_job.py"],
+    deps = [
+        ":release_info",
+        ":release_staging",
+    ],
 )
 
 # Verifies a published release on GitHub, the S3 mirror, PyPI, and apt.

@@ -1,29 +1,43 @@
-"""Plans the "Cutting the release" staging builds (release playbook steps 1, 2,
-and the start of 5), checking everything that can be checked first.
+"""Launches the release staging builds ("Cutting the release" steps 1, 2, and
+the start of 5), after checking everything that can be checked first.
 
-This version only PRINTS the plan; it never starts a Jenkins job. It:
+Without --execute it only checks and prints the plan. It:
 
 - validates the version (with or without a leading "v");
 - finds the release sha (default: the tip of the `nightly-release` branch)
   and checks it matches the release notes' `newest_commit`;
-- checks Jenkins health (Nightly Production idle, Production clean) and that
-  the Staging view has exactly the expected jobs;
-- warns if binaries for this version are already staged (re-staging the same
-  version can be served stale by the CDN for up to a day);
-- prints the exact command that would start each staging job, and what to
-  run afterwards.
+- checks Jenkins health (Nightly Production idle, Production clean), that
+  the Staging view has exactly the expected jobs, and that none is running;
+- checks that binaries for this version are not already staged (re-staging
+  the same version can be served stale by the CDN for up to a day);
+- checks that the Jenkins API token file exists;
+- prints the plan.
+
+With --execute=M.m.p (the version, repeated as a deliberate confirmation),
+and only if the checks found no problems, it also starts each staging job,
+confirms through the Jenkins API that each build received exactly the
+intended sha1 and release_version, and prints the build URLs. If any job
+fails to start correctly, it stops the builds it already started. With
+--wait, it then waits for all of the builds (about 70 minutes), reports
+their results, and checks that every binary is staged.
 
 Usage:
 
   bazel run //tools/release_engineering:stage_release -- --version 1.2.0
+  bazel run //tools/release_engineering:stage_release -- --version 1.2.0 \
+      --execute=1.2.0 --wait
 
-Starting the jobs requires a Jenkins API token (Jenkins: your user ->
-Security -> Add new token) saved as one line "<user>:<token>" in
-~/.config/drake_jenkins_api_token.txt (chmod 600).
+Use --jobs=<job>[,<job>...] to act on only some of the staging jobs (e.g.,
+to re-run one that failed). With --jobs, binaries already staged by the
+other jobs are reported but do not block.
+
+Starting jobs requires a Jenkins API token (Jenkins: your user -> Security
+-> Add new token) saved as one line "<user>:<token>" in
+~/.config/drake_jenkins_api_token.txt (chmod 600). The token is never
+printed.
 """
 
 import argparse
-import json
 import os
 from pathlib import Path
 import re
@@ -33,16 +47,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from tools.release_engineering import release_info
+from tools.release_engineering import release_info, release_staging
 
 _TOKEN_FILE = "~/.config/drake_jenkins_api_token.txt"
-
-
-def _get_json(path):
-    # Quote the path but keep Jenkins' tree syntax ([], commas) intact.
-    url = f"{release_info.JENKINS_URL}/{path}"
-    with urllib.request.urlopen(url, timeout=30) as f:
-        return json.load(f)
 
 
 def _url_exists(url):
@@ -80,11 +87,19 @@ def _notes_newest_commit(version):
     return (match.group(1) if match else None), notes
 
 
-def _view_jobs(view):
-    data = _get_json(
+def _view_jobs(jenkins, view):
+    data = jenkins.get_json(
         f"view/{urllib.parse.quote(view)}/api/json?tree=jobs[name,color]"
     )
     return {x["name"]: x["color"] for x in data["jobs"]}
+
+
+def _staged(bare):
+    return [
+        x
+        for x in release_info.binary_filenames(bare)
+        if _url_exists(f"{release_info.STAGING_BASE_URL}/{x}")
+    ]
 
 
 def main():
@@ -98,13 +113,45 @@ def main():
         "--sha",
         help="The release sha (default: tip of nightly-release)",
     )
+    parser.add_argument(
+        "--execute",
+        metavar="VERSION",
+        help="Actually start the staging builds; must repeat --version",
+    )
+    parser.add_argument(
+        "--wait",
+        action="store_true",
+        help="With --execute, wait for the builds and check the results",
+    )
+    parser.add_argument(
+        "--jobs",
+        help="Comma-separated subset of the staging jobs (default: all)",
+    )
     args = parser.parse_args()
 
-    problems = []
     try:
         version, bare = release_info.parse_version(args.version)
     except release_info.VersionError as e:
         parser.error(str(e))
+    if args.execute is not None:
+        try:
+            confirmed = release_info.parse_version(args.execute)
+        except release_info.VersionError as e:
+            parser.error(f"--execute: {e}")
+        if confirmed != (version, bare):
+            parser.error("--execute must repeat the same version as --version")
+    if args.wait and args.execute is None:
+        parser.error("--wait requires --execute")
+    jobs = release_info.STAGING_JOBS
+    if args.jobs:
+        jobs = [x.strip() for x in args.jobs.split(",") if x.strip()]
+        unknown = sorted(set(jobs) - set(release_info.STAGING_JOBS))
+        if unknown:
+            parser.error(f"Unknown staging jobs: {unknown}")
+    subset = sorted(jobs) != sorted(release_info.STAGING_JOBS)
+
+    problems = []
+    anonymous = release_staging.Jenkins(release_info.JENKINS_URL)
 
     # The sha.
     nightly = _nightly_release_sha()
@@ -130,19 +177,21 @@ def main():
     # Jenkins health.
     print()
     for view in ("Nightly Production", "Production"):
-        jobs = _view_jobs(view)
-        running = sorted(k for k, v in jobs.items() if v.endswith("_anime"))
+        view_jobs = _view_jobs(anonymous, view)
+        running = sorted(
+            k for k, v in view_jobs.items() if v.endswith("_anime")
+        )
         failing = sorted(
             k
-            for k, v in jobs.items()
+            for k, v in view_jobs.items()
             if v.split("_")[0] not in ("blue", "notbuilt", "disabled")
         )
         print(
-            f"{view}: {len(jobs)} jobs, {len(running)} running, "
+            f"{view}: {len(view_jobs)} jobs, {len(running)} running, "
             f"{len(failing)} not green"
         )
         for k in failing:
-            print(f"    not green: {k} ({jobs[k]})")
+            print(f"    not green: {k} ({view_jobs[k]})")
         if view == "Nightly Production" and running:
             problems.append(
                 "Nightly Production is still running; wait for it to finish."
@@ -151,7 +200,7 @@ def main():
             problems.append(
                 f"{view} is not clean; per the playbook, try again tomorrow."
             )
-    staging = _view_jobs("Staging")
+    staging = _view_jobs(anonymous, "Staging")
     if sorted(staging) != sorted(release_info.STAGING_JOBS):
         problems.append(
             "The Staging view's jobs differ from release_info.STAGING_JOBS: "
@@ -159,57 +208,112 @@ def main():
             f", expected-only "
             f"{sorted(set(release_info.STAGING_JOBS) - set(staging))}"
         )
-    building = sorted(k for k, v in staging.items() if v.endswith("_anime"))
+    building = sorted(
+        k for k, v in staging.items() if v.endswith("_anime") and k in jobs
+    )
     if building:
         problems.append(f"Staging jobs already running: {building}")
 
     # Already staged?
-    staged = [
-        x
-        for x in release_info.binary_filenames(bare)
-        if _url_exists(f"{release_info.STAGING_BASE_URL}/{x}")
-    ]
+    staged = _staged(bare)
     if staged:
-        problems.append(
+        message = (
             f"{len(staged)} binaries for {version} are already staged; "
             "re-staging the same version can be served stale by the CDN "
             "for up to 24 hours."
         )
+        if subset:
+            print(f"Note: {message} (Not blocking, since --jobs was given.)")
+        else:
+            problems.append(message)
 
-    # Token presence (never print its contents).
-    token_path = os.path.expanduser(_TOKEN_FILE)
-    if not os.path.exists(token_path):
-        problems.append(f"No Jenkins API token at {_TOKEN_FILE}.")
+    # Token (never print its contents).
+    credentials = release_staging.read_credentials(
+        os.path.expanduser(_TOKEN_FILE)
+    )
+    if credentials is None:
+        problems.append(
+            f"No usable Jenkins API token (one line '<user>:<token>') at "
+            f"{_TOKEN_FILE}."
+        )
 
     # The plan.
     print()
-    print("Plan (NOT executed; this version only prints it):")
-    for job in release_info.STAGING_JOBS:
-        print(
-            f'  curl -s -X POST --user "$(cat {_TOKEN_FILE})" '
-            f"{release_info.JENKINS_URL}/job/{job}/buildWithParameters "
-            f"--data-urlencode sha1={sha} "
-            f"--data-urlencode release_version={bare}"
-        )
-    print()
-    print("Each should answer HTTP 201. The builds take about 70 minutes.")
-    print("Then check, and finally download, with:")
     print(
-        "  bazel run //tools/release_engineering:download_release_candidate "
-        f"-- --version {version} --check_only"
+        "Plan: start these staging builds with "
+        f"sha1={sha} release_version={bare}:"
     )
-    print(
-        "  bazel run //tools/release_engineering:download_release_candidate "
-        f"-- --version {version}"
-    )
-
+    for job in jobs:
+        print(f"  {release_info.JENKINS_URL}/job/{job}/")
     print()
     if problems:
         print("PROBLEMS:")
         for p in problems:
             print(f"  - {p}")
+        if args.execute is not None:
+            print("Not starting anything.")
         sys.exit(1)
     print("No problems found.")
+    if args.execute is None:
+        print(
+            f"To start the builds, re-run with --execute={bare} (and --wait "
+            "to wait for them)."
+        )
+        return
+
+    # Execute.
+    print()
+    print("Starting the staging builds:")
+    jenkins = release_staging.Jenkins(
+        release_info.JENKINS_URL, credentials=credentials
+    )
+    try:
+        builds = release_staging.launch(jenkins, jobs, sha, bare)
+    except release_staging.LaunchError as e:
+        print(f"ERROR: {e}")
+        sys.exit(1)
+    for job, number in builds:
+        print(
+            "  "
+            + release_staging.build_url(release_info.JENKINS_URL, job, number)
+        )
+    if not args.wait:
+        print("The builds take about 70 minutes. Afterwards, run:")
+        print(
+            "  bazel run "
+            "//tools/release_engineering:download_release_candidate "
+            f"-- --version {version} --check_only"
+        )
+        return
+
+    print()
+    print("Waiting for the builds (about 70 minutes):")
+    results = release_staging.wait_all(jenkins, builds)
+    failed = sorted(
+        f"{job} #{number}: {result}"
+        for (job, number), result in results.items()
+        if result != "SUCCESS"
+    )
+    if failed:
+        print("FAILED builds:")
+        for x in failed:
+            print(f"  - {x}")
+        print("Re-run just those with --jobs=<job>[,<job>...].")
+        sys.exit(1)
+    print("All builds succeeded.")
+    if subset:
+        return
+    missing = sorted(
+        set(release_info.binary_filenames(bare)) - set(_staged(bare))
+    )
+    if missing:
+        print(f"ERROR: builds succeeded, but these are not staged: {missing}")
+        sys.exit(1)
+    print("Every binary is staged. Next, download them with:")
+    print(
+        "  bazel run //tools/release_engineering:download_release_candidate "
+        f"-- --version {version}"
+    )
 
 
 if __name__ == "__main__":
