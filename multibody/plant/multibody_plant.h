@@ -5113,25 +5113,29 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// `Dᵢ(J𝑠_V_ABp_E)`, a `6 x n` matrix with the same rows and columns as
   /// `J𝑠_V_ABp_E`. The result depends on q and the model parameters in the
   /// context (e.g., a FixedOffsetFrame's pose), but not on its speeds 𝑠.
+  /// @param[out] Js_V_ABp_E (Optional) If not nullptr, on output the `6 x n`
+  /// matrix J𝑠_V_ABp_E that CalcJacobianSpatialVelocity() returns for the same
+  /// arguments, at less cost than a separate call.
   /// @see See @ref Jacobian_functions "Jacobian functions" for related
   /// functions.
   /// @throws std::exception if `HJs_V_ABp_E` is nullptr.
+  /// @throws std::exception if `Js_V_ABp_E` is not nullptr and is not of size
+  /// `6 x n`.
   /// @throws std::exception if `with_respect_to` is JacobianWrtVariable::kQDot
   /// and a joint with q̇ ≠ v (e.g., a floating or ball joint) is on the
   /// kinematic path between frame_A and frame_B (not yet supported).
   /// @note At a break in a CurvilinearJoint's path, where the curvature can
   /// jump, the derivative is one-sided (from the right).
-  void CalcHessianSpatialVelocity(const systems::Context<T>& context,
-                                  JacobianWrtVariable with_respect_to,
-                                  const Frame<T>& frame_B,
-                                  const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
-                                  const Frame<T>& frame_A,
-                                  const Frame<T>& frame_E,
-                                  std::vector<Matrix6X<T>>* HJs_V_ABp_E) const {
+  void CalcHessianSpatialVelocity(
+      const systems::Context<T>& context, JacobianWrtVariable with_respect_to,
+      const Frame<T>& frame_B, const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
+      const Frame<T>& frame_A, const Frame<T>& frame_E,
+      std::vector<Matrix6X<T>>* HJs_V_ABp_E,
+      EigenPtr<MatrixX<T>> Js_V_ABp_E = nullptr) const {
     this->ValidateContext(context);
-    internal_tree().CalcHessianSpatialVelocity(context, with_respect_to,
-                                               frame_B, p_BoBp_B, frame_A,
-                                               frame_E, HJs_V_ABp_E);
+    internal_tree().CalcHessianSpatialVelocity(
+        context, with_respect_to, frame_B, p_BoBp_B, frame_A, frame_E,
+        HJs_V_ABp_E, Js_V_ABp_E);
   }
 
   /// (Advanced) Computes τ = Jᵀ⋅F, the transpose-times-vector product of the

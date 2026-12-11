@@ -1487,6 +1487,29 @@ class TestPlant(unittest.TestCase):
             )
             self.assert_sane(Hs_V_ABp_E)
             self.assertEqual(Hs_V_ABp_E.shape, (nw, 6, nw))
+            Hs_V_ABp_E_with_J, Js_V_ABp_E = plant.CalcHessianSpatialVelocity(
+                context=context,
+                with_respect_to=wrt,
+                frame_B=plant.GetFrameByName("lower_link"),
+                p_BoBp_B=np.zeros(3),
+                frame_A=base_frame,
+                frame_E=world_frame,
+                return_jacobian=True,
+            )
+            numpy_compare.assert_equal(Hs_V_ABp_E_with_J, Hs_V_ABp_E)
+            Js_V_ABp_E_expected = plant.CalcJacobianSpatialVelocity(
+                context=context,
+                with_respect_to=wrt,
+                frame_B=plant.GetFrameByName("lower_link"),
+                p_BoBp_B=np.zeros(3),
+                frame_A=base_frame,
+                frame_E=world_frame,
+            )
+            numpy_compare.assert_float_allclose(
+                Js_V_ABp_E,
+                numpy_compare.to_float(Js_V_ABp_E_expected),
+                atol=1e-14,
+            )
             Js_w_AB_E = plant.CalcJacobianAngularVelocity(
                 context=context,
                 with_respect_to=wrt,

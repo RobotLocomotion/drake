@@ -3604,10 +3604,15 @@ void MultibodyTree<T>::CalcHessianSpatialVelocity(
     const systems::Context<T>& context,
     const JacobianWrtVariable with_respect_to, const Frame<T>& frame_B,
     const Eigen::Ref<const Vector3<T>>& p_BP, const Frame<T>& frame_A,
-    const Frame<T>& frame_E, std::vector<Matrix6X<T>>* Hs_V_ABp_E) const {
+    const Frame<T>& frame_E, std::vector<Matrix6X<T>>* Hs_V_ABp_E,
+    EigenPtr<MatrixX<T>> Js_V_ABp_E) const {
   DRAKE_THROW_UNLESS(Hs_V_ABp_E != nullptr);
   const bool is_wrt_qdot = (with_respect_to == JacobianWrtVariable::kQDot);
   const int n = is_wrt_qdot ? num_positions() : num_velocities();
+  if (Js_V_ABp_E != nullptr) {
+    DRAKE_THROW_UNLESS(Js_V_ABp_E->rows() == 6);
+    DRAKE_THROW_UNLESS(Js_V_ABp_E->cols() == n);
+  }
 
   // Paths from World (level 0) to the bodies of B, A and E. Only mobilities on
   // these paths have nonzero slices, and J𝑠_V_ABp has nonzero columns only
@@ -3736,6 +3741,14 @@ void MultibodyTree<T>::CalcHessianSpatialVelocity(
       }
     }
   };
+
+  // J𝑠_V_ABp_E = J𝑠_V_WBp_E − J𝑠_V_WAp_E; columns on both paths cancel.
+  if (Js_V_ABp_E != nullptr) {
+    Js_V_ABp_E->setZero();
+    for_each_column([&](const int j, const double sign) {
+      Js_V_ABp_E->col(j) = sign * Js_V_WP_E.col(j);
+    });
+  }
 
   // Accumulates sign ⋅ Dₘ(J.col(j)) into slice m, column j, for the
   // mobilities m of the node at level_m on `path` and the columns j of that
