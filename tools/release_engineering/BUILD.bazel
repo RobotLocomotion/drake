@@ -47,10 +47,23 @@ drake_py_binary(
     ],
 )
 
+# Shared facts about release artifacts and CI jobs; unit tested.
+drake_py_library(
+    name = "release_info",
+    srcs = ["release_info.py"],
+    deps = [":module_py"],
+)
+
+drake_py_unittest(
+    name = "release_info_test",
+    deps = [":release_info"],
+)
+
 # N.B. Since this downloads files, this is not put under test.
 drake_py_binary(
     name = "download_release_candidate",
     srcs = ["download_release_candidate.py"],
+    deps = [":release_info"],
 )
 
 # Convert drake .tar.gz archives into .deb archives.

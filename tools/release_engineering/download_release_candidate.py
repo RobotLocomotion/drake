@@ -12,7 +12,15 @@ Use bazel to build the tool.
 Here's an example of how download the release artifacts:
 
   bazel run //tools/release_engineering:download_release_candidate -- \
-      --version vX.Y.Z
+      --version X.Y.Z
+
+The version may be given with or without a leading "v".
+
+To only check whether all of the staged binaries exist yet (no downloads, no
+temporary directory), add --check_only.
+
+When finished, the tool lists every file to attach to the GitHub release and
+checks that the count matches what we expect.
 """
 
 # TODO(jwnimmer-tri) Rename this tool to something more general, like
@@ -28,6 +36,8 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+
+from tools.release_engineering import release_info
 
 
 class UserError(RuntimeError):
@@ -121,34 +131,14 @@ def _check_urls(*, urls):
         raise UserError(error_message.getvalue())
 
 
-def _download_binaries(*, version):
+def _download_binaries(*, version, check_only=False):
     """Downloads the binaries as specified, and returns a list of (relative)
-    paths.
+    paths. With check_only, only checks that they all exist.
 
-    The `version` is a string like "vM.m.p", or None.
+    The `version` is a string like "vM.m.p".
     """
-    # This is a partial inventory of our binary releases (tgz and wheel only).
-    # The apt release is handled separately.
     binaries = {
-        "https://drake-packages.csail.mit.edu/drake/staging": [
-            # Wheel filenames.
-            f"drake-{version[1:]}-cp312-abi3-manylinux_2_34_x86_64.whl",
-            f"drake-{version[1:]}-cp312-abi3-manylinux_2_34_aarch64.whl",
-            f"drake-{version[1:]}-cp312-abi3-macosx_26_0_arm64.whl",
-            # Deb filenames.
-            f"drake-dev_{version[1:]}-1_amd64-noble.deb",
-            f"drake-dev_{version[1:]}-1_arm64-noble.deb",
-            f"drake-dev_{version[1:]}-1_amd64-resolute.deb",
-            f"drake-dev_{version[1:]}-1_amd64v3-resolute.deb",
-            f"drake-dev_{version[1:]}-1_arm64-resolute.deb",
-            # Tarball filenames.
-            f"drake-{version[1:]}-noble.tar.gz",
-            f"drake-{version[1:]}-noble-arm64.tar.gz",
-            f"drake-{version[1:]}-resolute-amd64.tar.gz",
-            f"drake-{version[1:]}-resolute-amd64v3.tar.gz",
-            f"drake-{version[1:]}-resolute-arm64.tar.gz",
-            f"drake-{version[1:]}-mac-arm64.tar.gz",
-        ],
+        release_info.STAGING_BASE_URL: release_info.binary_filenames(version),
     }
 
     # Build a list of flat URLs and a list of (base_url, filename) pairs.
@@ -161,6 +151,8 @@ def _download_binaries(*, version):
 
     # Make sure all can be downloaded (fail-fast).
     _check_urls(urls=download_urls)
+    if check_only:
+        return [filename for _, filename in base_url_filename_pairs]
 
     # Download.
     result = []
@@ -252,10 +244,36 @@ def _create_tar_gz(*, git_sha, tmp_dir: str, version: str):
     )
 
 
-def _download_version(*, version):
+def _list_uploads(*, tmp_dir, version):
+    """Prints the files to attach to the GitHub release and checks that they
+    are exactly the expected set."""
+    expected = release_info.release_upload_filenames(version)
+    actual = sorted(
+        x for x in os.listdir(tmp_dir) if os.path.isfile(f"{tmp_dir}/{x}")
+    )
+    print(f"Files to attach to the GitHub release ({len(actual)}):")
+    for x in actual:
+        print(f"  {x}")
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    if missing or extra:
+        raise UserError(
+            f"Expected {len(expected)} files.\n"
+            f"Missing: {missing}\nUnexpected: {extra}"
+        )
+    print(f"That is the expected {len(expected)} files.")
+
+
+def _download_version(*, version, check_only=False):
     """Implements the --version (download) command line action."""
-    if version[0] != "v":
-        raise UserError(f"Bad version format: {version}")
+    try:
+        version, _ = release_info.parse_version(version)
+    except release_info.VersionError as e:
+        raise UserError(str(e))
+    if check_only:
+        names = _download_binaries(version=version, check_only=True)
+        print(f"All {len(names)} staged binaries for {version} are present.")
+        return
     tmp_dir = f"/tmp/drake-release/{version}"
     if os.path.isdir(tmp_dir):
         raise UserError(
@@ -281,6 +299,8 @@ def _download_version(*, version):
     )
     print("The source archive was created successfully.")
 
+    _list_uploads(tmp_dir=tmp_dir, version=version)
+
     print()
     print(
         f"Ready! Please continue with the release playbook. The files "
@@ -300,11 +320,16 @@ def main():
         "--version",
         type=str,
         required=True,
-        help="Download artifacts for the vX.Y.Z release.",
+        help="Download artifacts for the X.Y.Z release ('v' optional).",
+    )
+    parser.add_argument(
+        "--check_only",
+        action="store_true",
+        help="Only check that all staged binaries exist; download nothing.",
     )
     args = parser.parse_args()
 
-    _download_version(version=args.version)
+    _download_version(version=args.version, check_only=args.check_only)
 
 
 if __name__ == "__main__":
