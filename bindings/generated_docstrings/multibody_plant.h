@@ -3946,11 +3946,20 @@ Parameter ``HJs_V_ABp_E``:
     parameters in the context (e.g., a FixedOffsetFrame's pose), but
     not on its speeds 𝑠.
 
+Parameter ``Js_V_ABp_E``:
+    (Optional) If not nullptr, on output the ``6 x n`` matrix
+    J𝑠_V_ABp_E that CalcJacobianSpatialVelocity() returns for the same
+    arguments, at less cost than a separate call.
+
 See also:
     See Jacobian_functions "Jacobian functions" for related functions.
 
 Raises:
     RuntimeError if ``HJs_V_ABp_E`` is nullptr.
+
+Raises:
+    RuntimeError if ``Js_V_ABp_E`` is not nullptr and is not of size
+    ``6 x n``.
 
 Raises:
     RuntimeError if ``with_respect_to`` is JacobianWrtVariable∷kQDot
