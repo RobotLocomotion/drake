@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -13,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include <common_robotics_utilities/parallelism.hpp>
 #include <fcl/fcl.h>
 #include <fmt/format.h>
 
@@ -229,6 +231,7 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     mesh_distance_boundary_cache_ = other.mesh_distance_boundary_cache_;
     convex_hull_cache_ = other.convex_hull_cache_;
     geometry_to_hull_key_ = other.geometry_to_hull_key_;
+    hydroelastic_parallelism_ = other.hydroelastic_parallelism_;
     dynamic_tree_.clear();
     dynamic_objects_.clear();
     anchored_tree_.clear();
@@ -292,6 +295,7 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     engine->convex_hull_cache_ = this->convex_hull_cache_;
     engine->geometry_to_hull_key_ = this->geometry_to_hull_key_;
     engine->distance_tolerance_ = this->distance_tolerance_;
+    engine->hydroelastic_parallelism_ = this->hydroelastic_parallelism_;
 
     return engine;
   }
@@ -664,6 +668,14 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
 
   double distance_tolerance() const { return distance_tolerance_; }
 
+  void set_hydroelastic_parallelism(Parallelism parallelism) {
+    hydroelastic_parallelism_ = parallelism;
+  }
+
+  Parallelism hydroelastic_parallelism() const {
+    return hydroelastic_parallelism_;
+  }
+
   // TODO(SeanCurtis-TRI): I could do things here differently a number of ways:
   //  1. I could make this move semantics (or swap semantics).
   //  2. I could simply have a method that returns a mutable reference to such
@@ -1024,6 +1036,107 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     return data.collisions_exist;
   }
 
+  // The number of threads that hydroelastic queries use: the configured count,
+  // but never more than Drake's limit (Parallelism::Max()), so that a huge
+  // setting can't ask the thread library for an absurd team.
+  int NumHydroelasticThreads() const {
+    return std::min(hydroelastic_parallelism_.num_threads(),
+                    Parallelism::Max().num_threads());
+  }
+
+  // Reports whether ForEachCandidate() will run `num_items` items on multiple
+  // threads (as opposed to serially, in order).
+  bool UsesThreads(int num_items) const {
+    if constexpr (std::is_same_v<T, double>) {
+      return NumHydroelasticThreads() > 1 && num_items > 1;
+    }
+    return false;
+  }
+
+  // Calls `work(k)` for each k in [0, num_items), using the configured
+  // hydroelastic parallelism. Items are handed to threads dynamically, one at a
+  // time, because the cost of an item (a candidate pair) varies widely and is
+  // hard to predict; static partitions of the items balance poorly. `work` must
+  // be safe to call concurrently for different values of k. The caller is
+  // responsible for ordering effects (e.g., by writing to slot k of a
+  // preallocated vector) so that results don't depend on the schedule.
+  // @note The OPENMP backend is requested explicitly. If Drake was not built
+  // with OpenMP, the loop then runs serially, instead of launching a new set of
+  // std::async threads on every call.
+  template <typename Work>
+  void ForEachCandidate(int num_items, const Work& work) const {
+    if (UsesThreads(num_items)) {
+      if constexpr (std::is_same_v<T, double>) {
+        const int num_threads = NumHydroelasticThreads();
+        namespace par = common_robotics_utilities::parallelism;
+        // Always use a team of the configured size, even when there are fewer
+        // items than threads. The loop utility never uses more threads than
+        // there are items, and OpenMP is slow (tens of microseconds per
+        // thread) to bring a thread team back to full size after a region that
+        // used a smaller team. So we pad the range with no-op items.
+        const int num_padded_items = std::max(num_items, num_threads);
+        par::DynamicParallelForIndexLoop(
+            par::DegreeOfParallelism(num_threads), 0, num_padded_items,
+            [&work, num_items](const int, const int64_t k) {
+              if (k < num_items) work(static_cast<int>(k));
+            },
+            par::ParallelForBackend::OPENMP);
+        return;
+      }
+    }
+    for (int k = 0; k < num_items; ++k) {
+      work(k);
+    }
+  }
+
+  // Like ForEachCandidate(), for work on the candidate pairs `candidates`, but
+  // with the pairs that are likely to be expensive handed out first. Starting
+  // the long jobs first (longest-processing-time-first scheduling) keeps the
+  // tail of a dynamically scheduled loop short. The cost proxy is the product
+  // of the two geometries' mesh element counts. It is a crude predictor, but it
+  // needs no history and tracks the large differences between pairs. Only the
+  // schedule depends on it; results never do. `work(k)` is called with the
+  // index k of a pair in `candidates`.
+  template <typename Work>
+  void ForEachCandidateExpensiveFirst(
+      const std::vector<SortedPair<GeometryId>>& candidates,
+      const Work& work) const {
+    const int n = ssize(candidates);
+    if (!UsesThreads(n)) {
+      ForEachCandidate(n, work);
+      return;
+    }
+    auto num_elements = [this](GeometryId id) -> double {
+      if (hydroelastic_geometries_.is_vanished(id)) return 1.0;
+      switch (hydroelastic_geometries_.hydroelastic_type(id)) {
+        case HydroelasticType::kCompliant: {
+          const auto& g = hydroelastic_geometries_.compliant_geometry(id);
+          return g.is_half_space() ? 1.0 : g.mesh().num_elements();
+        }
+        case HydroelasticType::kRigid: {
+          const auto& g = hydroelastic_geometries_.rigid_geometry(id);
+          return g.is_half_space() ? 1.0 : g.mesh().num_elements();
+        }
+        case HydroelasticType::kUndefined:
+          return 1.0;
+      }
+      DRAKE_UNREACHABLE();
+    };
+    std::vector<double> cost(n);
+    for (int k = 0; k < n; ++k) {
+      cost[k] = std::max(1.0, num_elements(candidates[k].first())) *
+                std::max(1.0, num_elements(candidates[k].second()));
+    }
+    std::vector<int> order(n);
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&cost](int a, int b) {
+      return cost[a] > cost[b];
+    });
+    ForEachCandidate(n, [&order, &work](int j) {
+      work(order[j]);
+    });
+  }
+
   template <typename T1 = T>
   typename std::enable_if_t<scalar_predicate<T1>::is_bool,
                             std::vector<ContactSurface<T>>>
@@ -1037,13 +1150,31 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     hydroelastic::ContactCalculator<T> calculator{
         &X_WGs, &hydroelastic_geometries_, representation};
 
-    // As a suggestion to future thread parallelizers, make available a fully
-    // allocated and prepared vector for results of the parallelizable step.
+    // The parallelizable step: each candidate pair writes only its own slot.
+    using Maybe = typename hydroelastic::ContactCalculator<
+        T>::MaybeMakeContactSurfaceResult;
+    vector<Maybe> maybes(candidates.size());
+    auto compute = [&](int k) {
+      return calculator.MaybeMakeContactSurface(candidates[k].first(),
+                                                candidates[k].second());
+    };
+    const bool threaded = UsesThreads(ssize(candidates));
+    if (threaded) {
+      ForEachCandidateExpensiveFirst(candidates, [&](int k) {
+        maybes[k] = compute(k);
+      });
+    }
+    // The serial step, in candidate order, so that errors and results match the
+    // serial computation no matter how the pairs were scheduled. When there are
+    // no threads, each pair is computed here, so that a failure stops the
+    // computation at the first failed pair.
     vector<std::unique_ptr<ContactSurface<T>>> surface_ptrs(candidates.size());
-    // TODO(rpoyner-tri): try some thread parallelism here.
     for (int k = 0; k < ssize(candidates); ++k) {
       const auto& [id0, id1] = candidates[k];
-      auto [result, surface] = calculator.MaybeMakeContactSurface(id0, id1);
+      if (!threaded) {
+        maybes[k] = compute(k);
+      }
+      auto& [result, surface] = maybes[k];
       if (ContactSurfaceFailed(result)) {
         ThrowOnFailedResult(result, GetFclPtr(id0), GetFclPtr(id1));
       } else if (surface != nullptr) {
@@ -1073,15 +1204,23 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
     penetration_as_point_pair::CallbackData<T> point_data{&collision_filter_,
                                                           &X_WGs, point_pairs};
 
-    // As a suggestion to future thread parallelizers, make available fully
-    // allocated and prepared vectors for results of the parallelizable steps.
+    // The parallelizable step: each candidate pair writes only its own slot.
+    // The point pair fallback below stays serial.
+    using Maybe = typename hydroelastic::ContactCalculator<
+        T>::MaybeMakeContactSurfaceResult;
+    vector<Maybe> maybes(candidates.size());
+    ForEachCandidateExpensiveFirst(candidates, [&](int k) {
+      maybes[k] = calculator.MaybeMakeContactSurface(candidates[k].first(),
+                                                     candidates[k].second());
+    });
+    // The serial step, in candidate order, so that the results match the serial
+    // computation no matter how the pairs were scheduled.
     vector<std::unique_ptr<ContactSurface<T>>> surface_ptrs(candidates.size());
     vector<std::optional<PenetrationAsPointPair<T>>> point_pair_maybes(
         candidates.size());
-    // TODO(rpoyner-tri): try some thread parallelism here.
     for (int k = 0; k < ssize(candidates); ++k) {
       const auto& [id0, id1] = candidates[k];
-      auto [result, surface] = calculator.MaybeMakeContactSurface(id0, id1);
+      auto& [result, surface] = maybes[k];
       if (ContactSurfaceFailed(result)) {
         auto penetration = penetration_as_point_pair::MaybeMakePointPair(
             GetFclPtr(id0), GetFclPtr(id1), point_data);
@@ -1629,6 +1768,9 @@ class ProximityEngine<T>::Impl : public ShapeReifier {
   // @see ProximityEngine::set_distance_tolerance() for more details.
   double distance_tolerance_{1E-6};
 
+  // The degree of parallelism for hydroelastic contact surface queries.
+  Parallelism hydroelastic_parallelism_;
+
   // All of the hydroelastic representations of supported geometries -- this
   // can get quite large based on mesh resolution.
   hydroelastic::Geometries hydroelastic_geometries_;
@@ -1784,6 +1926,16 @@ void ProximityEngine<T>::set_distance_tolerance(double tol) {
 template <typename T>
 double ProximityEngine<T>::distance_tolerance() const {
   return impl_->distance_tolerance();
+}
+
+template <typename T>
+void ProximityEngine<T>::set_hydroelastic_parallelism(Parallelism parallelism) {
+  impl_->set_hydroelastic_parallelism(parallelism);
+}
+
+template <typename T>
+Parallelism ProximityEngine<T>::hydroelastic_parallelism() const {
+  return impl_->hydroelastic_parallelism();
 }
 
 template <typename T>

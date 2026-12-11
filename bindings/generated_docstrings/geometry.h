@@ -3027,12 +3027,27 @@ R"""(Implementation of QueryObject∷GetPoseInWorld(FrameId).)""";
           const char* doc_1args_geometry_id =
 R"""(Implementation of QueryObject∷GetPoseInWorld(GeometryId).)""";
         } get_pose_in_world;
+        // Symbol: drake::geometry::GeometryState::hydroelastic_parallelism
+        struct /* hydroelastic_parallelism */ {
+          // Source: drake/geometry/geometry_state.h
+          const char* doc =
+R"""(Returns the degree of parallelism set by
+set_hydroelastic_parallelism().)""";
+        } hydroelastic_parallelism;
         // Symbol: drake::geometry::GeometryState::maybe_get_hydroelastic_mesh
         struct /* maybe_get_hydroelastic_mesh */ {
           // Source: drake/geometry/geometry_state.h
           const char* doc =
 R"""(Implementation of SceneGraphInspector∷maybe_get_hydroelastic_mesh().)""";
         } maybe_get_hydroelastic_mesh;
+        // Symbol: drake::geometry::GeometryState::set_hydroelastic_parallelism
+        struct /* set_hydroelastic_parallelism */ {
+          // Source: drake/geometry/geometry_state.h
+          const char* doc =
+R"""(Sets the degree of parallelism used by hydroelastic contact surface
+queries. This is typically populated from
+SceneGraphConfig∷contact_surface_num_threads.)""";
+        } set_hydroelastic_parallelism;
       } GeometryState;
       // Symbol: drake::geometry::GeometryVersion
       struct /* GeometryVersion */ {
@@ -8607,6 +8622,39 @@ Serialization" for background.)""";
           // Source: drake/geometry/scene_graph_config.h
           const char* doc = R"""(Throws if the values are inconsistent.)""";
         } ValidateOrThrow;
+        // Symbol: drake::geometry::SceneGraphConfig::contact_surface_num_threads
+        struct /* contact_surface_num_threads */ {
+          // Source: drake/geometry/scene_graph_config.h
+          const char* doc =
+R"""(The number of threads that hydroelastic contact surface queries (e.g.,
+QueryObject∷ComputeContactSurfaces() and
+QueryObject∷ComputeContactSurfacesWithFallback()) may use. The default
+of 1 computes serially.
+
+When greater than 1, the candidate geometry pairs are distributed
+across threads dynamically, one pair at a time, so that pairs of very
+different cost stay balanced. The results are identical to the serial
+results, including their order. When the computation for a pair fails,
+the error names the same pair as in the serial computation. (If a
+pair's computation instead throws an unexpected exception, the
+exception reported may differ from the serial one.) Threads are only
+used when Drake is built with OpenMP; otherwise this setting has no
+effect, and only queries with ``double`` scalars use threads. The
+count is capped at drake∷Parallelism∷Max() (which honors the
+DRAKE_NUM_THREADS and OMP_NUM_THREADS environment variables), so a
+larger value is treated as if it were Parallelism∷Max().
+
+Note:
+    OpenMP can be slow to bring a thread team back to full size after
+    other code in the process has run a parallel region with fewer
+    threads. If other parts of your program use OpenMP, consider
+    giving them the same thread count.
+
+The value is copied into each Context when it is created, like the
+other settings here.
+
+The value must satisfy ``contact_surface_num_threads ≥ 1``.)""";
+        } contact_surface_num_threads;
         // Symbol: drake::geometry::SceneGraphConfig::default_proximity_properties
         struct /* default_proximity_properties */ {
           // Source: drake/geometry/scene_graph_config.h
@@ -8616,6 +8664,7 @@ been otherwise specified.)""";
         } default_proximity_properties;
         auto Serialize__fields() const {
           return std::array{
+            std::make_pair("contact_surface_num_threads", contact_surface_num_threads.doc),
             std::make_pair("default_proximity_properties", default_proximity_properties.doc),
           };
         }

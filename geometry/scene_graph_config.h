@@ -183,11 +183,39 @@ struct SceneGraphConfig {
   template <typename Archive>
   void Serialize(Archive* a) {
     a->Visit(DRAKE_NVP(default_proximity_properties));
+    a->Visit(DRAKE_NVP(contact_surface_num_threads));
   }
 
   /** Provides SceneGraph-wide contact material values to use when none have
   been otherwise specified. */
   DefaultProximityProperties default_proximity_properties;
+
+  /** The number of threads that hydroelastic contact surface queries (e.g.,
+  QueryObject::ComputeContactSurfaces() and
+  QueryObject::ComputeContactSurfacesWithFallback()) may use. The default of 1
+  computes serially.
+
+  When greater than 1, the candidate geometry pairs are distributed across
+  threads dynamically, one pair at a time, so that pairs of very different cost
+  stay balanced. The results are identical to the serial results, including
+  their order. When the computation for a pair fails, the error names the same
+  pair as in the serial computation. (If a pair's computation instead throws an
+  unexpected exception, the exception reported may differ from the serial one.)
+  Threads are only used when Drake is built with OpenMP; otherwise this setting
+  has no effect, and only queries with `double` scalars use threads. The count
+  is capped at drake::Parallelism::Max() (which honors the DRAKE_NUM_THREADS and
+  OMP_NUM_THREADS environment variables), so a larger value is treated as if it
+  were Parallelism::Max().
+
+  @note OpenMP can be slow to bring a thread team back to full size after other
+  code in the process has run a parallel region with fewer threads. If other
+  parts of your program use OpenMP, consider giving them the same thread count.
+
+  The value is copied into each Context when it is created, like the other
+  settings here.
+
+  The value must satisfy `contact_surface_num_threads ≥ 1`. */
+  int contact_surface_num_threads{1};
 
   /** Throws if the values are inconsistent. */
   void ValidateOrThrow() const;

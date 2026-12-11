@@ -13,6 +13,7 @@
 
 #include "drake/common/autodiff.h"
 #include "drake/common/drake_copyable.h"
+#include "drake/common/parallelism.h"
 #include "drake/geometry/collision_filter_manager.h"
 #include "drake/geometry/geometry_ids.h"
 #include "drake/geometry/geometry_roles.h"
@@ -614,6 +615,19 @@ class GeometryState {
   std::vector<PenetrationAsPointPair<T>> ComputePointPairPenetration() const {
     return geometry_engine_->ComputePointPairPenetration(
         kinematics_data_.X_WGs);
+  }
+
+  /** Sets the degree of parallelism used by hydroelastic contact surface
+   queries. This is typically populated from
+   SceneGraphConfig::contact_surface_num_threads. */
+  void set_hydroelastic_parallelism(Parallelism parallelism) {
+    geometry_engine_->set_hydroelastic_parallelism(parallelism);
+  }
+
+  /** Returns the degree of parallelism set by set_hydroelastic_parallelism().
+   */
+  Parallelism hydroelastic_parallelism() const {
+    return geometry_engine_->hydroelastic_parallelism();
   }
 
   /** Implementation of QueryObject::ComputeContactSurfaces().  */
