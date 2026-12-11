@@ -5,6 +5,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include <Eigen/LU>
 #include <Eigen/QR>
 
 #include "drake/common/drake_assert.h"
@@ -164,7 +165,9 @@ MatrixXd SolveTransposedSylvester(const Eigen::Ref<const MatrixXd>& S_1,
       for (int row = 0; row < p; ++row) rhs(col * p + row) = R(row, col);
     }
     Eigen::Vector4d x = Eigen::Vector4d::Zero();
-    x.head(d) = M.topLeftCorner(d, d).colPivHouseholderQr().solve(rhs.head(d));
+    // The local operator is nonsingular. A rank cutoff can discard a small
+    // pivot that is necessary for the solution.
+    x.head(d) = M.topLeftCorner(d, d).partialPivLu().solve(rhs.head(d));
     for (int col = 0; col < n; ++col) {
       for (int row = 0; row < p; ++row) X(i + row, col) = x(col * p + row);
     }

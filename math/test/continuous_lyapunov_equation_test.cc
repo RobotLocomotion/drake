@@ -485,6 +485,28 @@ GTEST_TEST(RealContinuousLyapunovEquation, PreserveLocalPivotsTest) {
   Q(0, 1) = Q(1, 0) = 1;
   SolveRealLyapunovEquationAndVerify(A, Q);
 }
+
+GTEST_TEST(RealContinuousLyapunovEquation,
+           PreserveSmallPivotInFourStateSystem) {
+  // Both eigenvalues of the 2-by-2 Schur block are stable. Its Sylvester
+  // system has a small nonzero pivot that is needed for the first row of X.
+  const double c = std::ldexp(1.0, 27);
+  MatrixXd A = MatrixXd::Zero(4, 4);
+  A.diagonal() << -0.5, -0.75, -0.75, -0.5;
+  A(2, 1) = c;
+  A(1, 2) = -1.0 / c;
+  MatrixXd Q = MatrixXd::Zero(4, 4);
+  Q(0, 2) = Q(2, 0) = -1;
+
+  MatrixXd X_expected = MatrixXd::Zero(4, 4);
+  X_expected(0, 1) = X_expected(1, 0) = -16.0 * c / 41;
+  X_expected(0, 2) = X_expected(2, 0) = -20.0 / 41;
+  const MatrixXd X = RealContinuousLyapunovEquation(A, Q);
+  ASSERT_TRUE(X.allFinite());
+  EXPECT_TRUE(
+      CompareMatrices(X, X_expected, 1e-13, MatrixCompareType::relative));
+}
+
 }  // namespace
 }  // namespace math
 }  // namespace drake
