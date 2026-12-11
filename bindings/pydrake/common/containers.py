@@ -120,8 +120,10 @@ class _DictKeyWrap(dict):
             return NotImplemented
         # N.B. This is not `other.copy()` plus `update(self)`, because the
         # result must have the type of `self` even when `other` is a plain
-        # `dict`. We copy `self` just to get an empty instance of that type,
-        # since `_DictKeyWrap` can't be constructed from a mapping.
+        # `dict`. Nor is it `type(self)(other)`, because `_DictKeyWrap`'s
+        # constructor also needs the key wrap/unwrap functors. Copying (and
+        # clearing) `self` gives an empty instance of the right type that
+        # already has them.
         result = self.copy()
         dict.clear(result)
         result.update(other)
