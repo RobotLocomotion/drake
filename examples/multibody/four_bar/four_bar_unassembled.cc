@@ -5,11 +5,9 @@ file. The linkage and its geometry are described in four_bar_unassembled.sdf,
 which uses Drake's <drake:independent_frames/> joint extension to give each
 joint two independent frames; without it, a model parsed from a file is always
 assembled. The linkage is assembled by optimization and then simulated. The
-assembly uses AssembleWelds(), in assemble_welds.h, which finds the
-configuration nearest the unassembled one that satisfies the weld constraint
-that closes the loop. That function is not specific to this example; you can
-adapt it for your own models. It satisfies only weld constraints, but other
-kinds can be added in the same way.
+assembly uses SatisfyMultibodyPlantConstraints(), which finds the
+configuration nearest the unassembled one that satisfies the plant's
+constraints, including the weld constraint that closes the loop.
 For pedagogical purposes, the example also visualizes the shadow link and weld
 constraint that Drake creates to model the loop; a shadow does not exist until
 the model is finalized, so it cannot be drawn by the model file. Refer to
@@ -28,15 +26,16 @@ README.md for more details and comparisons with the other four-bar examples. */
 #include <fmt/format.h>
 #include <gflags/gflags.h>
 
-#include "drake/examples/multibody/four_bar/assemble_welds.h"
 #include "drake/geometry/geometry_instance.h"
 #include "drake/geometry/geometry_roles.h"
 #include "drake/geometry/scene_graph.h"
 #include "drake/geometry/shape_specification.h"
 #include "drake/math/rigid_transform.h"
 #include "drake/math/rotation_matrix.h"
+#include "drake/multibody/inverse_kinematics/satisfy_multibody_plant_constraints.h"
 #include "drake/multibody/parsing/parser.h"
 #include "drake/multibody/tree/revolute_joint.h"
+#include "drake/solvers/ipopt_solver.h"
 #include "drake/solvers/mathematical_program_result.h"
 #include "drake/systems/analysis/simulator.h"
 #include "drake/systems/analysis/simulator_gflags.h"
@@ -50,7 +49,6 @@ namespace drake {
 using Eigen::Vector3d;
 using Eigen::Vector4d;
 using Eigen::VectorXd;
-using examples::multibody::four_bar::AssembleWelds;
 using geometry::Box;
 using geometry::Cylinder;
 using geometry::FrameId;
@@ -67,6 +65,7 @@ using multibody::Link;
 using multibody::MultibodyPlant;
 using multibody::Parser;
 using multibody::RevoluteJoint;
+using multibody::SatisfyMultibodyPlantConstraints;
 using solvers::MathematicalProgramResult;
 using systems::Context;
 using systems::Diagram;
@@ -254,7 +253,14 @@ void FourBarUnassembledDemo::Assemble(double driver_angle) {
       four_bar_->GetJointByName<RevoluteJoint>("world_driver");
   driver_joint.set_angle(&context, driver_angle);
   driver_joint.Lock(&context);
-  const MathematicalProgramResult result = AssembleWelds(*four_bar_, &context);
+
+  // Find the configuration nearest this one that satisfies all of the plant's
+  // constraints, including the weld that closes the loop and the lock on the
+  // driver. To get the same assembly in every build, use IPOPT rather than
+  // letting Drake choose a solver, since its choice depends on the build.
+  const solvers::IpoptSolver ipopt;
+  const MathematicalProgramResult result =
+      SatisfyMultibodyPlantConstraints(*four_bar_, &context, &ipopt);
   if (!result.is_success()) {
     throw std::runtime_error(fmt::format(
         "Failed to assemble the linkage: {} reported {}.",
