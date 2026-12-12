@@ -529,6 +529,23 @@ GTEST_TEST(RealDiscreteLyapunovEquation, ScaleRightHandSideThroughLocalSolve) {
   EXPECT_TRUE(CompareMatrices(X / h, Eigen::Vector2d::Ones(), 1e-13));
 }
 
+GTEST_TEST(RealDiscreteLyapunovEquation, PreserveLeadingSchurBlock) {
+  // This stable conjugate pair has a small subdiagonal and a large
+  // superdiagonal. Splitting the pair makes the local Sylvester solve singular.
+  const double c = std::ldexp(1.0, 27);
+  MatrixXd A = MatrixXd::Zero(3, 3);
+  A.diagonal() << 2, -1.5, 0.5;
+  A(0, 1) = c;
+  A(1, 0) = -3.25 / c;
+  MatrixXd X_expected = MatrixXd::Zero(3, 3);
+  X_expected(1, 2) = X_expected(2, 1) = 1;
+  const MatrixXd Q = X_expected - A.transpose() * X_expected * A;
+
+  const MatrixXd X = RealDiscreteLyapunovEquation(A, Q);
+  ASSERT_TRUE(X.allFinite());
+  EXPECT_TRUE(CompareMatrices(X, X_expected, 1e-12));
+}
+
 }  // namespace
 }  // namespace math
 }  // namespace drake
