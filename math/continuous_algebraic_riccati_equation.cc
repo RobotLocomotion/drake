@@ -1,6 +1,10 @@
 #include "drake/math/continuous_algebraic_riccati_equation.h"
 
+#include <cmath>
 #include <optional>
+#include <stdexcept>
+
+#include <fmt/format.h>
 
 #include "drake/common/drake_assert.h"
 #include "drake/common/is_approx_equal_abstol.h"
@@ -8,6 +12,37 @@
 
 namespace drake {
 namespace math {
+namespace {
+
+// Byers' matrix-sign iteration scales Z by |det(Z)|^(-1 / Z.rows())
+// (Linear Algebra Appl., 85:267–279, 1987). Return the base-2 logarithm of
+// that scale, or nullopt if Z is singular.
+std::optional<double> CalcLog2Scale(const Eigen::MatrixXd& Z) {
+  // Equilibrate the columns by powers of two before LU to reduce the risk
+  // of underflow in individual pivots. With D = diag(scales), we have
+  // P Z D⁻¹ = L U, so |det(Z)| = det(D) ∏ᵢ |Uᵢᵢ|.
+  Eigen::RowVectorXd scales = Z.cwiseAbs().colwise().maxCoeff();
+  double log2_det = 0;
+  for (double& scale : scales) {
+    if (scale == 0.0) {
+      return std::nullopt;
+    }
+    const int exponent = std::ilogb(scale);
+    scale = std::ldexp(1.0, exponent);
+    log2_det += exponent;
+  }
+  const Eigen::PartialPivLU<Eigen::MatrixXd> lu(
+      (Z.array().rowwise() / scales.array()).matrix());
+  for (const double pivot : lu.matrixLU().diagonal()) {
+    if (pivot == 0.0) {
+      return std::nullopt;
+    }
+    log2_det += std::log2(std::abs(pivot));
+  }
+  return -log2_det / Z.rows();
+}
+
+}  // namespace
 
 Eigen::MatrixXd ContinuousAlgebraicRiccatiEquation(
     const Eigen::Ref<const Eigen::MatrixXd>& A,
@@ -22,29 +57,29 @@ Eigen::MatrixXd ContinuousAlgebraicRiccatiEquation(
 
   DRAKE_DEMAND(is_approx_equal_abstol(Q, Q.transpose(), 1e-10));
 
-  Eigen::MatrixXd H(2 * n, 2 * n);
+  const auto iteration_error = [](int iteration, const char* cause) {
+    return std::runtime_error(fmt::format(
+        "ContinuousAlgebraicRiccatiEquation fails at matrix-sign iteration "
+        "{}: {}.",
+        iteration, cause));
+  };
 
-  H << A, B * R_cholesky.solve(B.transpose()), Q, -A.transpose();
-  // For the closed-loop system ẋ = (A+BK)x (where K is the LQR controller
-  // gain), we denote the eigenvalues of A+BK as λ₁, ..., λₙ, then with Q
-  // satisfying the algebraic Riccati equation, the eigenvalues of H are λ₁,
-  // ..., λₙ and -λ₁, ..., -λₙ (refer to
-  // https://stanford.edu/class/ee363/lectures/clqr.pdf for more details). Since
-  // the LQR gains should stabilize the closed-loop system, we know that the
-  // real parts of λ₁, ..., λₙ should be strictly negative. Hence half of the
-  // eigenvalues of H should have strictly negative real parts, and the other
-  // half have strictly positive real parts.
-  if (H.determinant() == 0) {
-    // If H.determinant() is 0, then H must have at least one eigenvalue being
-    // 0, contradicting to the requirement on H. This is a sufficient condition
-    // for the system being stabilizable and detectable, and checking the
-    // determinant is cheap.
+  // The initial matrix-sign iterate is the Hamiltonian H.
+  Eigen::MatrixXd Z(2 * n, 2 * n);
+  Z << A, B * R_cholesky.solve(B.transpose()), Q, -A.transpose();
+  if (!Z.allFinite()) {
+    throw iteration_error(0, "non-finite initial Hamiltonian");
+  }
+  // A stabilizing solution requires H to have no eigenvalues on the imaginary
+  // axis. Check for singularity when computing the first scale.
+  std::optional<double> log2_scale = CalcLog2Scale(Z);
+  if (!log2_scale) {
     throw std::runtime_error(
         "ContinuousAlgebraicRiccatiEquation fails. The Hamiltonian is not "
         "invertible. Either your (A, B) is not stabilizable, or (Q, A) is not "
         "detectable.");
   }
-  // Now we actually check if the system is stabilizable and detectable.
+  // Check stabilizability and detectability separately.
   constexpr bool continuous_time = true;
   constexpr std::optional<double> threshold = std::nullopt;
   if (!systems::internal::IsStabilizable(A, B, continuous_time, threshold)) {
@@ -59,30 +94,43 @@ Eigen::MatrixXd ContinuousAlgebraicRiccatiEquation(
         "detectable.");
   }
 
-  Eigen::MatrixXd Z = H;
-  Eigen::MatrixXd Z_old;
+  constexpr double kTolerance = 1e-9;
+  constexpr int kMaxIterations = 100;
+  Eigen::MatrixXd Z_next;
+  for (int iteration = 1;; ++iteration) {
+    if (!std::isfinite(*log2_scale)) {
+      throw iteration_error(iteration, "non-finite LU pivot");
+    }
+    // Keep the exponent nonpositive so the scale cannot overflow.
+    if (*log2_scale < 0) {
+      Z *= std::exp2(*log2_scale);
+    } else {
+      Z /= std::exp2(-*log2_scale);
+    }
+    if (!Z.allFinite()) {
+      throw iteration_error(iteration, "non-finite updated iterate");
+    }
 
-  // these could be options
-  const double tolerance = 1e-9;
-  const int max_iterations = 100;
+    // Invert Z after scaling, when its inverse is less likely to overflow.
+    Z_next = 0.5 * Z + 0.5 * Z.inverse();
+    if (!Z_next.allFinite()) {
+      throw iteration_error(iteration, "non-finite updated iterate");
+    }
 
-  double relative_norm;
-  size_t iteration = 0;
-
-  const double p = static_cast<double>(Z.rows());
-
-  do {
-    Z_old = Z;
-    // R. Byers. Solving the algebraic Riccati equation with the matrix sign
-    // function. Linear Algebra Appl., 85:267–279, 1987
-    // Added determinant scaling to improve convergence (converges in rough half
-    // the iterations with this)
-    double ck = std::pow(std::abs(Z.determinant()), -1.0 / p);
-    Z *= ck;
-    Z = Z - 0.5 * (Z - Z.inverse());
-    relative_norm = (Z - Z_old).norm();
-    iteration++;
-  } while (iteration < max_iterations && relative_norm > tolerance);
+    // Measure the Newton step from the scaled Z. The unscaled Z and Z_next
+    // can both be tiny far from convergence. Normalize large entries
+    // individually so that they cannot mask changes in smaller entries.
+    const double step_norm =
+        (Z_next - Z).cwiseQuotient(Z.cwiseAbs().cwiseMax(1.0)).norm();
+    Z.swap(Z_next);
+    if (step_norm <= kTolerance || iteration == kMaxIterations) {
+      break;
+    }
+    log2_scale = CalcLog2Scale(Z);
+    if (!log2_scale) {
+      throw iteration_error(iteration + 1, "singular iterate");
+    }
+  }
 
   Eigen::MatrixXd W11 = Z.block(0, 0, n, n);
   Eigen::MatrixXd W12 = Z.block(0, n, n, n);
