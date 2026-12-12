@@ -692,7 +692,7 @@ algebraic Riccati equation:
 .. math:: S A + A' S - S B R^{-1} B' S + Q = 0
 
 Raises:
-    RuntimeError if the Hamiltanoian matrix
+    RuntimeError if the Hamiltonian matrix
 
 
 .. raw:: html
@@ -709,6 +709,11 @@ Raises:
     </details>
 
 is not invertible.
+
+Raises:
+    RuntimeError if the matrix-sign iteration encounters a singular
+    iterate or non-finite values. This can happen when a Hamiltonian
+    eigenvalue is numerically on the imaginary axis.
 
 Raises:
     RuntimeError if R is not positive definite.
