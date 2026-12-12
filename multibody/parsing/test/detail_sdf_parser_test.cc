@@ -43,6 +43,7 @@
 #include "drake/multibody/tree/planar_joint.h"
 #include "drake/multibody/tree/prismatic_joint.h"
 #include "drake/multibody/tree/prismatic_spring.h"
+#include "drake/multibody/tree/quaternion_floating_joint.h"
 #include "drake/multibody/tree/revolute_joint.h"
 #include "drake/multibody/tree/revolute_spring.h"
 #include "drake/multibody/tree/rigid_body.h"
@@ -1270,6 +1271,63 @@ TEST_F(SdfParserTest, DrakeJointNestedParentChild) {
   </drake:joint>
 </model>
 )""");
+}
+
+// A floating drake:joint makes a QuaternionFloatingJoint.
+TEST_F(SdfParserTest, DrakeJointFloating) {
+  ParseTestString(R"""(
+<model name='good'>
+  <link name='a'/>
+  <link name='b'/>
+  <drake:joint type='floating' name='joint_name'>
+    <drake:parent>a</drake:parent>
+    <drake:child>b</drake:child>
+  </drake:joint>
+</model>
+)""");
+  const ModelInstanceIndex instance = plant_.GetModelInstanceByName("good");
+  const auto& joint =
+      plant_.GetJointByName<QuaternionFloatingJoint>("joint_name", instance);
+  EXPECT_EQ(joint.parent_body().name(), "a");
+  EXPECT_EQ(joint.child_body().name(), "b");
+  EXPECT_EQ(joint.default_angular_damping(), 0.0);
+  EXPECT_EQ(joint.default_translational_damping(), 0.0);
+}
+
+// A floating drake:joint may have the world as its parent.
+TEST_F(SdfParserTest, DrakeJointFloatingWorldParent) {
+  ParseTestString(R"""(
+<model name='good'>
+  <link name='b'/>
+  <drake:joint type='floating' name='joint_name'>
+    <drake:parent>world</drake:parent>
+    <drake:child>b</drake:child>
+  </drake:joint>
+</model>
+)""");
+  const ModelInstanceIndex instance = plant_.GetModelInstanceByName("good");
+  const auto& joint =
+      plant_.GetJointByName<QuaternionFloatingJoint>("joint_name", instance);
+  EXPECT_EQ(joint.parent_body().index(), plant_.world_body().index());
+  EXPECT_EQ(joint.child_body().name(), "b");
+}
+
+// A floating drake:joint does not accept damping.
+TEST_F(SdfParserTest, DrakeJointFloatingDampingError) {
+  ParseTestString(R"""(
+<model name='bad'>
+  <link name='a'/>
+  <link name='b'/>
+  <drake:joint type='floating' name='joint_name'>
+    <drake:parent>a</drake:parent>
+    <drake:child>b</drake:child>
+    <drake:damping>0.1 0.1 0.1</drake:damping>
+  </drake:joint>
+</model>
+)""");
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*<drake:joint name='joint_name'>: <drake:damping> "
+                           "is not supported for a floating joint.*"));
 }
 
 // drake:joint/drake:parent yields an error on bad nested model name.
