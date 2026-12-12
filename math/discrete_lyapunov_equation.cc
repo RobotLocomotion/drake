@@ -20,7 +20,6 @@ using Eigen::MatrixXd;
 using Eigen::VectorXcd;
 
 namespace {
-const double kTolerance = 5 * std::numeric_limits<double>::epsilon();
 bool is_zero(double x, double eps = 1e-10) {
   return std::fabs(x) < eps;
 }
@@ -281,12 +280,8 @@ MatrixXd SolveReducedRealDiscreteLyapunovEquation(
   //
   //    S₁'X₁S₁ - X₁     = -Q₁ - sx̅₁₁s' - [s(S₁'x̅)' + (S₁'x̅)s']      (4.3)
 
-  int n{1};  // n equals the size of the n-by-n block in the left-upper
-             // corner of S.
-  // Check if the top block of S is 1-by-1 or 2-by-2.
-  if (std::abs(S(1, 0)) > kTolerance * S.norm()) {
-    n = 2;
-  }
+  // Eigen's real Schur form marks a 2-by-2 block with a nonzero subdiagonal.
+  const int n{S(1, 0) != 0.0 ? 2 : 1};
   // TODO(FischerGundlach) Reserve memory and pass it to recursive function
   // calls.
   const MatrixXd s_11{S.topLeftCorner(n, n)};
