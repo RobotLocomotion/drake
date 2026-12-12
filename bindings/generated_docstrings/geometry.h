@@ -12,6 +12,7 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #endif
 
+// #include "drake/geometry/collision_backend.h"
 // #include "drake/geometry/collision_filter_declaration.h"
 // #include "drake/geometry/collision_filter_manager.h"
 // #include "drake/geometry/deformable_mesh_with_bvh.h"
@@ -285,6 +286,22 @@ Raises:
           const char* doc = R"""()""";
         } radius;
       } Capsule;
+      // Symbol: drake::geometry::CollisionBackend
+      struct /* CollisionBackend */ {
+        // Source: drake/geometry/collision_backend.h
+        const char* doc =
+R"""(The collision library used to answer SceneGraph proximity queries.)""";
+        // Symbol: drake::geometry::CollisionBackend::kCoal
+        struct /* kCoal */ {
+          // Source: drake/geometry/collision_backend.h
+          const char* doc = R"""(The Coal collision library.)""";
+        } kCoal;
+        // Symbol: drake::geometry::CollisionBackend::kFcl
+        struct /* kFcl */ {
+          // Source: drake/geometry/collision_backend.h
+          const char* doc = R"""(The Flexible Collision Library.)""";
+        } kFcl;
+      } CollisionBackend;
       // Symbol: drake::geometry::CollisionFilterDeclaration
       struct /* CollisionFilterDeclaration */ {
         // Source: drake/geometry/collision_filter_declaration.h
@@ -2970,6 +2987,12 @@ scalar values initialized from the current values. If this is invoked
 on an instance already instantiated on AutoDiffXd, it is equivalent to
 cloning the instance.)""";
         } ToAutoDiffXd;
+        // Symbol: drake::geometry::GeometryState::collision_backend
+        struct /* collision_backend */ {
+          // Source: drake/geometry/geometry_state.h
+          const char* doc =
+R"""(Reports which collision backend answers proximity queries.)""";
+        } collision_backend;
         // Symbol: drake::geometry::GeometryState::collision_filter_manager
         struct /* collision_filter_manager */ {
           // Source: drake/geometry/geometry_state.h
@@ -5865,6 +5888,13 @@ R"""(The name of the signal in the surface displacements input bus.)""";
 R"""(A convenient alias for the MeshcatVisualizer class when using the
 ``double`` scalar type.)""";
       } MeshcatVisualizerd;
+      // Symbol: drake::geometry::ParseCollisionBackend
+      struct /* ParseCollisionBackend */ {
+        // Source: drake/geometry/collision_backend.h
+        const char* doc =
+R"""(Parses a collision backend name, case insensitively. Returns nullopt
+when ``name`` is not recognized.)""";
+      } ParseCollisionBackend;
       // Symbol: drake::geometry::PerceptionProperties
       struct /* PerceptionProperties */ {
         // Source: drake/geometry/geometry_roles.h
@@ -8581,7 +8611,12 @@ R"""(Returns an inspector on the system's *model* scene graph data.)""";
         // Symbol: drake::geometry::SceneGraph::set_config
         struct /* set_config */ {
           // Source: drake/geometry/scene_graph.h
-          const char* doc = R"""(Sets the configuration.)""";
+          const char* doc =
+R"""(Sets the configuration.
+
+Raises:
+    RuntimeError if this would change the collision backend after
+    proximity geometry has been registered.)""";
         } set_config;
         // Symbol: drake::geometry::SceneGraph::world_frame_id
         struct /* world_frame_id */ {
@@ -8607,6 +8642,33 @@ Serialization" for background.)""";
           // Source: drake/geometry/scene_graph_config.h
           const char* doc = R"""(Throws if the values are inconsistent.)""";
         } ValidateOrThrow;
+        // Symbol: drake::geometry::SceneGraphConfig::collision_backend
+        struct /* collision_backend */ {
+          // Source: drake/geometry/scene_graph_config.h
+          const char* doc =
+R"""(Selects the collision library used for proximity queries. The
+selection is local to this SceneGraph. The supported values are:
+
+- ``"fcl"`` selects the Flexible Collision Library, Drake's current default.
+- ``"coal"`` selects the Coal collision library.
+- ``""`` selects the process-wide default.
+
+The process-wide default is initialized once, when first needed, from
+the ``DRAKE_PROXIMITY_BACKEND`` environment variable. The environment
+variable accepts ``"fcl"`` or ``"coal"`` case-insensitively. If it is
+unset, empty, or unrecognized, the default is FCL (an unrecognized
+value also produces a warning). A non-empty value here takes
+precedence over the process-wide default.
+
+Both backends provide the same proximity-query API, but their
+floating-point results are not necessarily identical; callers should
+not expect bitwise equivalence when changing backends.
+
+The backend can be changed with SceneGraph∷set_config() only while no
+proximity geometry is registered. Once proximity geometry has been
+registered, attempting to select a different backend throws an
+exception.)""";
+        } collision_backend;
         // Symbol: drake::geometry::SceneGraphConfig::default_proximity_properties
         struct /* default_proximity_properties */ {
           // Source: drake/geometry/scene_graph_config.h
@@ -8616,6 +8678,7 @@ been otherwise specified.)""";
         } default_proximity_properties;
         auto Serialize__fields() const {
           return std::array{
+            std::make_pair("collision_backend", collision_backend.doc),
             std::make_pair("default_proximity_properties", default_proximity_properties.doc),
           };
         }
@@ -9524,8 +9587,9 @@ Raises:
       } Sphere;
       // Symbol: drake::geometry::to_string
       struct /* to_string */ {
-        // Source: drake/geometry/geometry_roles.h
-        const char* doc = R"""()""";
+        // Source: drake/geometry/collision_backend.h
+        const char* doc =
+R"""(Returns the lowercase name of the collision backend.)""";
       } to_string;
     } geometry;
     // Symbol: drake::systems
