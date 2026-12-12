@@ -18,6 +18,7 @@
 #include "drake/multibody/plant/multibody_plant.h"
 #include "drake/multibody/plant/sap_driver.h"
 #include "drake/multibody/plant/test/compliant_contact_manager_tester.h"
+#include "drake/multibody/tree/revolute_joint.h"
 
 /* @file This file tests SapDriver's support for weld constraints.
 
@@ -382,6 +383,38 @@ GTEST_TEST(WeldConstraintTests, FailOnSameBody) {
                               RigidTransformd{Vector3d{0, 0, 0}}),
       ".*Invalid set of parameters for constraint between bodies 'A' and "
       "'A'.*");
+}
+
+// A constraint between the World body and a body with dofs is supported.
+// World has no Tree (invalid TreeIndex), which used to crash.
+GTEST_TEST(WeldConstraintsTests, WorldBodyConstraint) {
+  MultibodyPlant<double> plant(0.01);
+  plant.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
+  const SpatialInertia<double> M_BBcm =
+      SpatialInertia<double>::SolidSphereWithMass(1.5, 0.1);
+  const RigidBody<double>& body = plant.AddRigidBody("B", M_BBcm);
+  plant.AddJoint<RevoluteJoint>("joint", plant.world_body(), std::nullopt, body,
+                                std::nullopt, Vector3d::UnitZ());
+  plant.AddWeldConstraint(plant.world_body(), RigidTransformd(), body,
+                          RigidTransformd());
+  plant.Finalize();
+  auto owned_manager = std::make_unique<CompliantContactManager<double>>();
+  auto* manager = owned_manager.get();
+  plant.SetDiscreteUpdateManager(std::move(owned_manager));
+  auto context = plant.CreateDefaultContext();
+  const SapDriver<double>& driver =
+      CompliantContactManagerTester::sap_driver(*manager);
+  const ContactProblemCache<double>& problem_cache =
+      SapDriverTest::EvalContactProblemCache(driver, *context);
+  const SapContactProblem<double>& problem = *problem_cache.sap_problem;
+  // World contributes no clique; the constraint only involves body B's tree.
+  EXPECT_EQ(problem.num_constraints(), 1);
+  EXPECT_EQ(problem.num_constraint_equations(), 6);
+  const auto* constraint = dynamic_cast<const SapWeldConstraint<double>*>(
+      &problem.get_constraint(0));
+  ASSERT_NE(constraint, nullptr);
+  EXPECT_EQ(constraint->num_cliques(), 1);
+  EXPECT_EQ(constraint->first_clique(), 0);  // i.e. body B's tree.
 }
 
 }  // namespace internal
