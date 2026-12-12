@@ -1,9 +1,13 @@
 #include "drake/math/discrete_lyapunov_equation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <limits>
 #include <stdexcept>
+
+#include <Eigen/LU>
+#include <Eigen/QR>
 
 #include "drake/common/drake_assert.h"
 #include "drake/common/is_approx_equal_abstol.h"
@@ -16,7 +20,6 @@ using Eigen::MatrixXd;
 using Eigen::VectorXcd;
 
 namespace {
-const double kTolerance = 5 * std::numeric_limits<double>::epsilon();
 bool is_zero(double x, double eps = 1e-10) {
   return std::fabs(x) < eps;
 }
@@ -113,6 +116,150 @@ Matrix2d Solve2By2RealDiscreteLyapunovEquation(
   return X;
 }
 
+namespace {
+
+// Represents mantissa * 2^exponent. The separate exponent lets finite
+// products and partial sums cancel even outside the range of a double.
+struct ScaledSum {
+  double mantissa{};
+  int exponent{};
+
+  void Add(double term_mantissa, int term_exponent) {
+    if (term_mantissa == 0) return;
+    const int common =
+        mantissa == 0 ? term_exponent : std::max(exponent, term_exponent);
+    const double total = std::ldexp(mantissa, exponent - common) +
+                         std::ldexp(term_mantissa, term_exponent - common);
+    int adjustment;
+    mantissa = std::frexp(total, &adjustment);
+    exponent = mantissa == 0 ? 0 : common + adjustment;
+  }
+};
+
+// Retry only a block whose ordinary residual overflowed. Keep the final RHS
+// representable through the local solve, even when C - known exceeds DBL_MAX.
+int CalcScaledResidual(const Eigen::Ref<const MatrixXd>& S_1,
+                       const Eigen::Ref<const MatrixXd>& s_11,
+                       const Eigen::Ref<const MatrixXd>& C, const MatrixXd& X,
+                       int i, int p, Matrix2d* R) {
+  const int n = s_11.rows();
+  if (!S_1.block(0, i, i, p).allFinite() || !s_11.allFinite() ||
+      !C.middleRows(i, p).allFinite() || !X.topRows(i).allFinite()) {
+    return 0;
+  }
+  ScaledSum sums[2][2];
+  int shift = 0;
+  for (int row = 0; row < p; ++row) {
+    for (int col = 0; col < n; ++col) {
+      ScaledSum& sum = sums[row][col];
+      for (int j = 0; j < i; ++j) {
+        for (int k = 0; k < n; ++k) {
+          int ea, eb, ex;
+          const double a = std::frexp(S_1(j, i + row), &ea);
+          const double b = std::frexp(s_11(k, col), &eb);
+          const double x = std::frexp(X(j, k), &ex);
+          sum.Add(-(a * b) * x, ea + eb + ex);
+        }
+      }
+      int ec;
+      const double c = std::frexp(C(i + row, col), &ec);
+      sum.Add(c, ec);
+      // Leave three bits of headroom for elimination on at most four rows.
+      shift =
+          std::max(shift, sum.exponent -
+                              (std::numeric_limits<double>::max_exponent - 3));
+    }
+  }
+  for (int row = 0; row < p; ++row) {
+    for (int col = 0; col < n; ++col) {
+      const ScaledSum& sum = sums[row][col];
+      (*R)(row, col) = std::ldexp(sum.mantissa, sum.exponent - shift);
+    }
+  }
+  return shift;
+}
+
+}  // namespace
+
+// Solves S₁ᵀ X s₁₁ - X = C, where S₁ is upper quasi-triangular and s₁₁ is
+// 1-by-1 or 2-by-2. Since S₁ᵀ is lower quasi-triangular, block row i of X
+// depends only on rows 0..i-1, so the block rows are determined in order.
+// This block traversal is mirrored in SolveTransposedSylvester; only the
+// residual update and the local operator differ. Keep the two in sync.
+MatrixXd SolveTransposedDiscreteSylvester(
+    const Eigen::Ref<const MatrixXd>& S_1,
+    const Eigen::Ref<const MatrixXd>& s_11,
+    const Eigen::Ref<const MatrixXd>& C) {
+  const int q{static_cast<int>(S_1.rows())};
+  const int n{static_cast<int>(s_11.rows())};
+  DRAKE_DEMAND(S_1.cols() == q);
+  DRAKE_DEMAND(s_11.cols() == n);
+  DRAKE_DEMAND(C.rows() == q);
+  DRAKE_DEMAND(C.cols() == n);
+  DRAKE_DEMAND(n <= 2);
+  MatrixXd X(q, n);
+  int i{0};
+  while (i < q) {
+    // Eigen's RealSchur stores a 1-by-1 block with an exact zero
+    // subdiagonal and a 2-by-2 block with a structural nonzero subdiagonal.
+    // Use that structure instead of a tolerance, which can split a genuine
+    // block when its entries span many scales.
+    const bool is_2x2{(i + 1 < q) && (S_1(i + 1, i) != 0.0)};
+    const int p{is_2x2 ? 2 : 1};
+    Matrix2d B = Matrix2d::Zero();
+    B.topLeftCorner(p, p) = S_1.block(i, i, p, p).transpose();
+    Matrix2d R = Matrix2d::Zero();
+    R.topLeftCorner(p, n) = C.middleRows(i, p);
+    if (i > 0) {
+      for (int row = 0; row < p; ++row) {
+        for (int col = 0; col < n; ++col) {
+          double known = 0;
+          for (int j = 0; j < i; ++j) {
+            for (int k = 0; k < n; ++k) {
+              const double coefficient = S_1(j, i + row) * s_11(k, col);
+              known += coefficient * X(j, k);
+            }
+          }
+          R(row, col) -= known;
+        }
+      }
+    }
+    const int rhs_shift =
+        R.allFinite() ? 0 : CalcScaledResidual(S_1, s_11, C, X, i, p, &R);
+    // Vectorize B X_i s₁₁ - X_i = R with column-major ordering:
+    // (s₁₁ᵀ ⊗ B - I) vec(X_i) = vec(R).
+    const int d{p * n};
+    Eigen::Matrix4d M = Eigen::Matrix4d::Zero();
+    for (int col = 0; col < n; ++col) {
+      for (int row = 0; row < p; ++row) {
+        const int r{col * p + row};
+        for (int k = 0; k < n; ++k) {
+          for (int l = 0; l < p; ++l) {
+            M(r, k * p + l) += s_11(k, col) * B(row, l);
+          }
+        }
+        M(r, r) -= 1.0;
+      }
+    }
+    Eigen::Vector4d rhs = Eigen::Vector4d::Zero();
+    for (int col = 0; col < n; ++col) {
+      for (int row = 0; row < p; ++row) rhs(col * p + row) = R(row, col);
+    }
+    Eigen::Vector4d x = Eigen::Vector4d::Zero();
+    // The local operator is nonsingular. A rank cutoff can discard a small
+    // pivot that is necessary for the solution.
+    x.head(d) = M.topLeftCorner(d, d).partialPivLu().solve(rhs.head(d));
+    if (rhs_shift != 0) {
+      for (int j = 0; j < d; ++j) x(j) = std::ldexp(x(j), rhs_shift);
+    }
+    for (int col = 0; col < n; ++col) {
+      for (int row = 0; row < p; ++row) X(i + row, col) = x(col * p + row);
+    }
+    i += p;
+  }
+  return X;
+}
+
 MatrixXd SolveReducedRealDiscreteLyapunovEquation(
     const Eigen::Ref<const MatrixXd>& S,
     const Eigen::Ref<const MatrixXd>& Q_bar) {
@@ -133,12 +280,8 @@ MatrixXd SolveReducedRealDiscreteLyapunovEquation(
   //
   //    S₁'X₁S₁ - X₁     = -Q₁ - sx̅₁₁s' - [s(S₁'x̅)' + (S₁'x̅)s']      (4.3)
 
-  int n{1};  // n equals the size of the n-by-n block in the left-upper
-             // corner of S.
-  // Check if the top block of S is 1-by-1 or 2-by-2.
-  if (std::abs(S(1, 0)) > kTolerance * S.norm()) {
-    n = 2;
-  }
+  // Eigen's real Schur form marks a 2-by-2 block with a nonzero subdiagonal.
+  const int n{S(1, 0) != 0.0 ? 2 : 1};
   // TODO(FischerGundlach) Reserve memory and pass it to recursive function
   // calls.
   const MatrixXd s_11{S.topLeftCorner(n, n)};
@@ -148,67 +291,17 @@ MatrixXd SolveReducedRealDiscreteLyapunovEquation(
   const MatrixXd q_bar{Q_bar.transpose().bottomLeftCorner(m - n, n)};
   const MatrixXd Q_1{Q_bar.bottomRightCorner(m - n, m - n)};
 
-  MatrixXd x_bar_11(n, n), x_bar(m - n, n);
+  MatrixXd x_bar_11(n, n);
   if (n == 1) {
     // solving equation 4.1
     x_bar_11 << Solve1By1RealDiscreteLyapunovEquation(s_11, q_bar_11);
-    // solving equation 4.2
-    const MatrixXd lhs{s_11(0) * S_1.transpose() -
-                       MatrixXd::Identity(S_1.cols(), S_1.rows())};
-    const VectorXd rhs{-q_bar - s * x_bar_11 * s_11};
-    x_bar << lhs.colPivHouseholderQr().solve(rhs);
   } else {
     // solving equation 4.1
     x_bar_11 << Solve2By2RealDiscreteLyapunovEquation(s_11, q_bar_11);
-    // solving equation 4.2
-    // The equation reads as S₁'x̅s₁₁ - x̅      = -q̅₁₁ - sx̅₁₁s₁,
-    // where S₁ ∈ ℝᵐ⁻²ˣᵐ⁻²; x̅, q̅₁₁, s ∈ ℝᵐ⁻²ˣ² and s₁₁, x̅₁₁, s₁ ∈ ℝ²ˣ².
-    // We solve the linear equation by vectorization and feeding it into
-    // colPivHouseHolderQr().
-    //
-    //  Notation:
-    //
-    //  The elements in s₁₁ are names as the following:
-    //  s₁₁ = [s₁₁(0,0) s₁₁(0,1); s₁₁(1,0) s₁₁(1,1)].
-    //  Note that eigen starts counting at 0, and not as above at 1.
-    //
-    //  The ith column of a matrix is accessed by [i], i.e. the first column
-    //  of x̅ is x̅[0].
-    //
-    //  Writing out the lhs of equation 4.2 gives:
-    //
-    //  S₁'x̅s₁₁ - x̅ =
-    //
-    //  [ s₁₁(0,0)*S₁' - I,      s₁₁(1,0)*S₁'] * [x̅[0]]
-    //  [ s₁₁(0,1)*S₁'    ,  s₁₁(1,1)*S₁' - I]   [x̅[1]]
-    //
-    //  Define:
-    //
-    //  x_bar_vec = [x̅[0]' x̅[1]']' where [i] is the ith column
-    //
-    //  lhs = [s₁(0,0)*S₁' - I s₁₁(1,0)*S₁'; s₁₁(0,1)*S₁' s₁₁(1,1)*S₁' - I]
-    //
-    //  rhs = -[(q̅+sx̅₁₁s₁₁)[0]' (q̅+sx̅₁₁s₁₁)[1]']'
-    //
-    //  lhs*x_vec = rhs.
-    //
-    //  This expression can be fed into colPivHouseHolderQr() and solved.
-    //  Finally, construct x_bar from x_vec.
-    //
-
-    MatrixXd lhs(2 * (m - 2), 2 * (m - 2));
-    lhs << s_11(0, 0) * S_1.transpose() - MatrixXd::Identity(m - 2, m - 2),
-        s_11(1, 0) * S_1.transpose(), s_11(0, 1) * S_1.transpose(),
-        s_11(1, 1) * S_1.transpose() - MatrixXd::Identity(m - 2, m - 2);
-
-    VectorXd rhs(2 * (m - 2), 1);
-    rhs << (-q_bar - s * x_bar_11 * s_11).col(0),
-        (-q_bar - s * x_bar_11 * s_11).col(1);
-
-    VectorXd x_bar_vec{lhs.colPivHouseholderQr().solve(rhs)};
-    x_bar.col(0) = x_bar_vec.segment(0, m - 2);
-    x_bar.col(1) = x_bar_vec.segment(m - 2, m - 2);
   }
+  // solving equation 4.2: S₁'x̅s₁₁ - x̅ = -q̅₁₁ - sx̅₁₁s₁₁
+  const MatrixXd rhs{-q_bar - s * x_bar_11 * s_11};
+  const MatrixXd x_bar = SolveTransposedDiscreteSylvester(S_1, s_11, rhs);
 
   // Set up equation 4.3
   const Eigen::MatrixXd temp_summand{s * (S_1.transpose() * x_bar).transpose()};
