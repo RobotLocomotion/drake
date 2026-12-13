@@ -648,6 +648,36 @@ GTEST_TEST(ProcessModelDirectivesTest, FlattenCollisionGroups) {
   // collision filtering, see CollisionFilterGroupSmokeTest.
 }
 
+GTEST_TEST(ProcessModelDirectivesTest, FlattenFreeBodyPose) {
+  // A table in the outer scope would silently give the part the wrong pose
+  // if flattening left the reference to the inner table unqualified.
+  const ModelDirectives directives = LoadModelDirectivesFromString(R"(
+directives:
+  - add_model:
+      name: table
+      file: package://process_model_directives_test/simple_model.sdf
+      default_free_body_pose:
+        base:
+          translation: [5, 0, 0]
+  - add_model_instance:
+      name: cell
+  - add_directives:
+      file: package://process_model_directives_test/scoped_free_body_pose.dmd.yaml
+      model_namespace: cell
+)");
+  MultibodyPlant<double> plant(0.0);
+  auto parser = make_parser(&plant);
+  ModelDirectives flat;
+  FlattenModelDirectives(directives, parser->package_map(), &flat);
+  ProcessModelDirectives(flat, parser.get());
+  plant.Finalize();
+  const auto context = plant.CreateDefaultContext();
+  const auto& part =
+      plant.GetBodyByName("base", plant.GetModelInstanceByName("cell::part"));
+  const auto& X_WP = plant.EvalBodyPoseInWorld(*context, part);
+  EXPECT_EQ(X_WP.translation().x(), 2.25);
+}
+
 GTEST_TEST(ProcessModelDirectivesTest, FlattenWithWorld) {
   // Test that frames named "world" are unaffected by the model namespace.
   const std::string kDirectives = R"(

@@ -52,6 +52,12 @@ AddModel ApplyDirectiveNamespace(const AddModel& orig,
   if (model_namespace.empty()) return orig;
   AddModel result = orig;
   result.name = DmdScopedNameJoin(model_namespace, orig.name).to_string();
+  for (auto& [child_name, pose] : result.default_free_body_pose) {
+    if (pose.base_frame) {
+      pose.base_frame =
+          DmdScopedNameJoin(model_namespace, *pose.base_frame).to_string();
+    }
+  }
   return result;
 }
 
