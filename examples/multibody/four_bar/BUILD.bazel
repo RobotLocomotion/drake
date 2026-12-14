@@ -1,10 +1,5 @@
 load("//tools/lint:lint.bzl", "add_lint_tests")
-load(
-    "//tools/skylark:drake_cc.bzl",
-    "drake_cc_binary",
-    "drake_cc_googletest",
-    "drake_cc_library",
-)
+load("//tools/skylark:drake_cc.bzl", "drake_cc_binary")
 
 package(default_visibility = ["//visibility:private"])
 
@@ -40,37 +35,21 @@ drake_cc_binary(
     ],
 )
 
-drake_cc_library(
-    name = "assemble_welds",
-    srcs = ["assemble_welds.cc"],
-    hdrs = ["assemble_welds.h"],
-    visibility = ["//examples/multibody/strandbeest_unassembled:__pkg__"],
-    deps = [
-        "//common:essential",
-        "//multibody/inverse_kinematics",
-        "//multibody/plant",
-        "//multibody/topology",
-        "//solvers:ipopt_solver",
-        "//solvers:mathematical_program",
-        "//solvers:mathematical_program_result",
-        "//systems/framework:context",
-    ],
-)
-
 drake_cc_binary(
     name = "four_bar_unassembled",
     srcs = ["four_bar_unassembled.cc"],
     data = [":models"],
     deps = [
-        ":assemble_welds",
         "//geometry:geometry_instance",
         "//geometry:geometry_roles",
         "//geometry:scene_graph",
         "//geometry:shape_specification",
         "//math:geometric_transform",
+        "//multibody/inverse_kinematics",
         "//multibody/parsing",
         "//multibody/plant",
         "//multibody/tree",
+        "//solvers:ipopt_solver",
         "//solvers:mathematical_program_result",
         "//systems/analysis:simulator",
         "//systems/analysis:simulator_gflags",
@@ -87,21 +66,6 @@ drake_cc_binary(
         # Long enough to exercise the playback, short enough not to slow the
         # test.
         "--assembly_playback_time=0.2",
-    ],
-)
-
-drake_cc_googletest(
-    name = "assemble_welds_test",
-    data = [":models"],
-    deps = [
-        ":assemble_welds",
-        "//common:text_logging_spdlog",
-        "//common/test_utilities:eigen_matrix_compare",
-        "//common/test_utilities:expect_throws_message",
-        "//multibody/parsing",
-        "//multibody/plant",
-        "//multibody/tree",
-        "//solvers:ipopt_solver",
     ],
 )
 

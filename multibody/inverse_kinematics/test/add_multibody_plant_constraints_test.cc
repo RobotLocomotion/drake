@@ -407,6 +407,70 @@ GTEST_TEST(AdditionalTests, WeldClosingPlanarLoop) {
   EXPECT_FALSE(solve(0.0).first);
 }
 
+// Finalize() closes a kinematic loop by splitting a link into a primary and a
+// shadow, held together by a weld constraint that Finalize() adds. That weld is
+// imposed like any other.
+GTEST_TEST(AdditionalTests, LoopClosingWeld) {
+  auto plant = std::make_shared<MultibodyPlant<double>>(0.01);
+  plant->set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
+  // A planar four-bar linkage, built unassembled. Each link's frame is at one
+  // end, with the link along its x axis. The ground pivots are 2 m apart, and
+  // the crank, coupler, and rocker are 1, 2.2, and 1.5 m long.
+  const auto M = SpatialInertia<double>::SolidBoxWithMass(1, 1, 1, 1);
+  const RigidBody<double>& crank = plant->AddRigidBody("crank", M);
+  const RigidBody<double>& coupler = plant->AddRigidBody("coupler", M);
+  const RigidBody<double>& rocker = plant->AddRigidBody("rocker", M);
+  auto pin = [&](const char* name, const RigidBody<double>& parent,
+                 double x_on_parent, const RigidBody<double>& child,
+                 double x_on_child) -> const RevoluteJoint<double>& {
+    return plant->AddJoint<RevoluteJoint>(
+        name, parent, RigidTransformd(Vector3d(x_on_parent, 0, 0)), child,
+        RigidTransformd(Vector3d(x_on_child, 0, 0)), Vector3d::UnitY());
+  };
+  const RevoluteJoint<double>& world_crank =
+      pin("world_crank", plant->world_body(), 0, crank, 0);
+  pin("crank_coupler", crank, 1, coupler, 0);
+  pin("coupler_rocker", coupler, 2.2, rocker, 1.5);
+  pin("world_rocker", plant->world_body(), 2, rocker, 0);
+  plant->Finalize();
+  ASSERT_EQ(plant->num_loop_constraints(), 1);
+  const RigidBody<double>& shadow =
+      plant->get_body(BodyIndex(plant->num_user_bodies()));
+  ASSERT_TRUE(shadow.is_ephemeral());
+  const RigidBody<double>& primary = shadow.primary_link();
+
+  // With the crank turned, the shadow is both displaced and rotated relative
+  // to its primary.
+  auto context = plant->CreateDefaultContext();
+  world_crank.set_angle(context.get(), 0.5);
+  const RigidTransformd X_PS = plant->CalcRelativeTransform(
+      *context, primary.body_frame(), shadow.body_frame());
+  ASSERT_GT(X_PS.translation().norm(), 0.1);
+  const Eigen::AngleAxisd angle_axis_PS = X_PS.rotation().ToAngleAxis();
+  ASSERT_GT(angle_axis_PS.angle(), 0.1);
+
+  solvers::MathematicalProgram prog;
+  auto q = prog.NewContinuousVariables(plant->num_positions());
+  auto constraints =
+      AddMultibodyPlantConstraints(plant, q, &prog, context.get());
+  // Joint limits, plus position and orientation for the weld.
+  ASSERT_EQ(constraints.size(), 3);
+  EXPECT_NE(
+      dynamic_cast<const PositionConstraint*>(constraints[1].evaluator().get()),
+      nullptr);
+  EXPECT_NE(dynamic_cast<const OrientationVectorConstraint*>(
+                constraints[2].evaluator().get()),
+            nullptr);
+  // They measure the shadow's position and orientation relative to its
+  // primary.
+  const VectorXd q_value = plant->GetPositions(*context);
+  EXPECT_TRUE(CompareMatrices(prog.EvalBinding(constraints[1], q_value),
+                              X_PS.translation(), 1e-14));
+  EXPECT_TRUE(CompareMatrices(prog.EvalBinding(constraints[2], q_value),
+                              angle_axis_PS.angle() * angle_axis_PS.axis(),
+                              1e-14));
+}
+
 // Tests the interaction between joint locking and constraints, in the simple
 // case where floating joints are parented on the world.
 GTEST_TEST(AdditionalTests, QuaternionsAndJointLimitsAndLocks1) {
@@ -518,25 +582,44 @@ GTEST_TEST(AdditionalTests, QuaternionsAndJointLimitsAndLocks1) {
       prog2.GetInitialGuess(q2.segment(joint1.position_start(), 4)),
       Eigen::Vector4d(1, 0, 0, 0)));  // Drake ordering, not Eigen's.
 
-  // Returns joint1's initial guess, given its quaternion in the context.
-  auto initial_guess = [&](const Eigen::Vector4d& wxyz) {
-    joint1.SetQuaternion(&*context, Eigen::Quaternion<double>(
-                                        wxyz[0], wxyz[1], wxyz[2], wxyz[3]));
+  // Returns the initial guess for `joint`, given its quaternion in the
+  // context. If `joint` is locked, also checks that it is held there.
+  auto initial_guess = [&](const QuaternionFloatingJoint<double>& joint,
+                           const Eigen::Vector4d& wxyz) {
+    joint.SetQuaternion(&*context, Eigen::Quaternion<double>(wxyz[0], wxyz[1],
+                                                             wxyz[2], wxyz[3]));
     solvers::MathematicalProgram prog3;
     auto q3 = prog3.NewContinuousVariables(plant->num_positions());
     AddMultibodyPlantConstraints(plant, q3, &prog3, context.get());
-    return prog3.GetInitialGuess(q3.segment(joint1.position_start(), 4)).eval();
+    const int start = joint.position_start();
+    const Eigen::Vector4d guess = prog3.GetInitialGuess(q3.segment<4>(start));
+    if (joint.is_locked(*context)) {
+      const auto& bounds = prog3.bounding_box_constraints().front().evaluator();
+      EXPECT_TRUE(
+          CompareMatrices(bounds->lower_bound().segment<4>(start), guess));
+      EXPECT_TRUE(
+          CompareMatrices(bounds->upper_bound().segment<4>(start), guess));
+    }
+    return guess;
   };
-  // Quaternions whose squared norm would overflow or underflow still keep
-  // their orientation.
-  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d(0, 1e200, 0, 0)),
-                              Eigen::Vector4d(0, 1, 0, 0)));
-  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d(0, 1e-200, 0, 0)),
-                              Eigen::Vector4d(0, 1, 0, 0)));
-  // A zero quaternion can't be normalized, so its initial guess is the
-  // identity.
-  EXPECT_TRUE(CompareMatrices(initial_guess(Eigen::Vector4d::Zero()),
-                              Eigen::Vector4d(1, 0, 0, 0)));
+  // joint1 is unlocked and joint2 is locked; both are treated alike.
+  for (const QuaternionFloatingJoint<double>* joint : {&joint1, &joint2}) {
+    SCOPED_TRACE(joint->name());
+    // Quaternions whose squared norm, or even norm, would overflow or
+    // underflow still keep their orientation.
+    EXPECT_TRUE(
+        CompareMatrices(initial_guess(*joint, Eigen::Vector4d(0, 1e200, 0, 0)),
+                        Eigen::Vector4d(0, 1, 0, 0)));
+    EXPECT_TRUE(
+        CompareMatrices(initial_guess(*joint, Eigen::Vector4d(0, 1e-200, 0, 0)),
+                        Eigen::Vector4d(0, 1, 0, 0)));
+    EXPECT_TRUE(
+        CompareMatrices(initial_guess(*joint, Eigen::Vector4d::Constant(1e308)),
+                        Eigen::Vector4d::Constant(0.5)));
+    // A zero quaternion can't be normalized, so it is replaced by the identity.
+    EXPECT_TRUE(CompareMatrices(initial_guess(*joint, Eigen::Vector4d::Zero()),
+                                Eigen::Vector4d(1, 0, 0, 0)));
+  }
 }
 
 // Tests the interaction between joint locking and constraints, in the unusual
