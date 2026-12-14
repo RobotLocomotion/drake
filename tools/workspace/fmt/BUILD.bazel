@@ -101,7 +101,7 @@ install(
 install_license(
     name = "install_license",
     doc_dest = "share/doc/fmt",
-    licenses = ["@module_fmt//:license"],
+    licenses = ["@module_fmt//:package_metadata_license"],
 )
 
 install(
