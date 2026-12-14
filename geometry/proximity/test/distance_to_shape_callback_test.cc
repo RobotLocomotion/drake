@@ -130,6 +130,58 @@ GTEST_TEST(SignedDistanceCallbackTests, BoxBoxBarelyPenetrating) {
   EXPECT_TRUE(CompareMatrices(pairs[0].nhat_BA_W, Vector3d::UnitX(), 1e-14));
 }
 
+// Regression test for #25411: FCL crashed on these ellipsoids about 1e14 m from
+// the origin. The result there must match the result near the origin.
+GTEST_TEST(SignedDistanceCallbackTests, EllipsoidsFarFromOrigin) {
+  Eigen::Matrix3d R_WA;
+  R_WA << 0.26105178955343883, -0.812270902751355, 0.5216013264117012,
+      -0.9003752634059274, -0.010032060117285635, 0.4349985549591056,
+      -0.34810393306834947, -0.5831940828860509, -0.7339675152682468;
+  Eigen::Matrix3d R_WB;
+  R_WB << -0.3685374751957531, -0.385516006002137, -0.84590634144242,
+      -0.3926302805424446, 0.8893608341862076, -0.2342621809357503,
+      0.842627789820334, 0.2457940514572582, -0.47912805395919555;
+  const Ellipsoid ellipsoid(0.05, 0.08, 0.03);
+  auto compute = [&](const Vector3d& p_WAo, const Vector3d& p_AoBo_W) {
+    const RigidTransformd X_WA(RotationMatrixd(R_WA), p_WAo);
+    const RigidTransformd X_WB(RotationMatrixd(R_WB), p_WAo + p_AoBo_W);
+    // The callback orders the pair by id, so A gets the smaller id.
+    const GeometryId id_A = GeometryId::get_new_id();
+    const GeometryId id_B = GeometryId::get_new_id();
+    std::unique_ptr<fcl::CollisionObjectd> obj_A =
+        MakeBackendObject<FclBackend>(ellipsoid, id_A, /* is_dynamic= */ true,
+                                      X_WA);
+    std::unique_ptr<fcl::CollisionObjectd> obj_B =
+        MakeBackendObject<FclBackend>(ellipsoid, id_B, /* is_dynamic= */ true,
+                                      X_WB);
+    const unordered_map<GeometryId, RigidTransformd> X_WGs{{id_A, X_WA},
+                                                           {id_B, X_WB}};
+    std::vector<SignedDistancePair<double>> pairs;
+    shape_distance::CallbackData<double> data{nullptr, &X_WGs, kInf, &pairs};
+    data.request = MakeProximityEngineRequest();
+    double max_dist = kInf;
+    shape_distance::Callback<double>(obj_A.get(), obj_B.get(), &data, max_dist);
+    DRAKE_DEMAND(pairs.size() == 1);
+    return pairs[0];
+  };
+  const Vector3d p_WAo_far(43153267287168.49, 88179500725778.06,
+                           -33953729409742.08);
+  // The issue's concentric pair, and B offset by an amount that is exactly
+  // representable at p_WAo_far.
+  for (const Vector3d& p_AoBo_W :
+       {Vector3d(0, 0, 0), Vector3d(0.03125, 0, 0)}) {
+    const SignedDistancePair<double> at_origin =
+        compute(Vector3d::Zero(), p_AoBo_W);
+    const SignedDistancePair<double> far_away = compute(p_WAo_far, p_AoBo_W);
+    EXPECT_LT(at_origin.distance, 0);
+    EXPECT_NEAR(far_away.distance, at_origin.distance, 1e-12);
+    EXPECT_TRUE(CompareMatrices(far_away.p_ACa, at_origin.p_ACa, 1e-12));
+    EXPECT_TRUE(CompareMatrices(far_away.p_BCb, at_origin.p_BCb, 1e-12));
+    // We don't compare nhat_BA_W. This far from the origin, the pair counts as
+    // touching, which gives NaN for ellipsoids.
+  }
+}
+
 // Confirms that non-positive thresholds produce the right value. Creates three
 // spheres: A, B, & C. A is separated from B & C and B & C are penetrating.
 // We confirm that query tolerance of 0, returns B & C and that a tolerance
