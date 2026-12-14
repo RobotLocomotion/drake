@@ -7,7 +7,6 @@
 #include <stdexcept>
 
 #include <Eigen/LU>
-#include <Eigen/QR>
 
 #include "drake/common/drake_assert.h"
 #include "drake/common/is_approx_equal_abstol.h"
@@ -87,7 +86,6 @@ namespace internal {
 
 using Eigen::Matrix3d;
 using Eigen::Vector3d;
-using Eigen::VectorXd;
 
 Vector1d Solve1By1RealDiscreteLyapunovEquation(
     const Eigen::Ref<const Vector1d>& A, const Eigen::Ref<const Vector1d>& Q) {
@@ -106,10 +104,9 @@ Matrix2d Solve2By2RealDiscreteLyapunovEquation(
       A(1, 1) * A(1, 1) - 1;
   const Vector3d Q_vec(-Q(0, 0), -Q(0, 1), -Q(1, 1));
 
-  // See https://eigen.tuxfamily.org/dox/group__TutorialLinearAlgebra.html for
-  // quick overview of possible solver algorithms.
-  // ColPivHouseholderQR is accurate and fast for small systems.
-  const Vector3d x{A_vec.colPivHouseholderQr().solve(Q_vec)};
+  // The 3x3 system is nonsingular by the uniqueness precondition. Partial
+  // pivoting preserves a small but necessary pivot.
+  const Vector3d x{A_vec.partialPivLu().solve(Q_vec)};
   Matrix2d X;
   X << x(0), x(1), x(1), x(2);
 
@@ -142,7 +139,7 @@ int CalcScaledResidual(const Eigen::Ref<const MatrixXd>& S_1,
                        const Eigen::Ref<const MatrixXd>& s_11,
                        const Eigen::Ref<const MatrixXd>& C, const MatrixXd& X,
                        int i, int p, Matrix2d* R) {
-  const int n = s_11.rows();
+  const int n{static_cast<int>(s_11.rows())};
   if (!S_1.block(0, i, i, p).allFinite() || !s_11.allFinite() ||
       !C.middleRows(i, p).allFinite() || !X.topRows(i).allFinite()) {
     return 0;
@@ -184,8 +181,9 @@ int CalcScaledResidual(const Eigen::Ref<const MatrixXd>& S_1,
 // Solves S₁ᵀ X s₁₁ - X = C, where S₁ is upper quasi-triangular and s₁₁ is
 // 1-by-1 or 2-by-2. Since S₁ᵀ is lower quasi-triangular, block row i of X
 // depends only on rows 0..i-1, so the block rows are determined in order.
-// This block traversal is mirrored in SolveTransposedSylvester; only the
-// residual update and the local operator differ. Keep the two in sync.
+// This block traversal is mirrored in SolveTransposedSylvester; the residual
+// update and local operator differ, and this version also has the
+// scaled-overflow fallback. Keep the two in sync.
 MatrixXd SolveTransposedDiscreteSylvester(
     const Eigen::Ref<const MatrixXd>& S_1,
     const Eigen::Ref<const MatrixXd>& s_11,
