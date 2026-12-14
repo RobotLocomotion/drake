@@ -2,9 +2,8 @@
 <!--
 The twelve legs of Theo Jansen's Strandbeest, described as UNASSEMBLED parts:
 six pairs of mirror-image legs along the crankshaft, with their cranks a sixth
-of a turn apart, as in examples/multibody/strandbeest. See JansenParts.xacro
-for the parts, and strandbeest_unassembled.cc, which assembles and runs this
-model.
+of a turn apart. See JansenParts.xacro for the parts, and
+strandbeest_unassembled.cc, which assembles and runs this model.
 
 The chassis floats free, held up only by its legs, and the crankshaft turns on
 it, so that the legs walk it along the ground. Each leg's four bars and two
