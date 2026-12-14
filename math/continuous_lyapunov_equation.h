@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Eigen/Dense>
-#include <Eigen/QR>
 
 #include "drake/common/eigen_types.h"
 
@@ -59,7 +58,7 @@ Eigen::MatrixXd RealContinuousLyapunovEquation(
 namespace internal {
 
 // Subroutines which help special cases. These cases are also called within
-// SolveReducedRealContinuousLyapunovFunction.
+// SolveReducedRealContinuousLyapunovEquation.
 
 Vector1d Solve1By1RealContinuousLyapunovEquation(
     const Eigen::Ref<const Vector1d>& A, const Eigen::Ref<const Vector1d>& Q);
@@ -67,6 +66,16 @@ Vector1d Solve1By1RealContinuousLyapunovEquation(
 Eigen::Matrix2d Solve2By2RealContinuousLyapunovEquation(
     const Eigen::Ref<const Eigen::Matrix2d>& A,
     const Eigen::Ref<const Eigen::Matrix2d>& Q);
+
+// Solves S₁ᵀ X + X s₁₁ = C. Precondition: S₁ is upper quasi-triangular
+// in real Schur form: each 1-by-1 block has an exact zero below it, and each
+// 2-by-2 block has a nonzero subdiagonal and exact zeros below it. s₁₁ is
+// 1-by-1 or 2-by-2; the local operator is nonsingular (no eigenvalue of S₁
+// negates an eigenvalue of s₁₁).
+Eigen::MatrixXd SolveTransposedSylvester(
+    const Eigen::Ref<const Eigen::MatrixXd>& S_1,
+    const Eigen::Ref<const Eigen::MatrixXd>& s_11,
+    const Eigen::Ref<const Eigen::MatrixXd>& C);
 
 // If the problem size is larger than 2-by-2, then it is reduced into a form
 // which can be recursively solved by smaller problems.
