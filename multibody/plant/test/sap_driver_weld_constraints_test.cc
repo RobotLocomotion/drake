@@ -63,13 +63,10 @@ struct TestConfig {
   // it) and bodyA_anchored is ignored.
   bool bodyA_is_world{};
   bool bodyA_anchored{};
-  // If true, body B is welded to the world. Combined with a body A that has
-  // no DOFs, the constraint is rejected.
+  // If true, body B is the world body itself (rather than a body welded to
+  // it) and bodyB_anchored is ignored.
+  bool bodyB_is_world{};
   bool bodyB_anchored{};
-  // If true, the constraint is added with its bodies in the order (B, A)
-  // instead of (A, B), so that body A is the constraint's second body. Only
-  // used when body A has no DOFs.
-  bool swap_bodies{};
 };
 
 // This provides the suffix for each test parameter: the test config
@@ -106,16 +103,16 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
         plant_.WeldFrames(plant_.world_frame(), bodyA_->body_frame());
       }
     }
-    bodyB_ = &plant_.AddRigidBody("B", M_BBcm);
-    if (config.bodyB_anchored) {
-      plant_.WeldFrames(plant_.world_frame(), bodyB_->body_frame());
+    if (config.bodyB_is_world) {
+      bodyB_ = &plant_.world_body();
+    } else {
+      bodyB_ = &plant_.AddRigidBody("B", M_BBcm);
+      if (config.bodyB_anchored) {
+        plant_.WeldFrames(plant_.world_frame(), bodyB_->body_frame());
+      }
     }
 
-    if (config.swap_bodies) {
-      plant_.AddWeldConstraint(*bodyB_, X_BQ_, *bodyA_, X_AP_);
-    } else {
-      plant_.AddWeldConstraint(*bodyA_, X_AP_, *bodyB_, X_BQ_);
-    }
+    plant_.AddWeldConstraint(*bodyA_, X_AP_, *bodyB_, X_BQ_);
 
     plant_.Finalize();
 
@@ -161,7 +158,7 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
 
   // Body A has no DOFs if it is anchored to the world or is the world.
   const bool bodyA_has_dofs = !config.bodyA_is_world && !config.bodyA_anchored;
-  const bool bodyB_has_dofs = !config.bodyB_anchored;
+  const bool bodyB_has_dofs = !config.bodyB_is_world && !config.bodyB_anchored;
   EXPECT_EQ(plant_.num_velocities(), 6 * (bodyA_has_dofs + bodyB_has_dofs));
 
   // A constraint between two bodies that are World or welded to it is
@@ -172,8 +169,6 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
         ".*both are welded to the world.*");
     return;
   }
-  ASSERT_TRUE(bodyB_has_dofs);
-  ASSERT_FALSE(config.swap_bodies && bodyA_has_dofs);
 
   // Place Bo at known offset from Ao; this does *not* satisfy the
   // constraint. We'll observe a non-zero value when evaluating the constraint
@@ -184,8 +179,10 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
         context_.get(), *bodyA_,
         RigidTransformd(kRotationOffset_, Vector3d::Zero()));
   }
-  plant_.SetFloatingBaseBodyPoseInWorldFrame(
-      context_.get(), *bodyB_, RigidTransformd(kRotationOffset_, kOffset_));
+  if (bodyB_has_dofs) {
+    plant_.SetFloatingBaseBodyPoseInWorldFrame(
+        context_.get(), *bodyB_, RigidTransformd(kRotationOffset_, kOffset_));
+  }
   const ContactProblemCache<double>& problem_cache =
       SapDriverTest::EvalContactProblemCache(sap_driver(), *context_);
   const SapContactProblem<double>& problem = *problem_cache.sap_problem;
@@ -200,13 +197,15 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   // Verify it is a SapWeldConstraint as expected.
   ASSERT_NE(constraint, nullptr);
 
-  // One clique if body A has no DOFs, two if it does.
-  const int expected_num_cliques = bodyA_has_dofs ? 2 : 1;
+  // One clique if either body has no DOFs, two otherwise.
+  const int expected_num_cliques = bodyA_has_dofs && bodyB_has_dofs ? 2 : 1;
   EXPECT_EQ(constraint->num_cliques(), expected_num_cliques);
   if (expected_num_cliques == 1) {
-    // Body B's tree. An anchored body A forms tree 0 (with no DOFs), while
-    // the world body is in no tree.
-    EXPECT_EQ(constraint->first_clique(), config.bodyA_is_world ? 0 : 1);
+    // The tree of the body with DOFs. Trees are numbered in the order their
+    // bodies were added (A, then B). An anchored body forms a tree with no
+    // DOFs, while the world body is in no tree.
+    EXPECT_EQ(constraint->first_clique(),
+              bodyB_has_dofs && !config.bodyA_is_world ? 1 : 0);
     EXPECT_THROW(constraint->second_clique(), std::exception);
   } else {
     EXPECT_EQ(constraint->first_clique(), 0);
@@ -231,17 +230,12 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   //   g = (a_PQ_W, p_PQ_W)
   // a_PQ_W = θ⋅k is the axis-angle representation of of the relative
   // orientation between frames P and Q, expressed the world frame.
-  //
-  // When the bodies are swapped, the constraint's first frame is Q (on body B)
-  // and its second frame is P (on body A). In this test's expressions for g
-  // and its Jacobian, "P" and "Am" (or "Q" and "Bm") refer to the constraint's
-  // first (or second) frame and body.
 
   const Vector6d& g = constraint->constraint_function();
   const RigidTransformd& X_WA = plant_.EvalBodyPoseInWorld(*context_, *bodyA_);
   const RigidTransformd& X_WB = plant_.EvalBodyPoseInWorld(*context_, *bodyB_);
-  const RigidTransformd X_WP = config.swap_bodies ? X_WB * X_BQ_ : X_WA * X_AP_;
-  const RigidTransformd X_WQ = config.swap_bodies ? X_WA * X_AP_ : X_WB * X_BQ_;
+  const RigidTransformd X_WP = X_WA * X_AP_;
+  const RigidTransformd X_WQ = X_WB * X_BQ_;
 
   const Vector3d p_PQ_W = X_WQ.translation() - X_WP.translation();
   EXPECT_TRUE(CompareMatrices(g.template tail<3>(), p_PQ_W));
@@ -289,15 +283,14 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
                      -p_BBm_W(1),  p_BBm_W(0),           0).finished();
   // clang-format on
   if (expected_num_cliques == 1) {
-    // Only the fixture's body B moves. It is the constraint's second body, or
-    // its first body when the bodies are swapped.
+    // The single clique is body B's tree if B has DOFs, otherwise body A's.
     const MatrixXd& J = constraint->first_clique_jacobian().MakeDenseMatrix();
     // clang-format off
-      const MatrixXd J_expected = config.swap_bodies ?
-        -(MatrixXd(6, 6) <<        I3, Matrix3d::Zero(),
-                            -p_AAm_Wx,               I3).finished() :
+      const MatrixXd J_expected = bodyB_has_dofs ?
         (MatrixXd(6, 6) <<         I3, Matrix3d::Zero(),
-                            -p_BBm_Wx,               I3).finished();
+                            -p_BBm_Wx,               I3).finished() :
+        -(MatrixXd(6, 6) <<        I3, Matrix3d::Zero(),
+                            -p_AAm_Wx,               I3).finished();
     // clang-format on
     EXPECT_TRUE(
         CompareMatrices(J, J_expected, 8 * kEps, MatrixCompareType::relative));
@@ -327,16 +320,13 @@ std::vector<TestConfig> MakeTestCases() {
       {.description = "SingleClique", .bodyA_anchored = true},
       {.description = "TwoCliques", .bodyA_anchored = false},
       {.description = "WorldBodyA", .bodyA_is_world = true},
-      {.description = "WorldBodyB",
-       .bodyA_is_world = true,
-       .swap_bodies = true},
+      {.description = "WorldBodyB", .bodyB_is_world = true},
       {.description = "WorldAndAnchoredBody",
        .bodyA_is_world = true,
        .bodyB_anchored = true},
       {.description = "AnchoredBodyAndWorld",
-       .bodyA_is_world = true,
-       .bodyB_anchored = true,
-       .swap_bodies = true},
+       .bodyA_anchored = true,
+       .bodyB_is_world = true},
   };
 }
 
