@@ -14,8 +14,7 @@ pins form by splitting one of its parts in two, and the example program
 assembles them.
 
 The bar lengths are Jansen's published lengths ("holy numbers"), in units of
-0.01 m, matching the existing Drake Strandbeest example in
-examples/multibody/strandbeest. They are named by Jansen's letters, a to m; see
+0.01 m. They are named by Jansen's letters, a to m; see
 https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
 -->
 <sdf version="1.9" xmlns:xacro="http://ros.org/wiki/xacro"
@@ -37,7 +36,7 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
   <xacro:property name="jansen_l" value="0.078"/>
   <xacro:property name="jansen_m" value="0.150"/>
 
-  <!-- The bars are PVC pipe, as in the existing example. -->
+  <!-- The bars are PVC pipe. -->
   <xacro:property name="pvc_kg_per_m" value="0.476212462"/>
   <xacro:property name="pvc_radius_outer" value="0.03683"/>
   <xacro:property name="pvc_radius_inner" value="0.0266446"/>
@@ -49,8 +48,7 @@ https://en.wikipedia.org/wiki/Jansen%27s_linkage for the usual drawing.
   speed while twelve legs walk. -->
   <xacro:property name="crank_damping" value="50"/>
 
-  <!-- Friction between the feet and the ground, as in
-  examples/multibody/strandbeest. -->
+  <!-- Friction between the feet and the ground. -->
   <xacro:property name="mu_static" value="1"/>
   <xacro:property name="mu_dynamic" value="0.6"/>
   <xacro:macro name="friction">

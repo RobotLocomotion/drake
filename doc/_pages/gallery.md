@@ -119,7 +119,7 @@ penalty forces to model a closed loop topology, such as a four bar linkage.
 
 *Four Bar Source Code:* [https://github.com/RobotLocomotion/drake/tree/master/examples/multibody/four_bar](https://github.com/RobotLocomotion/drake/tree/master/examples/multibody/four_bar)
 
-*Strandbeest Source Code:* [https://github.com/RobotLocomotion/drake/tree/master/examples/multibody/strandbeest](https://github.com/RobotLocomotion/drake/tree/master/examples/multibody/strandbeest)
+*Strandbeest Source Code:* [https://github.com/RobotLocomotion/drake/tree/master/examples/multibody/strandbeest_unassembled](https://github.com/RobotLocomotion/drake/tree/master/examples/multibody/strandbeest_unassembled)
 
 # Hydroelastic contact between non-convex meshes
 
