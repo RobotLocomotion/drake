@@ -102,18 +102,20 @@ task-and-motion-planning framework.
 *Source Code:* [https://github.com/caelan/pddlstream#drake](https://github.com/caelan/pddlstream#drake)
 
 
-# Modelling Closed Loop Topologies
+# Modeling Closed Loop Topologies
 
-Drake has examples of combining its rigid body kinematic tree dynamics with
-penalty forces to model a closed loop topology, such as a four bar linkage.
+Drake has examples of modeling mechanisms with closed kinematic loops,
+such as a four-bar linkage. This is handled automatically when Drake
+discovers a loop. Models which are entered unassembled can be assembled
+using a Drake utility, prior to running a simulation.
 
 {% include video.html
-  url = "https://www.youtube.com/embed/X34hCwJ_iq8"
+  url = "https://www.youtube.com/embed/Cbndv33nm_4"
   full_width = true
 %}
 
 {% include video.html
-  url = "https://www.youtube.com/embed/MGdETFQVqMg"
+  url = "https://www.youtube.com/embed/Ph1efU23Lxw"
   full_width = true
 %}
 
