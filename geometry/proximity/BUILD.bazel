@@ -1225,8 +1225,12 @@ drake_cc_googletest(
 drake_cc_googletest(
     name = "collisions_exist_callback_test",
     deps = [
+        ":backend_utilities",
         ":collisions_exist_callback",
         ":fcl_backend",
+        "//geometry:shape_specification",
+        "//math:geometric_transform",
+        "@fmt",
     ],
 )
 

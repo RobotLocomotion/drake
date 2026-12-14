@@ -439,6 +439,33 @@ GTEST_TEST(DistanceToPoint, Ellipsoid) {
                       min_axis_G, kVectorTolerance));
 }
 
+// Regression test for #25411: far from the origin, the results for an ellipsoid
+// must match the results near the origin.
+GTEST_TEST(DistanceToPoint, EllipsoidFarFromOrigin) {
+  const RotationMatrix<double> R_WG(
+      AngleAxis<double>(M_PI / 5, Vector3d{1, 2, 3}.normalized()));
+  const Vector3d p_WGo_far(43153267287168.49, 88179500725778.06,
+                           -33953729409742.08);
+  const fcl::Ellipsoidd ellipsoid(1.5, 0.75, 1.25);
+  const GeometryId id = GeometryId::get_new_id();
+  auto compute = [&](const Vector3d& p_WGo, const Vector3d& p_GoQ_W) {
+    const RigidTransform<double> X_WG(R_WG, p_WGo);
+    DistanceToPoint<double> distance_to_point(id, X_WG, p_WGo + p_GoQ_W);
+    return distance_to_point(ellipsoid);
+  };
+  // Query points inside and outside of G, offset from Go by amounts that are
+  // exactly representable at p_WGo_far.
+  for (const Vector3d& p_GoQ_W :
+       {Vector3d(0.25, 0.5, -0.125), Vector3d(1.5, -1.25, 0.75)}) {
+    const SignedDistanceToPoint<double> at_origin =
+        compute(Vector3d::Zero(), p_GoQ_W);
+    const SignedDistanceToPoint<double> far_away = compute(p_WGo_far, p_GoQ_W);
+    EXPECT_NEAR(far_away.distance, at_origin.distance, 1e-12);
+    EXPECT_TRUE(CompareMatrices(far_away.p_GN, at_origin.p_GN, 1e-12));
+    EXPECT_TRUE(CompareMatrices(far_away.grad_W, at_origin.grad_W, 1e-12));
+  }
+}
+
 // Simple smoke test for signed distance to Halfspace. It does the following:
 //   Perform test of three different points w.r.t. a halfspace: outside, on
 //     surface, and inside.

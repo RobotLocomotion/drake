@@ -4,10 +4,14 @@
 #include <unordered_set>
 
 #include <fcl/fcl.h>
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include "drake/geometry/proximity/fcl_backend.h"
 #include "drake/geometry/proximity/proximity_utilities.h"
+#include "drake/geometry/proximity/test/backend_utilities.h"
+#include "drake/geometry/shape_specification.h"
+#include "drake/math/rigid_transform.h"
 
 namespace drake {
 namespace geometry {
@@ -120,6 +124,51 @@ GTEST_TEST(CollisionsExistCallback, RespectsCollisionFilter) {
   CallbackData data_after(&collision_filter);
   Callback(&box_A, &box_B, &data_after);
   EXPECT_FALSE(data_after.collisions_exist);
+}
+
+// Regression test for #25411: far from the origin, the result must match the
+// result near the origin.
+GTEST_TEST(CollisionsExistCallback, FarFromOrigin) {
+  const math::RotationMatrixd R_WA(
+      Eigen::AngleAxisd(M_PI / 5, Eigen::Vector3d(1, 2, 3).normalized()));
+  const math::RotationMatrixd R_WB(
+      Eigen::AngleAxisd(M_PI / 3, Eigen::Vector3d(-2, 1, 1).normalized()));
+  const Ellipsoid ellipsoid(0.05, 0.08, 0.03);
+  auto collides = [&](const Eigen::Vector3d& p_WAo,
+                      const Eigen::Vector3d& p_AoBo_W) {
+    const GeometryId id_A = GeometryId::get_new_id();
+    const GeometryId id_B = GeometryId::get_new_id();
+    CollisionFilter collision_filter;
+    collision_filter.AddGeometry(id_A, /* is_anchored = */ false);
+    collision_filter.AddGeometry(id_B, /* is_anchored = */ false);
+    const std::unique_ptr<CollisionObjectd> obj_A =
+        MakeBackendObject<FclBackend>(ellipsoid, id_A, /* is_dynamic= */ true,
+                                      math::RigidTransformd(R_WA, p_WAo));
+    const std::unique_ptr<CollisionObjectd> obj_B =
+        MakeBackendObject<FclBackend>(
+            ellipsoid, id_B, /* is_dynamic= */ true,
+            math::RigidTransformd(R_WB, p_WAo + p_AoBo_W));
+    CallbackData data(&collision_filter);
+    Callback(obj_A.get(), obj_B.get(), &data);
+    return data.collisions_exist;
+  };
+  const Eigen::Vector3d p_WAo_far(43153267287168.49, 88179500725778.06,
+                                  -33953729409742.08);
+  // B is offset by amounts that are exactly representable at p_WAo_far. They
+  // range from overlapping to separated, with many pairs close to touching.
+  const int kNumSteps = 8;
+  int num_collisions = 0;
+  for (int i = 0; i < kNumSteps; ++i) {
+    for (int j = 0; j < kNumSteps; ++j) {
+      const Eigen::Vector3d p_AoBo_W(i / 64.0, j / 64.0, 0);
+      SCOPED_TRACE(fmt::format("i = {}, j = {}", i, j));
+      const bool at_origin = collides(Eigen::Vector3d::Zero(), p_AoBo_W);
+      EXPECT_EQ(collides(p_WAo_far, p_AoBo_W), at_origin);
+      num_collisions += at_origin;
+    }
+  }
+  EXPECT_GT(num_collisions, 0);
+  EXPECT_LT(num_collisions, kNumSteps * kNumSteps);
 }
 
 }  // namespace

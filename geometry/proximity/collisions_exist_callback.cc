@@ -40,10 +40,21 @@ bool Callback(fcl::CollisionObjectd* object_A_ptr,
   // This callback only works for a single contact, this confirms a request
   // hasn't been made for more contacts.
   DRAKE_ASSERT(request.num_max_contacts == 1);
+
+  // Frame S is W shifted to Ao. For nearby shapes far from Wo, this keeps
+  // FCL's coordinates small (#25411). We edit FCL's transforms directly, since
+  // converting to RigidTransform and back is slow compared to this query.
+  const fcl::Transform3d& X_WA = object_A_ptr->getTransform();
+  const fcl::Transform3d& X_WB = object_B_ptr->getTransform();
+  fcl::Transform3d X_SA = X_WA;
+  X_SA.translation().setZero();
+  fcl::Transform3d X_SB = X_WB;
+  X_SB.translation() -= X_WA.translation();
   fcl::CollisionResultd result;
 
   // Perform nearphase collision detection.
-  fcl::collide(object_A_ptr, object_B_ptr, request, result);
+  fcl::collide(object_A_ptr->collisionGeometry().get(), X_SA,
+               object_B_ptr->collisionGeometry().get(), X_SB, request, result);
 
   data.collisions_exist = result.isCollision();
   return data.collisions_exist;
