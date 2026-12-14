@@ -367,8 +367,8 @@ GTEST_TEST(RealContinuousLyapunovEquation, SolveTransposedSylvesterAll2x2Test) {
 
 GTEST_TEST(RealContinuousLyapunovEquation,
            SolveTransposedSylvesterSmallCouplingTest) {
-  // The subdiagonal is above the block-detection tolerance, so this must be
-  // treated as a 2-by-2 block. Ignoring it would change X by O(1e-12).
+  // The subdiagonal is structurally nonzero, so this must be treated as a
+  // 2-by-2 block. Ignoring it would change X by O(1e-12).
   MatrixXd S_1 = MatrixXd::Zero(2, 2);
   S_1 << -1.0, 0.5, 1e-12, -1.0;
   MatrixXd s_11(1, 1);
@@ -473,8 +473,8 @@ GTEST_TEST(RealContinuousLyapunovEquation, PreserveStructuralSubdiagonalTest) {
 }
 
 GTEST_TEST(RealContinuousLyapunovEquation, PreserveLocalPivotsTest) {
-  // FullPivLU can discard the small pivot in the local 2-by-2 system and
-  // return an all-zero solution.
+  // A rank-revealing factorization can discard the small pivot in the local
+  // 2-by-2 system and return an all-zero solution.
   MatrixXd A(3, 3);
   // clang-format off
   A << -0.5, 0, 0,
@@ -508,15 +508,20 @@ GTEST_TEST(RealContinuousLyapunovEquation,
 }
 
 GTEST_TEST(RealContinuousLyapunovEquation, PreserveLeadingSchurBlock) {
-  // This stable conjugate pair has a small subdiagonal and a large
-  // superdiagonal. Splitting the pair makes the local Sylvester solve singular.
+  // The leading 2-by-2 Schur block has a small subdiagonal and a nonzero
+  // leading block in Q-bar. Splitting it makes the local solve singular; the
+  // base 2-by-2 solver must also preserve the pivot.
   const double c = std::ldexp(1.0, 27);
   MatrixXd A = MatrixXd::Zero(3, 3);
   A.diagonal() << 1, -2, -1;
   A(0, 1) = c;
   A(1, 0) = -4.0 / c;
-  MatrixXd X_expected = MatrixXd::Zero(3, 3);
-  X_expected(1, 2) = X_expected(2, 1) = 1;
+  MatrixXd X_expected(3, 3);
+  // clang-format off
+  X_expected << 1,   2, 0.5,
+                2,   3,   1,
+                0.5, 1,   2;
+  // clang-format on
   const MatrixXd Q = -A.transpose() * X_expected - X_expected * A;
 
   const MatrixXd X = RealContinuousLyapunovEquation(A, Q);

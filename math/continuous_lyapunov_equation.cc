@@ -5,7 +5,6 @@
 #include <stdexcept>
 
 #include <Eigen/LU>
-#include <Eigen/QR>
 
 #include "drake/common/drake_assert.h"
 #include "drake/common/is_approx_equal_abstol.h"
@@ -89,7 +88,6 @@ namespace internal {
 
 using Eigen::Matrix3d;
 using Eigen::Vector3d;
-using Eigen::VectorXd;
 
 Vector1d Solve1By1RealContinuousLyapunovEquation(
     const Eigen::Ref<const Vector1d>& A, const Eigen::Ref<const Vector1d>& Q) {
@@ -107,10 +105,9 @@ Matrix2d Solve2By2RealContinuousLyapunovEquation(
       2 * A(0, 1), 2 * A(1, 1);
   const Vector3d Q_vec(-Q(0, 0), -Q(0, 1), -Q(1, 1));
 
-  // See https://eigen.tuxfamily.org/dox/group__TutorialLinearAlgebra.html for
-  // quick overview of possible solver algorithms.
-  // ColPivHouseholderQR is accurate and fast for small systems.
-  Vector3d x{A_vec.colPivHouseholderQr().solve(Q_vec)};
+  // The 3x3 system is nonsingular by the uniqueness precondition. Partial
+  // pivoting preserves a small but necessary pivot.
+  Vector3d x{A_vec.partialPivLu().solve(Q_vec)};
   Matrix2d X;
   X << x(0), x(1), x(1), x(2);
   return X;
@@ -119,8 +116,9 @@ Matrix2d Solve2By2RealContinuousLyapunovEquation(
 // Solves S₁ᵀ X + X s₁₁ = C, where S₁ is upper quasi-triangular and s₁₁ is
 // 1-by-1 or 2-by-2. Since S₁ᵀ is lower quasi-triangular, block row i of X
 // depends only on rows 0..i-1, so the block rows are determined in order.
-// This block traversal is mirrored in SolveTransposedDiscreteSylvester; only
-// the residual update and the local operator differ. Keep the two in sync.
+// This block traversal is mirrored in SolveTransposedDiscreteSylvester; the
+// residual update and local operator differ, and the discrete version also has
+// the scaled-overflow fallback. Keep the two in sync.
 MatrixXd SolveTransposedSylvester(const Eigen::Ref<const MatrixXd>& S_1,
                                   const Eigen::Ref<const MatrixXd>& s_11,
                                   const Eigen::Ref<const MatrixXd>& C) {
