@@ -70,8 +70,15 @@ void CalcDistanceFallback<double>(const fcl::CollisionObjectd& a,
                                   const math::RigidTransformd& X_WB,
                                   const fcl::DistanceRequestd& request,
                                   SignedDistancePair<double>* pair_data) {
+  // Frame S is W shifted to Ao. For nearby shapes far from Wo, this keeps
+  // FCL's coordinates small (#25411).
+  FclBackend::Transform X_SA = FclBackend::ToTransform(X_WA);
+  X_SA.translation().setZero();
+  FclBackend::Transform X_SB = FclBackend::ToTransform(X_WB);
+  X_SB.translation() -= X_WA.translation();
   fcl::DistanceResultd result;
-  fcl::distance(&a, &b, request, result);
+  fcl::distance(a.collisionGeometry().get(), X_SA, b.collisionGeometry().get(),
+                X_SB, request, result);
 
   pair_data->id_A = EncodedData::read_from<FclBackend>(a).id();
   pair_data->id_B = EncodedData::read_from<FclBackend>(b).id();
@@ -79,17 +86,17 @@ void CalcDistanceFallback<double>(const fcl::CollisionObjectd& a,
   pair_data->distance = result.min_distance;
 
   // Setting the witness points.
-  const Eigen::Vector3d& p_WCa = result.nearest_points[0];
-  pair_data->p_ACa = X_WA.inverse() * p_WCa;
-  const Eigen::Vector3d& p_WCb = result.nearest_points[1];
-  pair_data->p_BCb = X_WB.inverse() * p_WCb;
+  const Eigen::Vector3d& p_SCa = result.nearest_points[0];
+  pair_data->p_ACa = X_WA.rotation().inverse() * p_SCa;
+  const Eigen::Vector3d& p_SCb = result.nearest_points[1];
+  pair_data->p_BCb = X_WB.rotation().inverse() * (p_SCb - X_SB.translation());
 
-  // Setting the normal.
+  // Setting the normal (S and W have the same orientation).
   if (std::abs(result.min_distance) < kTouchingTolerance) {
     pair_data->nhat_BA_W = CalcGradientWhenTouching(
         a, X_WA, b, X_WB, pair_data->p_ACa, pair_data->p_BCb);
   } else {
-    pair_data->nhat_BA_W = (p_WCa - p_WCb) / result.min_distance;
+    pair_data->nhat_BA_W = (p_SCa - p_SCb) / result.min_distance;
   }
 }
 

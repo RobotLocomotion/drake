@@ -53,6 +53,11 @@ std::unique_ptr<typename Backend::Object> MakeBackendObject(
           std::make_shared<typename Backend::Cylinder>(cylinder.radius(),
                                                        cylinder.length());
     }
+    void ImplementGeometry(const Ellipsoid& ellipsoid, void* data) override {
+      *static_cast<GeometryPtr*>(data) =
+          std::make_shared<typename Backend::Ellipsoid>(
+              ellipsoid.a(), ellipsoid.b(), ellipsoid.c());
+    }
     void ImplementGeometry(const HalfSpace&, void* data) override {
       *static_cast<GeometryPtr*>(data) =
           std::make_shared<typename Backend::Halfspace>(0, 0, 1, 0);
