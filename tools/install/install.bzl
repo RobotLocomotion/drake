@@ -1,3 +1,11 @@
+load(
+    "@package_metadata//licenses/rules:license.bzl",
+    _PACKAGE_METADATA_LICENSE_KIND = "KIND",
+)
+load(
+    "@package_metadata//providers:package_attribute_info.bzl",
+    "PackageAttributeInfo",
+)
 load("@rules_license//rules:providers.bzl", "LicenseInfo")
 load("//tools/skylark:cc.bzl", "CcInfo")
 load("//tools/skylark:drake_py.bzl", "drake_py_test")
@@ -8,7 +16,7 @@ load(
     "join_paths",
     "output_path",
 )
-load("//tools/skylark:py.bzl", "PyInfo", "py_binary")
+load("//tools/skylark:py.bzl", "PyInfo")
 
 InstallInfo = provider()
 
@@ -376,13 +384,32 @@ def _java_launcher_code(action):
         action.main_class,
     )
 
+#------------------------------------------------------------------------------
+# Identify license text file from rules_license or package_metadata.
+def _license_text(license):
+    if LicenseInfo in license:
+        # rules_license
+        return license[LicenseInfo].license_text
+    elif PackageAttributeInfo in license:
+        # package_metadata
+        info = license[PackageAttributeInfo]
+        if info.kind != _PACKAGE_METADATA_LICENSE_KIND:
+            fail("Incorrect package attribute type for {}: {}".format(
+                license.label,
+                repr(info.kind),
+            ))
+
+        return info.files.to_list()[0]
+    else:
+        fail("unknown license type")
+
 #END internal helpers
 #==============================================================================
 #BEGIN rules
 
 def install_license(*, doc_dest, licenses, tags = None, **kwargs):
     """Installs the license file texts for the `licenses` that have been
-    declared using rules_license.
+    declared using rules_license or package_metadata.
     """
     _install_license_rule(
         doc_dest = doc_dest,
@@ -394,7 +421,7 @@ def install_license(*, doc_dest, licenses, tags = None, **kwargs):
 def _install_license_impl(ctx):
     install_actions = []
     for license in ctx.attr.licenses:
-        file = license[LicenseInfo].license_text
+        file = _license_text(license)
         install_actions.append(struct(
             src = file,
             dst = ctx.attr.doc_dest + "/" + file.basename,
@@ -411,7 +438,12 @@ _install_license_rule = rule(
     implementation = _install_license_impl,
     attrs = {
         "doc_dest": attr.string(mandatory = True),
-        "licenses": attr.label_list(providers = [LicenseInfo]),
+        "licenses": attr.label_list(
+            # `providers` takes a list of sets of requirements where at least
+            # one set must be satisified. So:
+            # Require inputs to be either LicenseInfo OR PackageAttributeInfo.
+            providers = [[LicenseInfo], [PackageAttributeInfo]],
+        ),
     },
 )
 
@@ -584,7 +616,7 @@ _install_rule = rule(
         "allowed_externals": attr.label_list(allow_files = True),
         "_installer": attr.label(
             executable = True,
-            cfg = "host",
+            cfg = "exec",
             default = Label("//tools/install:installer"),
         ),
         "install_script": attr.output(),
@@ -820,7 +852,7 @@ def install_cmake_config(
     cmake_config_files = ["{}-config.cmake".format(package_lower)]
 
     if versioned:
-        cmake_config_files += ["{}-config-version.cmake".format(package_lower)]
+        cmake_config_files.append("{}-config-version.cmake".format(package_lower))
 
     install_files(
         name = name,
