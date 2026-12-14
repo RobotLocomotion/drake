@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Eigen/Dense>
-#include <Eigen/QR>
 
 #include "drake/common/eigen_types.h"
 
@@ -60,7 +59,7 @@ Eigen::MatrixXd RealDiscreteLyapunovEquation(
 namespace internal {
 
 // Subroutines which help special cases. These cases are also called within
-// SolveReducedRealContinuousLyapunovFunction.
+// SolveReducedRealDiscreteLyapunovEquation.
 
 Vector1d Solve1By1RealDiscreteLyapunovEquation(
     const Eigen::Ref<const Vector1d>& A, const Eigen::Ref<const Vector1d>& Q);
@@ -69,9 +68,11 @@ Eigen::Matrix2d Solve2By2RealDiscreteLyapunovEquation(
     const Eigen::Ref<const Eigen::Matrix2d>& A,
     const Eigen::Ref<const Eigen::Matrix2d>& Q);
 
-// Solves S₁ᵀ X s₁₁ - X = C. Precondition: S₁ is upper quasi-triangular with
-// consistent 1-by-1/2-by-2 blocks and s₁₁ is 1-by-1 or 2-by-2; the local
-// operator is nonsingular (no eigenvalue of S₁ reciprocates one of s₁₁).
+// Solves S₁ᵀ X s₁₁ - X = C. Precondition: S₁ is upper quasi-triangular
+// in real Schur form: each 1-by-1 block has an exact zero below it, and each
+// 2-by-2 block has a nonzero subdiagonal and exact zeros below it. s₁₁ is
+// 1-by-1 or 2-by-2; the local operator is nonsingular (no eigenvalue of S₁
+// reciprocates one of s₁₁).
 Eigen::MatrixXd SolveTransposedDiscreteSylvester(
     const Eigen::Ref<const Eigen::MatrixXd>& S_1,
     const Eigen::Ref<const Eigen::MatrixXd>& s_11,
