@@ -146,7 +146,9 @@ class PenetrationPairFunctor {
  type.  */
 template <typename T>
 void CalcDistanceFallback(const fcl::CollisionObjectd& a,
+                          const math::RigidTransform<T>& /* X_WA */,
                           const fcl::CollisionObjectd& b,
+                          const math::RigidTransform<T>& /* X_WB */,
                           const fcl::CollisionRequestd&,
                           PenetrationAsPointPair<T>* /* pair_data */) {
   // By default, there is no fallback. For every scalar type for which one
@@ -164,14 +166,23 @@ void CalcDistanceFallback(const fcl::CollisionObjectd& a,
  */
 template <>
 void CalcDistanceFallback<double>(const fcl::CollisionObjectd& a,
+                                  const math::RigidTransformd& X_WA,
                                   const fcl::CollisionObjectd& b,
+                                  const math::RigidTransformd& X_WB,
                                   const fcl::CollisionRequestd& request,
                                   PenetrationAsPointPair<double>* pair_data) {
   DRAKE_DEMAND(pair_data != nullptr);
+  // Frame S is W shifted to Ao. For nearby shapes far from Wo, this keeps
+  // FCL's coordinates small (#25411).
+  const math::RigidTransformd X_SA(X_WA.rotation());
+  const math::RigidTransformd X_SB(X_WB.rotation(),
+                                   X_WB.translation() - X_WA.translation());
   fcl::CollisionResult<double> result;
 
   // Perform nearphase collision detection
-  collide(&a, &b, request, result);
+  fcl::collide(a.collisionGeometry().get(), FclBackend::ToTransform(X_SA),
+               b.collisionGeometry().get(), FclBackend::ToTransform(X_SB),
+               request, result);
 
   if (!result.isCollision()) return;
 
@@ -191,8 +202,9 @@ void CalcDistanceFallback<double>(const fcl::CollisionObjectd& a,
   pair_data->depth = depth;
 
   // By convention, Drake requires the contact normal to point out of B
-  // and into A. FCL uses the opposite convention.
-  pair_data->nhat_BA_W = -contact.normal;
+  // and into A. FCL uses the opposite convention. R_WS = I by construction.
+  const Vector3d nhat_BA_S = -contact.normal;
+  pair_data->nhat_BA_W = nhat_BA_S;
 
   // FCL returns a single contact point centered between the two
   // penetrating surfaces. PenetrationAsPointPair expects
@@ -200,10 +212,10 @@ void CalcDistanceFallback<double>(const fcl::CollisionObjectd& a,
   // B (Bc). Choose points along the line defined by the contact point and
   // normal, equidistant to the contact point. Recall that depth
   // is non-negative, so depth * nhat_BA_W points out of A and into B.
-  pair_data->p_WCa =
-      contact.pos - 0.5 * pair_data->depth * pair_data->nhat_BA_W;
-  pair_data->p_WCb =
-      contact.pos + 0.5 * pair_data->depth * pair_data->nhat_BA_W;
+  const Vector3d& p_SC = contact.pos;
+  const Vector3d p_WC = X_WA.translation() + p_SC;
+  pair_data->p_WCa = p_WC - 0.5 * pair_data->depth * pair_data->nhat_BA_W;
+  pair_data->p_WCb = p_WC + 0.5 * pair_data->depth * pair_data->nhat_BA_W;
 
   pair_data->id_A = EncodedData::read_from<FclBackend>(a).id();
   pair_data->id_B = EncodedData::read_from<FclBackend>(b).id();
@@ -237,7 +249,7 @@ void ComputeNarrowPhasePenetration(const fcl::CollisionObjectd& a,
   const bool b_is_sphere = b_geometry->getNodeType() == fcl::GEOM_SPHERE;
   const bool no_sphere = !(a_is_sphere || b_is_sphere);
   if (no_sphere) {
-    CalcDistanceFallback<T>(a, b, request, result);
+    CalcDistanceFallback<T>(a, X_WA, b, X_WB, request, result);
     return;
   }
   DRAKE_ASSERT(a_is_sphere || b_is_sphere);
@@ -293,7 +305,7 @@ void ComputeNarrowPhasePenetration(const fcl::CollisionObjectd& a,
     case fcl::GEOM_CONVEX:
       // We don't have a closed form solution for these geometries, so we
       // call FCL.
-      CalcDistanceFallback<T>(a, b, request, result);
+      CalcDistanceFallback<T>(a, X_WA, b, X_WB, request, result);
       break;
     case fcl::GEOM_PLANE:
     case fcl::BV_AABB:
