@@ -5982,7 +5982,19 @@ find outcomes that are worse those reported here, please ` submit a
 bug <https://github.com/RobotLocomotion/drake/issues/new>`_. - These
 tables represent Drake's transient state. The eventual goal is to
 report no more than 1e-14 error across all supportable geometry pairs
-and scalars. At that point, the table will simply disappear.)""";
+and scalars. At that point, the table will simply disappear.
+
+Geometry far from the World origin
+----------------------------------
+
+The proximity queries are designed for geometry near the World origin.
+Poses are expressed in the World frame, and floating-point positions
+lose absolute precision as their magnitude grows. For example, a
+position 1e6 meters from the origin is rounded to about 1e-10 meters,
+and one 1e14 meters from the origin to about 1e-2 meters. As a result,
+the quality of the query results (distances, witness points, normals,
+penetration depths, etc.) degrades with distance from the origin.
+There is no hard limit; the error simply grows with distance.)""";
         // Symbol: drake::geometry::QueryObject::ComputeAabbInWorld
         struct /* ComputeAabbInWorld */ {
           // Source: drake/geometry/query_object.h

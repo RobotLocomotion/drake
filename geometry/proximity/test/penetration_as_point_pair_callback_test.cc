@@ -1,5 +1,6 @@
 #include "drake/geometry/proximity/penetration_as_point_pair_callback.h"
 
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <unordered_map>
@@ -575,6 +576,59 @@ TEST_F(PenetrationAsPointPairCallbackTest, Issue10577Regression_Osculation) {
   CallbackData<double> callback_data(&collision_filter_, &X_WG, &pairs);
   Callback<double>(box.get(), cylinder.get(), &callback_data);
   EXPECT_EQ(pairs.size(), 0);
+}
+
+// Regression test for #25411: far from the origin, the results for the pairs
+// that use FCL must match the results near the origin.
+TEST_F(PenetrationAsPointPairCallbackTest, FarFromOrigin) {
+  const RotationMatrixd R_WA(
+      AngleAxisd(M_PI / 5, Vector3d(1, 2, 3).normalized()));
+  const RotationMatrixd R_WB(
+      AngleAxisd(M_PI / 3, Vector3d(-2, 1, 1).normalized()));
+  // B is offset by an amount that is exactly representable at p_WAo_far.
+  const Vector3d p_AoBo_W(0.03125, 0, 0);
+  const Vector3d p_WAo_far(43153267287168.49, 88179500725778.06,
+                           -33953729409742.08);
+  const Ellipsoid ellipsoid(0.05, 0.08, 0.03);
+  const Sphere sphere(0.05);
+
+  auto compute = [&](const Shape& shape_A, const Vector3d& p_WAo) {
+    const GeometryId id_A = GeometryId::get_new_id();
+    const GeometryId id_B = GeometryId::get_new_id();
+    const RigidTransformd X_WA(R_WA, p_WAo);
+    const RigidTransformd X_WB(R_WB, p_WAo + p_AoBo_W);
+    std::unique_ptr<CollisionObjectd> obj_A = MakeBackendObject<FclBackend>(
+        shape_A, id_A, /* is_dynamic= */ true, X_WA);
+    std::unique_ptr<CollisionObjectd> obj_B = MakeBackendObject<FclBackend>(
+        ellipsoid, id_B, /* is_dynamic= */ true, X_WB);
+    collision_filter_.AddGeometry(id_A, /* is_anchored = */ false);
+    collision_filter_.AddGeometry(id_B, /* is_anchored = */ false);
+    const unordered_map<GeometryId, RigidTransformd> X_WGs{{id_A, X_WA},
+                                                           {id_B, X_WB}};
+    vector<PenetrationAsPointPair<double>> pairs;
+    CallbackData<double> callback_data(&collision_filter_, &X_WGs, &pairs);
+    Callback<double>(obj_A.get(), obj_B.get(), &callback_data);
+    DRAKE_DEMAND(pairs.size() == 1);
+    return pairs[0];
+  };
+
+  for (const Shape* shape_A :
+       std::initializer_list<const Shape*>{&ellipsoid, &sphere}) {
+    SCOPED_TRACE(shape_A->to_string());
+    const PenetrationAsPointPair<double> at_origin =
+        compute(*shape_A, Vector3d::Zero());
+    const PenetrationAsPointPair<double> far_away =
+        compute(*shape_A, p_WAo_far);
+    EXPECT_NEAR(far_away.depth, at_origin.depth, 1e-12);
+    EXPECT_TRUE(
+        CompareMatrices(far_away.nhat_BA_W, at_origin.nhat_BA_W, 1e-12));
+    // The witness points are reported in World, where positions are rounded to
+    // about 0.016 m this far from the origin.
+    EXPECT_TRUE(
+        CompareMatrices(far_away.p_WCa - p_WAo_far, at_origin.p_WCa, 0.02));
+    EXPECT_TRUE(
+        CompareMatrices(far_away.p_WCb - p_WAo_far, at_origin.p_WCb, 0.02));
+  }
 }
 
 // Robust Box-Primitive tests. Tests collision of the box with other primitives
