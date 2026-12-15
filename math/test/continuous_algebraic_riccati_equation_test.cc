@@ -54,7 +54,7 @@ void SolveCAREandVerify(const Eigen::Ref<const MatrixXd>& A,
   }
 }
 
-GTEST_TEST(CARE, TestCare) {
+GTEST_TEST(Care, TestCare) {
   MatrixXd A1(2, 2), B1(2, 1), Q(2, 2), R1(1, 1);
   A1 << -3, 2, 1, 1;
   B1 << 0, 1;
@@ -64,7 +64,7 @@ GTEST_TEST(CARE, TestCare) {
 }
 
 // Test the stabilization of the linearized pendulum (at the top).
-GTEST_TEST(CARE, TestCare2) {
+GTEST_TEST(Care, TestCare2) {
   MatrixXd A1(2, 2), B1(2, 1), Q(2, 2), R1(1, 1);
   A1 << 0, 1, 10, 0;
   B1 << 0, 1;
@@ -75,7 +75,7 @@ GTEST_TEST(CARE, TestCare2) {
 
 // This test case is reported in
 // https://github.com/RobotLocomotion/drake/issues/19191
-GTEST_TEST(CARE, TestUndetectable) {
+GTEST_TEST(Care, TestUndetectable) {
   // The pair (Q, A) is not detectable. Hence the continuous algebraic Riccati
   // equation will fail.
   Eigen::MatrixXd A = Eigen::MatrixXd::Zero(12, 12);
@@ -176,7 +176,7 @@ GTEST_TEST(Care, TestUnstabilizable) {
 // Verify well-conditioned Hamiltonians whose determinants underflow or overflow
 // a double still solve accurately, while genuinely singular Hamiltonians still
 // throw the expected diagnostic.
-GTEST_TEST(CARE, DeterminantUnderflowAndOverflow) {
+GTEST_TEST(Care, DeterminantUnderflowAndOverflow) {
   // Two independent integrators: A = 0, B = I, Q = a*I, R = I/a -> X = I,
   // cond(H) = 1, |det(H)| = a^4 (underflows for a = 2^-300, overflows for
   // a = 2^300).
@@ -224,7 +224,13 @@ GTEST_TEST(CARE, DeterminantUnderflowAndOverflow) {
   ASSERT_TRUE(X_mixed.allFinite());
   EXPECT_TRUE(CompareMatrices(X_mixed, I2, 1e-12, MatrixCompareType::absolute));
 
-  // Genuinely singular Hamiltonian must still throw the exact diagnostic.
+  // With A = 0, identical columns of Q give the Hamiltonian a zero LU
+  // pivot even though none of its columns are zero.
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      ContinuousAlgebraicRiccatiEquation(A2, I2, MatrixXd::Ones(2, 2), I2),
+      ".*The Hamiltonian is not invertible\\..*");
+
+  // A zero column is detected before the LU factorization.
   DRAKE_EXPECT_THROWS_MESSAGE(
       ContinuousAlgebraicRiccatiEquation(zero1, zero1, I1, I1),
       "ContinuousAlgebraicRiccatiEquation fails\\. The Hamiltonian is not "
@@ -232,7 +238,7 @@ GTEST_TEST(CARE, DeterminantUnderflowAndOverflow) {
       "is not detectable\\.");
 }
 
-GTEST_TEST(CARE, FirstOrderModesDeterminantOverflow) {
+GTEST_TEST(Care, FirstOrderModesDeterminantOverflow) {
   // Independent first-order modes with decay rates from 256 to 319. With
   // B = R = I and Q = I - 2A, the stabilizing solution is X = I and the
   // Hamiltonian eigenvalues are ±(1 - Aᵢᵢ). Thus |det(H)| exceeds 256¹²⁸.
@@ -250,7 +256,7 @@ GTEST_TEST(CARE, FirstOrderModesDeterminantOverflow) {
   EXPECT_LT(residual.cwiseAbs().maxCoeff(), 1e-10);
 }
 
-GTEST_TEST(CARE, LightlyDampedOscillators) {
+GTEST_TEST(Care, LightlyDampedOscillators) {
   // For each oscillator, X = xI reduces the CARE to x² + 2x - 8 = 0.
   // Both H and the first matrix-sign update are tiny, even though that
   // update is far from the matrix sign.
@@ -268,7 +274,7 @@ GTEST_TEST(CARE, LightlyDampedOscillators) {
   EXPECT_TRUE(CompareMatrices(X, 2 * I, 1e-12));
 }
 
-GTEST_TEST(CARE, PivotUnderflow) {
+GTEST_TEST(Care, PivotUnderflow) {
   // With A = -a, B = 0 and Q = 1, the second pivot of H is a². Without
   // equilibration it rounds to twice the smallest subnormal or to zero,
   // respectively. In both cases the solution X = 1/(2a) is representable.
@@ -282,7 +288,7 @@ GTEST_TEST(CARE, PivotUnderflow) {
   }
 }
 
-GTEST_TEST(CARE, LargeCostWeights) {
+GTEST_TEST(Care, LargeCostWeights) {
   // Scaling both costs by c scales X by c. Roundoff in the matrix-sign
   // iterates can then exceed an absolute convergence tolerance.
   const MatrixXd I = MatrixXd::Identity(3, 3);
@@ -298,11 +304,10 @@ GTEST_TEST(CARE, LargeCostWeights) {
   EXPECT_TRUE(CompareMatrices(X / c, I, 1e-12));
 }
 
-GTEST_TEST(CARE, CheapControl) {
+GTEST_TEST(Care, CheapControl) {
   // Two lightly damped oscillators share one input with a very small control
-  // cost, so the closed-loop eigenvalues span five orders of magnitude. The
-  // matrix-sign iteration can reach its iteration limit before meeting its
-  // step tolerance, yet its iterate still yields an accurate solution.
+  // cost, so the closed-loop eigenvalues span five orders of magnitude.
+  // Roundoff in small entries can prevent an entrywise test from passing.
   MatrixXd A(4, 4);
   // clang-format off
   A <<  0,     1,     0,  0,
@@ -331,7 +336,26 @@ GTEST_TEST(CARE, CheapControl) {
   EXPECT_LT(closed_loop_eigenvalues.real().maxCoeff(), 0);
 }
 
-GTEST_TEST(CARE, MatrixSignIterationFailures) {
+GTEST_TEST(Care, NonFiniteLuPivot) {
+  // Reverse the rows of a unit lower triangular matrix to make Q symmetric.
+  // The ones on its anti-diagonal are the unique pivots for the first n
+  // columns of H. Elimination grows entries in the last column by a factor
+  // of 1.99 per step, enough to overflow double even after column scaling.
+  constexpr int n = 1040;
+  const MatrixXd A = -0.5 * MatrixXd::Identity(n, n);
+  // Couple the first state so the overflow reaches a pivot even if LU
+  // skips updates with zero multipliers.
+  const Eigen::VectorXd B = Eigen::VectorXd::Unit(n, 0);
+  MatrixXd Q = MatrixXd::Identity(n, n);
+  Q.triangularView<Eigen::StrictlyLower>().setConstant(-0.99);
+  Q.colwise().reverseInPlace();
+  const MatrixXd R = MatrixXd::Ones(1, 1);
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      ContinuousAlgebraicRiccatiEquation(A, B, Q, R),
+      ".*matrix-sign iteration 1: non-finite LU pivot\\.");
+}
+
+GTEST_TEST(Care, MatrixSignIterationFailures) {
   const MatrixXd one = MatrixXd::Ones(1, 1);
   const MatrixXd zero = MatrixXd::Zero(1, 1);
 

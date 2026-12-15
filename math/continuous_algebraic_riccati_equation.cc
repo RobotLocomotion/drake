@@ -117,13 +117,12 @@ Eigen::MatrixXd ContinuousAlgebraicRiccatiEquation(
       throw iteration_error(iteration, "non-finite updated iterate");
     }
 
-    // Measure the Newton step from the scaled Z. The unscaled Z and Z_next
-    // can both be tiny far from convergence. Normalize large entries
-    // individually so that they cannot mask changes in smaller entries.
-    const double step_norm =
-        (Z_next - Z).cwiseQuotient(Z.cwiseAbs().cwiseMax(1.0)).norm();
+    // Measure the step from the scaled Z relative to the norm of Z_next.
+    // Roundoff in small entries can scale with the norm of the whole matrix.
+    const bool converged =
+        (Z_next - Z).stableNorm() <= kTolerance * Z_next.stableNorm();
     Z.swap(Z_next);
-    if (step_norm <= kTolerance || iteration == kMaxIterations) {
+    if (converged || iteration == kMaxIterations) {
       break;
     }
     log2_scale = CalcLog2Scale(Z);
