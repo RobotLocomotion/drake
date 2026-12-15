@@ -2712,19 +2712,20 @@ class MultibodyTree {
       const PositionKinematicsCache<T>& pc,
       const VelocityKinematicsCache<T>& vc) const;
 
-  // For all mobods, calculate bias spatial acceleration in the world frame W.
+  // For all mobods and links, calculate bias spatial acceleration in the world
+  // frame W.
   // @param[in] context The state of the multibody system.
   // @param[in] with_respect_to Enum equal to JacobianWrtVariable::kQDot or
   // JacobianWrtVariable::kV, indicating whether the spatial acceleration bias
   // is with respect to 𝑠 = q̇ or 𝑠 = v.
-  // @param[out] AsBias_WB_all Each mobod's spatial acceleration bias in world
-  // frame W, with respect to speeds 𝑠 (𝑠 = q̇ or 𝑠 = v), expressed in frame W.
+  // @param[out] AsBias_all On return, holds each mobod's spatial acceleration
+  // bias A𝑠Bias_WB and each link's A𝑠Bias_WL in world frame W, with respect to
+  // speeds 𝑠 (𝑠 = q̇ or 𝑠 = v), expressed in frame W. Its vdot is zero.
   // @throws std::exception if with_respect_to is not JacobianWrtVariable::kV
-  // @throws std::exception if AsBias_WB_all is nullptr.
-  // @throws std::exception if AsBias_WB_all.size() is not num_mobods().
+  // @throws std::exception if AsBias_all is nullptr.
   void CalcAllBodyBiasSpatialAccelerationsInWorld(
       const systems::Context<T>& context, JacobianWrtVariable with_respect_to,
-      std::vector<SpatialAcceleration<T>>* AsBias_WB_all) const;
+      AccelerationKinematicsCache<T>* AsBias_all) const;
 
   // This method returns the spatial momentum of a list of links in the
   // world frame W, about the world origin Wo, expressed in the world frame W.

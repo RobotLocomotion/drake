@@ -1035,6 +1035,95 @@ GTEST_TEST(FusedTest, PublicSpatialAccelerationApis) {
   }
 }
 
+/* The bias spatial acceleration of a point fixed to a follower link must be
+computed from that link's own pose and bias acceleration, not its mobod's.
+Compares every combination of point frame B, measured-in frame A, and
+expressed-in frame E against the unfused model. The center-of-mass bias
+accelerations sum each link's bias acceleration, so they are checked too. */
+GTEST_TEST(FusedTest, BiasSpatialAccelerations) {
+  const TestModel unfused_model = MakeModel(false);
+  const TestModel fused_model = MakeModel(true);
+  SetState(unfused_model, kAngle, kThetaDot);
+  SetState(fused_model, kAngle, kThetaDot);
+  const MultibodyPlant<double>& unfused_plant = *unfused_model.plant;
+  const MultibodyPlant<double>& fused_plant = *fused_model.plant;
+  const systems::Context<double>& unfused_context = *unfused_model.context;
+  const systems::Context<double>& fused_context = *fused_model.context;
+  const JacobianWrtVariable kV = JacobianWrtVariable::kV;
+
+  // World, Link1 (a fused mobod's active link), Link3 and Frame3 (follower link
+  // and a frame on it), and Link4 (anchored).
+  auto frames_of = [](const TestModel& m) {
+    return std::vector<const Frame<double>*>{
+        &m.plant->world_frame(), &m.link1->body_frame(), &m.link3->body_frame(),
+        m.frame3, &m.link4->body_frame()};
+  };
+  const std::vector<const Frame<double>*> unfused_frames =
+      frames_of(unfused_model);
+  const std::vector<const Frame<double>*> fused_frames = frames_of(fused_model);
+  const int num_frames = ssize(fused_frames);
+
+  // Point Bp of frame B is offset from Bo.
+  const Vector3<double> p_BoBp_B(0.1, -0.2, 0.3);
+  for (int b = 0; b < num_frames; ++b) {
+    for (int a = 0; a < num_frames; ++a) {
+      for (int e = 0; e < num_frames; ++e) {
+        SCOPED_TRACE(
+            fmt::format("B = {}, A = {}, E = {}", fused_frames[b]->name(),
+                        fused_frames[a]->name(), fused_frames[e]->name()));
+        const SpatialAcceleration<double> AsBias_ABp_E_unfused =
+            unfused_plant.CalcBiasSpatialAcceleration(
+                unfused_context, kV, *unfused_frames[b], p_BoBp_B,
+                *unfused_frames[a], *unfused_frames[e]);
+        // CompareMatrices() treats NaN as equal to NaN, so make sure the
+        // reference value is a number.
+        ASSERT_FALSE(AsBias_ABp_E_unfused.get_coeffs().hasNaN());
+        EXPECT_TRUE(CompareMatrices(
+            fused_plant
+                .CalcBiasSpatialAcceleration(fused_context, kV,
+                                             *fused_frames[b], p_BoBp_B,
+                                             *fused_frames[a], *fused_frames[e])
+                .get_coeffs(),
+            AsBias_ABp_E_unfused.get_coeffs(), kTolerance,
+            MatrixCompareType::relative));
+      }
+    }
+  }
+
+  // The center-of-mass bias translational accelerations, for all the links and
+  // for just the follower links Link2 and Link3.
+  const std::vector<ModelInstanceIndex> unfused_followers = {
+      unfused_model.link2->model_instance(),
+      unfused_model.link3->model_instance()};
+  const std::vector<ModelInstanceIndex> fused_followers = {
+      fused_model.link2->model_instance(), fused_model.link3->model_instance()};
+  for (int a = 0; a < num_frames; ++a) {
+    for (int e = 0; e < num_frames; ++e) {
+      SCOPED_TRACE(fmt::format("A = {}, E = {}", fused_frames[a]->name(),
+                               fused_frames[e]->name()));
+      const Vector3<double> asBias_AScm_E_unfused =
+          unfused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
+              unfused_context, kV, *unfused_frames[a], *unfused_frames[e]);
+      ASSERT_FALSE(asBias_AScm_E_unfused.hasNaN());
+      EXPECT_TRUE(CompareMatrices(
+          fused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
+              fused_context, kV, *fused_frames[a], *fused_frames[e]),
+          asBias_AScm_E_unfused, kTolerance, MatrixCompareType::relative));
+
+      const Vector3<double> asBias_AFcm_E_unfused =
+          unfused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
+              unfused_context, unfused_followers, kV, *unfused_frames[a],
+              *unfused_frames[e]);
+      ASSERT_FALSE(asBias_AFcm_E_unfused.hasNaN());
+      EXPECT_TRUE(CompareMatrices(
+          fused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
+              fused_context, fused_followers, kV, *fused_frames[a],
+              *fused_frames[e]),
+          asBias_AFcm_E_unfused, kTolerance, MatrixCompareType::relative));
+    }
+  }
+}
+
 /* Tests the AccelerationKinematicsCache's initial values: all NaN except for
 the anchored Mobods and Links (World and everything welded to it), whose
 accelerations are zero and never change. Link4 is welded to World so it is

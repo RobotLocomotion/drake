@@ -3296,14 +3296,11 @@ void MultibodyTree<T>::CalcAcrossNodeJacobianWrtVExpressedInWorld(
 template <typename T>
 void MultibodyTree<T>::CalcAllBodyBiasSpatialAccelerationsInWorld(
     const systems::Context<T>& context, JacobianWrtVariable with_respect_to,
-    std::vector<SpatialAcceleration<T>>* AsBias_WB_all) const {
+    AccelerationKinematicsCache<T>* AsBias_all) const {
   // TODO(mitiguy) Allow with_respect_to be JacobianWrtVariable::kQDot.
   // TODO(mitiguy) Per issue #13560, cache bias acceleration computation.
   DRAKE_THROW_UNLESS(with_respect_to == JacobianWrtVariable::kV);
-
-  // Ensure AsBias_WB_all is a not nullptr and is properly sized.
-  DRAKE_THROW_UNLESS(AsBias_WB_all != nullptr);
-  DRAKE_THROW_UNLESS(static_cast<int>(AsBias_WB_all->size()) == num_links());
+  DRAKE_THROW_UNLESS(AsBias_all != nullptr);
 
   // To calculate a generic body A's spatial acceleration bias in world W,
   // note that body A's spatial velocity in world W is
@@ -3317,10 +3314,10 @@ void MultibodyTree<T>::CalcAllBodyBiasSpatialAccelerationsInWorld(
   // One way to calculate A𝑠Bias_WA is to evaluate A_WA with 𝑠̇ = 0.  Hence,
   // set 𝑠̇ = 0 to calculate all bodies' spatial acceleration biases in world
   // W.
-  const PositionKinematicsCache<T>& pc = EvalPositionKinematics(context);
-  const VelocityKinematicsCache<T>& vc = EvalVelocityKinematics(context);
-  const VectorX<T> vdot = VectorX<T>::Zero(num_velocities());
-  CalcMobodSpatialAccelerationsFromVdot(context, pc, vc, vdot, AsBias_WB_all);
+  AsBias_all->get_mutable_vdot().setZero();
+  CalcAccelerationKinematicsCache(context, EvalPositionKinematics(context),
+                                  EvalVelocityKinematics(context),
+                                  AsBias_all->get_vdot(), AsBias_all);
 }
 
 template <typename T>
@@ -3335,21 +3332,21 @@ SpatialAcceleration<T> MultibodyTree<T>::CalcBiasSpatialAcceleration(
   // W.
   // TODO(Mitiguy) Inefficient use of heap. Per issue #13560, implement
   // caching.
-  std::vector<SpatialAcceleration<T>> AsBias_WB_all(num_links());
+  AccelerationKinematicsCache<T> AsBias_all(forest());
   CalcAllBodyBiasSpatialAccelerationsInWorld(context, with_respect_to,
-                                             &AsBias_WB_all);
+                                             &AsBias_all);
 
   // Frame_B is regarded as fixed/welded to a body, herein named body_B.
-  // Extract body_B's spatial acceleration bias in W from AsBias_WB_all.
+  // Extract body_B's spatial acceleration bias in W from AsBias_all.
   const RigidBody<T>& body_B = frame_B.body();
-  const SpatialAcceleration<T> AsBias_WBodyB_W =
-      AsBias_WB_all[body_B.mobod_index()];
+  const SpatialAcceleration<T>& AsBias_WBodyB_W =
+      AsBias_all.get_A_WL(body_B.ordinal());
 
   // Frame_A is regarded as fixed/welded to a body herein named body_A.
-  // Extract body_A's spatial acceleration bias in W from AsBias_WB_all.
+  // Extract body_A's spatial acceleration bias in W from AsBias_all.
   const RigidBody<T>& body_A = frame_A.body();
-  const SpatialAcceleration<T> AsBias_WBodyA_W =
-      AsBias_WB_all[body_A.mobod_index()];
+  const SpatialAcceleration<T>& AsBias_WBodyA_W =
+      AsBias_all.get_A_WL(body_A.ordinal());
 
   // Calculate Bp's spatial acceleration bias in body_A, expressed in frame_E.
   return CalcSpatialAccelerationHelper(context, frame_B, p_BoBp_B, body_A,
@@ -3509,12 +3506,12 @@ SpatialAcceleration<T> MultibodyTree<T>::ShiftSpatialAccelerationInWorld(
   }
 
   // Form the position vector from Ao to Bp, expressed in the world frame W.
-  const RotationMatrix<T>& R_WA = pc.get_R_WB(body_A.mobod_index());
+  const RotationMatrix<T>& R_WA = pc.get_X_WL(body_A.ordinal()).rotation();
   const Vector3<T> p_AoBp_W = R_WA * p_AoBp_A;
 
   // Shift spatial acceleration from body_A to frame_Bp.
   // Note: Since frame_B is assumed to be fixed to body_A, w_WB = w_WA.
-  const Vector3<T>& w_WA_W = vc.get_V_WB(body_A.mobod_index()).rotational();
+  const Vector3<T>& w_WA_W = vc.get_V_WL(body_A.ordinal()).rotational();
   SpatialAcceleration<T> A_WBp_W = A_WA_W.Shift(p_AoBp_W, w_WA_W);
   return A_WBp_W;
 }
