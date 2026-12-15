@@ -675,7 +675,16 @@ directives:
   const auto& part =
       plant.GetBodyByName("base", plant.GetModelInstanceByName("cell::part"));
   const auto& X_WP = plant.EvalBodyPoseInWorld(*context, part);
-  EXPECT_EQ(X_WP.translation().x(), 2.25);
+  EXPECT_TRUE(CompareMatrices(
+      X_WP.GetAsMatrix34(),
+      RigidTransformd(Vector3d(2.25, 0.0, 0.0)).GetAsMatrix34(), 1e-14));
+  // A pose without a base_frame stays relative to the world.
+  const auto& untethered_part = plant.GetBodyByName(
+      "base", plant.GetModelInstanceByName("cell::untethered_part"));
+  const auto& X_WU = plant.EvalBodyPoseInWorld(*context, untethered_part);
+  EXPECT_TRUE(CompareMatrices(
+      X_WU.GetAsMatrix34(),
+      RigidTransformd(Vector3d(4.0, 0.0, 0.0)).GetAsMatrix34(), 1e-14));
 }
 
 GTEST_TEST(ProcessModelDirectivesTest, FlattenWithWorld) {
