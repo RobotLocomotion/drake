@@ -1636,9 +1636,7 @@ void MultibodyPlant<T>::FinalizePlantOnly() {
   if (use_sampled_output_ports_) {
     auto cache = std::make_unique<AccelerationKinematicsCache<T>>(
         internal_tree().forest());
-    for (SpatialAcceleration<T>& A_WB : cache->get_mutable_A_WB_pool()) {
-      A_WB.SetZero();
-    }
+    cache->SetToZero();
     zero_acceleration_kinematics_placeholder_ = std::move(cache);
   }
   FinalizeConstraints();
@@ -4703,10 +4701,9 @@ void MultibodyPlant<T>::CalcAccelerationKinematicsAndReactionForces(
   DRAKE_DEMAND(vdot.size() == num_velocities());
 
   // Acceleration kinematics, consistent with the given vdot.
-  ac->get_mutable_vdot() = vdot;
-  internal_tree().CalcSpatialAccelerationsFromVdot(
+  internal_tree().CalcAccelerationKinematicsCache(
       context, EvalPositionKinematics(context), EvalVelocityKinematics(context),
-      ac->get_vdot(), &ac->get_mutable_A_WB_pool());
+      vdot, ac);
 
   // Joint reaction forces, consistent with the applied forces and vdot.
   reaction_forces->resize(num_joints());

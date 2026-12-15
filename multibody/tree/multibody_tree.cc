@@ -2111,9 +2111,34 @@ void MultibodyTree<T>::CalcAccelerationKinematicsCache(
   DRAKE_DEMAND(ac != nullptr);
   DRAKE_DEMAND(known_vdot.size() == forest().num_velocities());
 
-  std::vector<SpatialAcceleration<T>>& A_WB_array = ac->get_mutable_A_WB_pool();
+  ac->get_mutable_vdot() = known_vdot;
+  CalcSpatialAccelerationsFromVdot(context, pc, vc, known_vdot,
+                                   &ac->get_mutable_A_WB_pool());
+  CalcLinkSpatialAccelerations(pc, vc, ac);
+}
 
-  CalcSpatialAccelerationsFromVdot(context, pc, vc, known_vdot, &A_WB_array);
+template <typename T>
+void MultibodyTree<T>::CalcLinkSpatialAccelerations(
+    const PositionKinematicsCache<T>& pc, const VelocityKinematicsCache<T>& vc,
+    AccelerationKinematicsCache<T>* ac) const {
+  DRAKE_DEMAND(ac != nullptr);
+
+  // World and the links fused to it have zero accelerations, set when the
+  // cache was constructed, so World is skipped here.
+  for (MobodIndex mobod_index{1}; mobod_index < num_mobods(); ++mobod_index) {
+    const SpanningForest::Mobod& mobod_B = forest().mobods(mobod_index);
+    const std::vector<LinkOrdinal>& followers =
+        mobod_B.follower_link_ordinals();
+    const SpatialAcceleration<T>& A_WB = ac->get_A_WB(mobod_index);
+    // The active link L₀ is always the first follower and L₀=B.
+    ac->SetA_WL(followers[0], A_WB);
+    const Vector3<T>& w_WB_W = vc.get_V_WB(mobod_index).rotational();
+    for (size_t i = 1; i < followers.size(); ++i) {
+      const LinkOrdinal link_ordinal = followers[i];
+      const Vector3<T>& p_BoLo_W = pc.get_p_BoLo_W(link_ordinal);
+      ac->SetA_WL(link_ordinal, A_WB.Shift(p_BoLo_W, w_WB_W));  // 33 flops
+    }
+  }
 }
 
 template <typename T>
@@ -4733,6 +4758,7 @@ void MultibodyTree<T>::CalcArticulatedBodyAccelerations(
   const PositionKinematicsCache<T>& pc = EvalPositionKinematics(context);
   const std::vector<Vector6<T>>& H_PB_W_cache =
       EvalAcrossNodeJacobianWrtVExpressedInWorld(context);
+  const VelocityKinematicsCache<T>& vc = EvalVelocityKinematics(context);
   const std::vector<SpatialAcceleration<T>>& Ab_WB_cache =
       EvalSpatialAccelerationBiasCache(context);
 
@@ -4751,6 +4777,8 @@ void MultibodyTree<T>::CalcArticulatedBodyAccelerations(
           context, pc, abic, aba_force_cache, H_PB_W, Ab_WB, ac);
     }
   }
+
+  CalcLinkSpatialAccelerations(pc, vc, ac);
 }
 
 template <typename T>

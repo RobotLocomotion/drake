@@ -1,8 +1,8 @@
-/* Tests that mass properties, link kinematics (poses and spatial velocities),
-and kinetic energy are identical whether links that are welded together are
-modeled with explicit weld joints (unfused) or are fused into a single mobilized
-body (fused Mobod). The tests build two identical models that differ only in
-whether SetFuseWeldedLinks() is enabled. */
+/* Tests that mass properties, link kinematics (poses, spatial velocities, and
+spatial accelerations), and kinetic energy are identical whether links that are
+welded together are modeled with explicit weld joints (unfused) or are fused
+into a single mobilized body (fused Mobod). The tests build two identical models
+that differ only in whether SetFuseWeldedLinks() is enabled. */
 
 #include <limits>
 #include <memory>
@@ -18,6 +18,7 @@ whether SetFuseWeldedLinks() is enabled. */
 #include "drake/geometry/scene_graph.h"
 #include "drake/math/rigid_transform.h"
 #include "drake/multibody/plant/multibody_plant.h"
+#include "drake/multibody/tree/acceleration_kinematics_cache.h"
 #include "drake/multibody/tree/fixed_offset_frame.h"
 #include "drake/multibody/tree/revolute_joint.h"
 #include "drake/multibody/tree/rigid_body.h"
@@ -28,6 +29,25 @@ whether SetFuseWeldedLinks() is enabled. */
 
 namespace drake {
 namespace multibody {
+
+class MultibodyPlantTester {
+ public:
+  MultibodyPlantTester() = delete;
+
+  // Provides access to the function CENIC uses to compute acceleration
+  // kinematics.
+  static void CalcAccelerationKinematicsAndReactionForces(
+      const MultibodyPlant<double>& plant,
+      const systems::Context<double>& context,
+      const MultibodyForces<double>& applied_forces,
+      const VectorX<double>& vdot,
+      internal::AccelerationKinematicsCache<double>* ac,
+      std::vector<SpatialForce<double>>* reaction_forces) {
+    plant.CalcAccelerationKinematicsAndReactionForces(
+        context, applied_forces, vdot, ac, reaction_forces);
+  }
+};
+
 namespace {
 
 using geometry::FramePoseVector;
@@ -96,11 +116,12 @@ The positions of the link origins from World origin Wo, expressed in World are:
 With fuse_welded_links = false, five mobilized bodies are created,
 (World, Link1 via revolute, Link2 via weld, Link3 via weld, Link 4 via weld).
 With fuse_welded_links = true two mobilized bodies are created,
-(World with link4 and one fused mobilized body with Link1, Link2, Link3). */
-TestModel MakeModel(bool fuse_welded_links) {
+(World with link4 and one fused mobilized body with Link1, Link2, Link3).
+The plant is continuous unless a nonzero time_step is given. */
+TestModel MakeModel(bool fuse_welded_links, double time_step = 0.0) {
   TestModel m;
   m.scene_graph = std::make_unique<SceneGraph<double>>();
-  m.plant = std::make_unique<MultibodyPlant<double>>(0.0 /* continuous */);
+  m.plant = std::make_unique<MultibodyPlant<double>>(time_step);
   m.plant->RegisterAsSourceForSceneGraph(m.scene_graph.get());
   m.plant->SetFuseWeldedLinks(fuse_welded_links);
 
@@ -745,6 +766,218 @@ GTEST_TEST(FusedTest, DynamicBiasForces) {
                                 Fb_Bo_W_expected.get_coeffs(),
                                 16 * kTolerance));
   }
+}
+
+/* Tests that forward dynamics (the Articulated Body Algorithm) computes the
+spatial acceleration A_WL of every link, whether or not welded links are fused.
+When fused, Link2 and Link3 are followers on Link1's Mobod B, so their
+accelerations must be shifted from A_WB, and Link4 is a follower on the World
+Mobod so its acceleration is always zero.
+
+A generalized force τ is applied at the revolute joint. Gravity (along -z) and
+the centripetal forces both act through the revolute's z axis, so they have no
+moment about it, and θ̈ = τ/Iₜ with Iₜ = 3.005 kg·m² as derived above for the
+CompositeSpatialInertia test. The origin Lo of each moving link is at a fixed
+distance from the z axis, at p_WoLo_W in the x-y plane, so
+  A_WLo_W = [θ̈ ẑ, θ̈ ẑ × p_WoLo_W − θ̇² p_WoLo_W]
+where the second term of the translational acceleration is the centripetal
+acceleration. We use nonzero θ̇ so that it isn't zero. */
+GTEST_TEST(FusedTest, ForwardDynamicsLinkAccelerations) {
+  const TestModel unfused_model = MakeModel(false);
+  const TestModel fused_model = MakeModel(true);
+
+  const double m = 1.0, a = 0.1;  // mass m and side-length a of solid cubes.
+  const double Izz = m * a * a / 6.0;  // Izz of one cube about its COM.
+  const double I_total = 3 * Izz + m * (0.0 + 1.0 + 2.0);  // dᵢ² = 0, 1, 2
+  const double tau = 1.5;                                  // N⋅m
+  const double theta_ddot = tau / I_total;
+  for (const TestModel* model : {&unfused_model, &fused_model}) {
+    model->plant->get_applied_generalized_force_input_port().FixValue(
+        model->context.get(), Vector1d(tau));
+  }
+
+  const std::vector<std::pair<double, double>> configs = {
+      {0.0, 0.0}, {M_PI / 6, 0.5}, {M_PI / 4, -1.2}, {-M_PI / 3, 2.0}};
+  for (const auto& [angle, theta_dot] : configs) {
+    SCOPED_TRACE(fmt::format("angle = {}, theta_dot = {}", angle, theta_dot));
+    SetState(unfused_model, angle, theta_dot);
+    SetState(fused_model, angle, theta_dot);
+
+    // Returns A_WLo_W for a link whose origin is at p_WoLo_W.
+    auto calc_A_WLo_W = [&](const Vector3<double>& p_WoLo_W) {
+      const Vector3<double> z = Vector3<double>::UnitZ();
+      return SpatialAcceleration<double>(
+          theta_ddot * z,
+          theta_ddot * z.cross(p_WoLo_W) - theta_dot * theta_dot * p_WoLo_W);
+    };
+    const double c = std::cos(angle), s = std::sin(angle);
+    const SpatialAcceleration<double> A_WL_expected[] = {
+        calc_A_WLo_W(Vector3<double>::Zero()),             // Link1
+        calc_A_WLo_W(Vector3<double>(c, s, 0.0)),          // Link2
+        calc_A_WLo_W(Vector3<double>(c - s, s + c, 0.0)),  // Link3
+        SpatialAcceleration<double>::Zero()};              // Link4
+
+    for (const TestModel* model : {&unfused_model, &fused_model}) {
+      const bool is_fused = model == &fused_model;
+      SCOPED_TRACE(is_fused ? "fused" : "unfused");
+      const internal::AccelerationKinematicsCache<double>& ac =
+          model->plant->EvalForwardDynamics(*model->context);
+      EXPECT_NEAR(ac.get_vdot()[0], theta_ddot, kTolerance);
+
+      const RigidBody<double>* links[] = {model->link1, model->link2,
+                                          model->link3, model->link4};
+      for (int i = 0; i < 4; ++i) {
+        const RigidBody<double>& link = *links[i];
+        SCOPED_TRACE(link.name());
+        const SpatialAcceleration<double>& A_WL = ac.get_A_WL(link.ordinal());
+        EXPECT_TRUE(CompareMatrices(A_WL.get_coeffs(),
+                                    A_WL_expected[i].get_coeffs(), kTolerance,
+                                    MatrixCompareType::relative));
+
+        // When not fused, every link is the active link of its own Mobod. When
+        // fused, only Link1 is.
+        if (!is_fused || &link == model->link1) {
+          EXPECT_EQ(A_WL.get_coeffs(),
+                    ac.get_A_WB(link.mobod_index()).get_coeffs());
+        }
+      }
+    }
+  }
+}
+
+/* In a model with no fused links, every link is the active link of its own
+Mobod, so its spatial acceleration A_WL must equal its Mobod's A_WB. */
+void ExpectUnfusedLinkAccelerations(
+    const TestModel& unfused_model,
+    const internal::AccelerationKinematicsCache<double>& ac) {
+  for (const RigidBody<double>* link :
+       {unfused_model.link1, unfused_model.link2, unfused_model.link3,
+        unfused_model.link4}) {
+    SCOPED_TRACE(link->name());
+    // CompareMatrices() treats NaN as equal to NaN, so make sure the reference
+    // value is a number.
+    const SpatialAcceleration<double>& A_WB = ac.get_A_WB(link->mobod_index());
+    ASSERT_FALSE(A_WB.get_coeffs().hasNaN());
+    EXPECT_TRUE(CompareMatrices(ac.get_A_WL(link->ordinal()).get_coeffs(),
+                                A_WB.get_coeffs()));
+  }
+}
+
+/* Expects each link's spatial acceleration A_WL in the fused model's cache to
+match that link's A_WL in the unfused model's cache. */
+void ExpectSameLinkAccelerations(
+    const TestModel& unfused_model,
+    const internal::AccelerationKinematicsCache<double>& unfused_ac,
+    const TestModel& fused_model,
+    const internal::AccelerationKinematicsCache<double>& fused_ac) {
+  ExpectUnfusedLinkAccelerations(unfused_model, unfused_ac);
+  EXPECT_TRUE(CompareMatrices(fused_ac.get_vdot(), unfused_ac.get_vdot(),
+                              kTolerance, MatrixCompareType::relative));
+  const std::pair<const RigidBody<double>*, const RigidBody<double>*> links[] =
+      {{unfused_model.link1, fused_model.link1},
+       {unfused_model.link2, fused_model.link2},
+       {unfused_model.link3, fused_model.link3},
+       {unfused_model.link4, fused_model.link4}};
+  for (const auto& [unfused_link, fused_link] : links) {
+    SCOPED_TRACE(fused_link->name());
+    EXPECT_TRUE(CompareMatrices(
+        fused_ac.get_A_WL(fused_link->ordinal()).get_coeffs(),
+        unfused_ac.get_A_WL(unfused_link->ordinal()).get_coeffs(), kTolerance,
+        MatrixCompareType::relative));
+  }
+}
+
+/* The test above covers the Articulated Body Algorithm. The next three tests
+cover the other paths that compute acceleration kinematics, each of which must
+also fill in A_WL for every link. They use a nonzero θ̇ so that the centripetal
+terms aren't zero. */
+constexpr double kAngle = M_PI / 6;
+constexpr double kThetaDot = 1.5;
+
+/* MultibodyTree::CalcAccelerationKinematicsCache() with a given vdot. */
+GTEST_TEST(FusedTest, TreeLinkAccelerationsGivenVdot) {
+  const TestModel unfused_model = MakeModel(false);
+  const TestModel fused_model = MakeModel(true);
+  auto calc_ac = [](const TestModel& model) {
+    SetState(model, kAngle, kThetaDot);
+    const internal::MultibodyTree<double>& tree = GetInternalTree(*model.plant);
+    internal::AccelerationKinematicsCache<double> ac(tree.forest());
+    tree.CalcAccelerationKinematicsCache(
+        *model.context, model.plant->EvalPositionKinematics(*model.context),
+        model.plant->EvalVelocityKinematics(*model.context), Vector1d(0.7),
+        &ac);
+    return ac;
+  };
+  ExpectSameLinkAccelerations(unfused_model, calc_ac(unfused_model),
+                              fused_model, calc_ac(fused_model));
+}
+
+/* Discrete forward dynamics (SAP). */
+GTEST_TEST(FusedTest, DiscreteLinkAccelerations) {
+  const TestModel unfused_model = MakeModel(false, 0.01);
+  const TestModel fused_model = MakeModel(true, 0.01);
+  auto calc_ac = [](const TestModel& model) {
+    SetState(model, kAngle, kThetaDot);
+    return model.plant->EvalForwardDynamics(*model.context);
+  };
+  ExpectSameLinkAccelerations(unfused_model, calc_ac(unfused_model),
+                              fused_model, calc_ac(fused_model));
+}
+
+/* The plant function CENIC uses, CalcAccelerationKinematicsAndReactionForces(),
+with a given vdot.
+TODO(sherm1) Compare with a fused model once reaction forces support fused
+ links. They currently abort in inverse dynamics, which is given arrays sized
+ by links rather than Mobods. */
+GTEST_TEST(FusedTest, CenicLinkAccelerationsGivenVdot) {
+  const TestModel unfused_model = MakeModel(false);
+  SetState(unfused_model, kAngle, kThetaDot);
+  internal::AccelerationKinematicsCache<double> ac(
+      GetInternalTree(*unfused_model.plant).forest());
+  std::vector<SpatialForce<double>> reaction_forces;
+  MultibodyPlantTester::CalcAccelerationKinematicsAndReactionForces(
+      *unfused_model.plant, *unfused_model.context,
+      MultibodyForces<double>(*unfused_model.plant), Vector1d(0.7), &ac,
+      &reaction_forces);
+  ExpectUnfusedLinkAccelerations(unfused_model, ac);
+}
+
+/* Tests the AccelerationKinematicsCache's initial values: all NaN except that
+World, and every link fused to World, have zero accelerations, which no
+computation will ever change. Then tests that SetToZero() zeroes everything. In
+the fused model, Link4 is fused to World, and Links 1-3 follow Mobod 1. */
+GTEST_TEST(FusedTest, AccelerationKinematicsCacheInitialValues) {
+  const TestModel m = MakeModel(true);
+  const internal::SpanningForest& forest = GetInternalTree(*m.plant).forest();
+  internal::AccelerationKinematicsCache<double> ac(forest);
+
+  auto is_all_nan = [](const SpatialAcceleration<double>& A) {
+    return A.get_coeffs().array().isNaN().all();
+  };
+  auto is_zero = [](const SpatialAcceleration<double>& A) {
+    return A.get_coeffs() == Vector6<double>::Zero();
+  };
+
+  EXPECT_TRUE(is_zero(ac.get_A_WB(internal::world_mobod_index())));
+  EXPECT_TRUE(is_all_nan(ac.get_A_WB(internal::MobodIndex(1))));
+  EXPECT_TRUE(is_zero(ac.get_A_WL(internal::world_link_ordinal())));
+  EXPECT_TRUE(is_zero(ac.get_A_WL(m.link4->ordinal())));
+  for (const RigidBody<double>* link : {m.link1, m.link2, m.link3}) {
+    SCOPED_TRACE(link->name());
+    EXPECT_TRUE(is_all_nan(ac.get_A_WL(link->ordinal())));
+  }
+  ASSERT_EQ(ssize(ac.get_vdot()), 1);
+  EXPECT_TRUE(std::isnan(ac.get_vdot()[0]));
+
+  ac.SetToZero();
+  EXPECT_TRUE(is_zero(ac.get_A_WB(internal::world_mobod_index())));
+  EXPECT_TRUE(is_zero(ac.get_A_WB(internal::MobodIndex(1))));
+  for (const RigidBody<double>* link :
+       {&m.plant->world_body(), m.link1, m.link2, m.link3, m.link4}) {
+    SCOPED_TRACE(link->name());
+    EXPECT_TRUE(is_zero(ac.get_A_WL(link->ordinal())));
+  }
+  EXPECT_EQ(ac.get_vdot()[0], 0.0);
 }
 
 /* Tests that CalcFrameBodyPoses() computes the correct composite mass

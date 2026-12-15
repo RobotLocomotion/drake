@@ -1517,8 +1517,11 @@ class MultibodyTree {
   // accelerations that is, the generalized velocities' time derivatives, and
   // stores them in the acceleration kinematics cache `ac`.
   // These include:
-  // - Spatial acceleration `A_WB` for each body B in the model as measured and
-  //   expressed in the world frame W.
+  // - The generalized accelerations vdot (a copy of `known_vdot`).
+  // - Spatial acceleration `A_WB` for each mobod B in the model as measured
+  //   and expressed in the world frame W.
+  // - Spatial acceleration `A_WL` for each link L in the model as measured
+  //   and expressed in the world frame W.
   //
   // @param[in] context
   //   The context containing the state of the MultibodyTree model.
@@ -2821,6 +2824,16 @@ class MultibodyTree {
       const systems::Context<T>& context, const VectorX<T>& known_vdot,
       bool ignore_velocities,
       std::vector<SpatialAcceleration<T>>* A_WB_array) const;
+
+  // Given the spatial acceleration A_WB of every mobod B already in `ac`, sets
+  // the spatial acceleration A_WL of every link L in `ac`. A_WL is the same as
+  // A_WB for B's active link; other links that follow B are rigidly attached
+  // to it so A_WL is a shift of A_WB. Every path that computes acceleration
+  // kinematics must call this.
+  // @pre pc and vc are in sync with the A_WB values in `ac`.
+  void CalcLinkSpatialAccelerations(const PositionKinematicsCache<T>& pc,
+                                    const VelocityKinematicsCache<T>& vc,
+                                    AccelerationKinematicsCache<T>* ac) const;
 
   // Helper method for Jacobian methods, namely CalcJacobianAngularVelocity(),
   // CalcJacobianTranslationalVelocity(), and CalcJacobianSpatialVelocity().

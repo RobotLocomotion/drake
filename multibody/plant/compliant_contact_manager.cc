@@ -35,7 +35,7 @@ template <typename T>
 AccelerationsDueNonConstraintForcesCache<
     T>::AccelerationsDueNonConstraintForcesCache(const internal::SpanningForest&
                                                      forest)
-    : forces(forest.num_links(), forest.num_velocities()),
+    : forces(forest.num_mobods(), forest.num_velocities()),
       abic(forest),
       Zb_Bo_W(forest.num_mobods()),
       aba_forces(forest),
@@ -272,12 +272,11 @@ void CompliantContactManager<T>::DoCalcAccelerationKinematicsCache(
   // Discard the deformable velocities (keeping only the MbT velocities).
   const auto& v_next = results.v_next.head(plant().num_velocities());
 
-  ac->get_mutable_vdot() = (v_next - v0) / plant().time_step();
+  const VectorX<T> vdot = (v_next - v0) / plant().time_step();
 
-  this->internal_tree().CalcSpatialAccelerationsFromVdot(
+  this->internal_tree().CalcAccelerationKinematicsCache(
       context0, plant().EvalPositionKinematics(context0),
-      plant().EvalVelocityKinematics(context0), ac->get_vdot(),
-      &ac->get_mutable_A_WB_pool());
+      plant().EvalVelocityKinematics(context0), vdot, ac);
 }
 
 template <typename T>
