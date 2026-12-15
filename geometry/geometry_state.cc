@@ -1052,18 +1052,23 @@ FrameId GeometryState<T>::RegisterFrame(SourceId source_id, FrameId parent_id,
              "to the indicated source id " +
              to_string(source_id) + ".";
     });
-    frames_[parent_id].add_child(frame_id);
-  } else {
-    // The parent is the world frame; register it as a root frame.
-    source_root_frame_map_[source_id].insert(frame_id);
   }
   FrameNameSet& f_name_set = source_frame_name_map_[source_id];
-  const auto& [iterator, was_inserted] = f_name_set.insert(frame.name());
-  if (!was_inserted) {
+  if (f_name_set.contains(frame.name())) {
     throw std::logic_error(
         fmt::format("Registering frame for source '{}'"
                     " with a duplicate name '{}'",
                     source_names_[source_id], frame.name()));
+  }
+
+  // Validation is complete. Only now do we modify the state, so that a
+  // rejected registration leaves it unchanged.
+  f_name_set.insert(frame.name());
+  if (parent_id != InternalFrame::world_frame_id()) {
+    frames_[parent_id].add_child(frame_id);
+  } else {
+    // The parent is the world frame; register it as a root frame.
+    source_root_frame_map_[source_id].insert(frame_id);
   }
 
   DRAKE_ASSERT(kinematics_data_.X_PFs.size() == frame_index_to_id_map_.size());
@@ -1091,16 +1096,17 @@ void GeometryState<T>::RenameFrame(FrameId frame_id, const std::string& name) {
 
   SourceId source_id = frame.source_id();
 
-  // Edit source_frame_name_map_.
+  // Edit source_frame_name_map_. Check for a duplicate before erasing the old
+  // name, so that a rejected rename leaves the name index unchanged.
   FrameNameSet& f_name_set = source_frame_name_map_.at(source_id);
-  f_name_set.erase(old_name);
-  const auto& [iterator, was_inserted] = f_name_set.insert(std::string(name));
-  if (!was_inserted) {
+  if (f_name_set.contains(name)) {
     throw std::logic_error(
         fmt::format("Renaming frame from '{}'"
                     " to an already existing name '{}'",
                     old_name, name));
   }
+  f_name_set.erase(old_name);
+  f_name_set.insert(name);
 
   // Edit internal frame object.
   frame.set_name(name);
