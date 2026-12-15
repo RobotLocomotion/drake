@@ -1296,9 +1296,9 @@ void MultibodyPlant<T>::CalcSpatialAccelerationsFromVdot(
   const internal::MultibodyTree<T>& multibody_tree = internal_tree();
   const internal::SpanningForest& forest = multibody_tree.forest();
 
-  // TODO(eric.cousineau): Remove dynamic allocations. Making this in-place
-  //  still required dynamic allocation for recording permutation indices.
-  //  Can change implementation once MultibodyTree becomes fully internal.
+  // TODO(sherm1) Remove this heap allocation, which happens when the cache is
+  //  constructed. We can't compute in place because the output is indexed by
+  //  BodyIndex while the cache is indexed by MobodIndex and LinkOrdinal.
   internal::AccelerationKinematicsCache<T> ac(forest);
   multibody_tree.CalcAccelerationKinematicsCache(
       context, multibody_tree.EvalPositionKinematics(context),
@@ -4575,13 +4575,20 @@ void MultibodyPlant<T>::CalcReactionForces(
   // Compute the multibody forces applied during the computation of forward
   // dynamics, consistent with the value of vdot obtained below.
   MultibodyForces<T> applied_forces(*this);
-  auto& Fapplied_Bo_W_array = applied_forces.mutable_body_forces();
   if (is_discrete()) {
     applied_forces =
         discrete_update_manager_->EvalDiscreteUpdateMultibodyForces(context);
   } else {
     CalcNonContactForcesContinuous(context, &applied_forces);
-    CalcAndAddSpatialContactForcesContinuous(context, &Fapplied_Bo_W_array);
+    // Add the same contact forces that forward dynamics used. Like the applied
+    // body forces, they are indexed by MobodIndex.
+    std::vector<SpatialForce<T>>& Fapplied_Bo_W_array =
+        applied_forces.mutable_body_forces();
+    const std::vector<SpatialForce<T>>& Fcontact_Bo_W_array =
+        EvalSpatialContactForcesContinuous(context);
+    for (int i = 0; i < ssize(Fapplied_Bo_W_array); ++i) {
+      Fapplied_Bo_W_array[i] += Fcontact_Bo_W_array[i];
+    }
   }
 
   // Compute reaction forces at each mobilizer.

@@ -893,13 +893,6 @@ class MultibodyTree {
   std::set<LinkIndex> GetLinksOutboardOfLinks(
       const std::vector<LinkIndex>& link_indexes) const;
 
-  // Returns the mobilizer model for joint with index `joint_index`. The index
-  // is invalid if the joint is not modeled with a mobilizer.
-  MobodIndex get_joint_mobilizer(JointIndex joint_index) const {
-    DRAKE_DEMAND(has_joint(joint_index));
-    return joint_to_mobilizer_.at(joint_index);
-  }
-
   // Model instance accessors
 
   // Many functions on MultibodyTree expect vectors of tree state or
@@ -2712,19 +2705,20 @@ class MultibodyTree {
       const PositionKinematicsCache<T>& pc,
       const VelocityKinematicsCache<T>& vc) const;
 
-  // For all mobods, calculate bias spatial acceleration in the world frame W.
+  // For all mobods and links, calculate bias spatial acceleration in the world
+  // frame W.
   // @param[in] context The state of the multibody system.
   // @param[in] with_respect_to Enum equal to JacobianWrtVariable::kQDot or
   // JacobianWrtVariable::kV, indicating whether the spatial acceleration bias
   // is with respect to 𝑠 = q̇ or 𝑠 = v.
-  // @param[out] AsBias_WB_all Each mobod's spatial acceleration bias in world
-  // frame W, with respect to speeds 𝑠 (𝑠 = q̇ or 𝑠 = v), expressed in frame W.
+  // @param[out] AsBias_all On return, holds each mobod's spatial acceleration
+  // bias A𝑠Bias_WB and each link's A𝑠Bias_WL in world frame W, with respect to
+  // speeds 𝑠 (𝑠 = q̇ or 𝑠 = v), expressed in frame W. Its vdot is zero.
   // @throws std::exception if with_respect_to is not JacobianWrtVariable::kV
-  // @throws std::exception if AsBias_WB_all is nullptr.
-  // @throws std::exception if AsBias_WB_all.size() is not num_mobods().
+  // @throws std::exception if AsBias_all is nullptr.
   void CalcAllBodyBiasSpatialAccelerationsInWorld(
       const systems::Context<T>& context, JacobianWrtVariable with_respect_to,
-      std::vector<SpatialAcceleration<T>>* AsBias_WB_all) const;
+      AccelerationKinematicsCache<T>* AsBias_all) const;
 
   // This method returns the spatial momentum of a list of links in the
   // world frame W, about the world origin Wo, expressed in the world frame W.
@@ -2980,12 +2974,6 @@ class MultibodyTree {
   // by level (a.k.a depth) in the SpanningForest, starting with 0 for World.
   // body_node_levels_[i] contains the list of all MobodIndexes at level i.
   std::vector<std::vector<MobodIndex>> body_node_levels_;
-
-  // Joint to Mobilizer map, of size num_joints(). For a joint with index
-  // joint_index, mobilizer_index = joint_to_mobilizer_[joint_index] maps to the
-  // mobilizer model of the joint, or an invalid index if the joint is modeled
-  // with constraints instead.
-  std::unordered_map<JointIndex, MobodIndex> joint_to_mobilizer_;
 
   // Maps the default body poses of all floating bodies AND bodies touched by
   // MultibodyPlant::SetDefaultFloatingBaseBodyPose(). During Finalize(), the

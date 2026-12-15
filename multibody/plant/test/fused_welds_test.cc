@@ -4,6 +4,7 @@ welded together are modeled with explicit weld joints (unfused) or are fused
 into a single mobilized body (fused Mobod). The tests build two identical models
 that differ only in whether SetFuseWeldedLinks() is enabled. */
 
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <string>
@@ -11,6 +12,7 @@ that differ only in whether SetFuseWeldedLinks() is enabled. */
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include "drake/common/eigen_types.h"
@@ -922,28 +924,16 @@ GTEST_TEST(FusedTest, DiscreteLinkAccelerations) {
                               fused_model, calc_ac(fused_model));
 }
 
-/* The plant function CENIC uses, CalcAccelerationKinematicsAndReactionForces(),
-with a given vdot. It also computes joint reaction forces. The revolute joint's
-reaction force doesn't depend on fusing, but a weld between fused links has no
-mobilizer so its reaction force is NaN. */
-GTEST_TEST(FusedTest, CenicLinkAccelerationsGivenVdot) {
-  const TestModel unfused_model = MakeModel(false);
-  const TestModel fused_model = MakeModel(true);
-  std::vector<SpatialForce<double>> unfused_reactions, fused_reactions;
-  auto calc_ac = [](const TestModel& model,
-                    std::vector<SpatialForce<double>>* reaction_forces) {
-    SetState(model, kAngle, kThetaDot);
-    internal::AccelerationKinematicsCache<double> ac(
-        GetInternalTree(*model.plant).forest());
-    MultibodyPlantTester::CalcAccelerationKinematicsAndReactionForces(
-        *model.plant, *model.context, MultibodyForces<double>(*model.plant),
-        Vector1d(0.7), &ac, reaction_forces);
-    return ac;
-  };
-  ExpectSameLinkAccelerations(
-      unfused_model, calc_ac(unfused_model, &unfused_reactions), fused_model,
-      calc_ac(fused_model, &fused_reactions));
-
+/* Compares joint reaction forces from the unfused and fused models, indexed by
+joint ordinal. The revolute joint's reaction force doesn't depend on fusing, but
+a weld between fused links has no mobilizer so its reaction force is NaN. */
+void ExpectSameReactionForces(
+    const TestModel& unfused_model,
+    const std::vector<SpatialForce<double>>& unfused_reactions,
+    const TestModel& fused_model,
+    const std::vector<SpatialForce<double>>& fused_reactions) {
+  ASSERT_EQ(ssize(unfused_reactions), unfused_model.plant->num_joints());
+  ASSERT_EQ(ssize(fused_reactions), fused_model.plant->num_joints());
   const SpatialForce<double>& F_unfused =
       unfused_reactions[unfused_model.revolute->ordinal()];
   ASSERT_FALSE(F_unfused.get_coeffs().hasNaN());
@@ -963,6 +953,29 @@ GTEST_TEST(FusedTest, CenicLinkAccelerationsGivenVdot) {
             .isNaN()
             .all());
   }
+}
+
+/* The plant function CENIC uses, CalcAccelerationKinematicsAndReactionForces(),
+with a given vdot. It also computes joint reaction forces. */
+GTEST_TEST(FusedTest, CenicLinkAccelerationsGivenVdot) {
+  const TestModel unfused_model = MakeModel(false);
+  const TestModel fused_model = MakeModel(true);
+  std::vector<SpatialForce<double>> unfused_reactions, fused_reactions;
+  auto calc_ac = [](const TestModel& model,
+                    std::vector<SpatialForce<double>>* reaction_forces) {
+    SetState(model, kAngle, kThetaDot);
+    internal::AccelerationKinematicsCache<double> ac(
+        GetInternalTree(*model.plant).forest());
+    MultibodyPlantTester::CalcAccelerationKinematicsAndReactionForces(
+        *model.plant, *model.context, MultibodyForces<double>(*model.plant),
+        Vector1d(0.7), &ac, reaction_forces);
+    return ac;
+  };
+  ExpectSameLinkAccelerations(
+      unfused_model, calc_ac(unfused_model, &unfused_reactions), fused_model,
+      calc_ac(fused_model, &fused_reactions));
+  ExpectSameReactionForces(unfused_model, unfused_reactions, fused_model,
+                           fused_reactions);
 }
 
 /* The public APIs that report link and frame spatial accelerations must report
@@ -1031,6 +1044,166 @@ GTEST_TEST(FusedTest, PublicSpatialAccelerationApis) {
       EXPECT_TRUE(CompareMatrices(fused[i].second.get_coeffs(),
                                   unfused[i].second.get_coeffs(), kTolerance,
                                   MatrixCompareType::relative));
+    }
+  }
+}
+
+/* The body spatial accelerations and reaction forces output ports. A continuous
+plant's ports are live. A discrete plant's ports are sampled: they report zeros
+until the first step and then that step's values, so they are checked both
+before and after a forced step. */
+GTEST_TEST(FusedTest, AccelerationAndReactionForcePorts) {
+  using SpatialAccelerations = std::vector<SpatialAcceleration<double>>;
+  using SpatialForces = std::vector<SpatialForce<double>>;
+  for (double time_step : {0.0, 0.01}) {
+    SCOPED_TRACE(fmt::format("time_step = {}", time_step));
+    const TestModel unfused_model = MakeModel(false, time_step);
+    const TestModel fused_model = MakeModel(true, time_step);
+
+    // Sets the state and input, takes a step if the ports are sampled, and
+    // then evaluates both ports.
+    auto eval_ports = [](const TestModel& model) {
+      const MultibodyPlant<double>& plant = *model.plant;
+      Context<double>* context = model.context.get();
+      SetState(model, kAngle, kThetaDot);
+      plant.get_applied_generalized_force_input_port().FixValue(context,
+                                                                Vector1d(1.5));
+      const systems::OutputPort<double>& accelerations_port =
+          plant.get_body_spatial_accelerations_output_port();
+      const systems::OutputPort<double>& reactions_port =
+          plant.get_reaction_forces_output_port();
+      if (plant.has_sampled_output_ports()) {
+        SCOPED_TRACE("before the first step");
+        const auto& A_WL_all =
+            accelerations_port.Eval<SpatialAccelerations>(*context);
+        EXPECT_EQ(ssize(A_WL_all), plant.num_bodies());
+        for (const SpatialAcceleration<double>& A_WL : A_WL_all) {
+          EXPECT_TRUE(
+              CompareMatrices(A_WL.get_coeffs(), Vector6<double>::Zero()));
+        }
+        // Fused welds report zero here too, not NaN.
+        const auto& F_all = reactions_port.Eval<SpatialForces>(*context);
+        EXPECT_EQ(ssize(F_all), plant.num_joints());
+        for (const SpatialForce<double>& F : F_all) {
+          EXPECT_TRUE(CompareMatrices(F.get_coeffs(), Vector6<double>::Zero()));
+        }
+        plant.ExecuteForcedEvents(context, /* publish = */ false);
+      }
+      return std::pair(accelerations_port.Eval<SpatialAccelerations>(*context),
+                       reactions_port.Eval<SpatialForces>(*context));
+    };
+
+    const auto [unfused_accelerations, unfused_reactions] =
+        eval_ports(unfused_model);
+    const auto [fused_accelerations, fused_reactions] = eval_ports(fused_model);
+
+    const MultibodyPlant<double>& unfused_plant = *unfused_model.plant;
+    ASSERT_EQ(ssize(unfused_accelerations), unfused_plant.num_bodies());
+    ASSERT_EQ(fused_accelerations.size(), unfused_accelerations.size());
+    // Make sure a sampled port reports the step's values, not the zeros it
+    // reported before the step.
+    EXPECT_FALSE(unfused_accelerations[unfused_model.link3->index()]
+                     .get_coeffs()
+                     .isZero());
+    for (BodyIndex i(0); i < unfused_plant.num_bodies(); ++i) {
+      SCOPED_TRACE(unfused_plant.get_body(i).name());
+      // CompareMatrices() treats NaN as equal to NaN, so make sure the
+      // reference value is a number.
+      ASSERT_FALSE(unfused_accelerations[i].get_coeffs().hasNaN());
+      EXPECT_TRUE(CompareMatrices(fused_accelerations[i].get_coeffs(),
+                                  unfused_accelerations[i].get_coeffs(),
+                                  kTolerance, MatrixCompareType::relative));
+    }
+    ExpectSameReactionForces(unfused_model, unfused_reactions, fused_model,
+                             fused_reactions);
+  }
+}
+
+/* The bias spatial acceleration of a point fixed to a follower link must be
+computed from that link's own pose and bias acceleration, not its mobod's.
+Compares every combination of point frame B, measured-in frame A, and
+expressed-in frame E against the unfused model. The center-of-mass bias
+accelerations sum each link's bias acceleration, so they are checked too. */
+GTEST_TEST(FusedTest, BiasSpatialAccelerations) {
+  const TestModel unfused_model = MakeModel(false);
+  const TestModel fused_model = MakeModel(true);
+  SetState(unfused_model, kAngle, kThetaDot);
+  SetState(fused_model, kAngle, kThetaDot);
+  const MultibodyPlant<double>& unfused_plant = *unfused_model.plant;
+  const MultibodyPlant<double>& fused_plant = *fused_model.plant;
+  const systems::Context<double>& unfused_context = *unfused_model.context;
+  const systems::Context<double>& fused_context = *fused_model.context;
+  const JacobianWrtVariable kV = JacobianWrtVariable::kV;
+
+  // World, Link1 (a fused mobod's active link), Link3 and Frame3 (follower link
+  // and a frame on it), and Link4 (anchored).
+  auto frames_of = [](const TestModel& m) {
+    return std::vector<const Frame<double>*>{
+        &m.plant->world_frame(), &m.link1->body_frame(), &m.link3->body_frame(),
+        m.frame3, &m.link4->body_frame()};
+  };
+  const std::vector<const Frame<double>*> unfused_frames =
+      frames_of(unfused_model);
+  const std::vector<const Frame<double>*> fused_frames = frames_of(fused_model);
+  const int num_frames = ssize(fused_frames);
+
+  // Point Bp of frame B is offset from Bo.
+  const Vector3<double> p_BoBp_B(0.1, -0.2, 0.3);
+  for (int b = 0; b < num_frames; ++b) {
+    for (int a = 0; a < num_frames; ++a) {
+      for (int e = 0; e < num_frames; ++e) {
+        SCOPED_TRACE(
+            fmt::format("B = {}, A = {}, E = {}", fused_frames[b]->name(),
+                        fused_frames[a]->name(), fused_frames[e]->name()));
+        const SpatialAcceleration<double> AsBias_ABp_E_unfused =
+            unfused_plant.CalcBiasSpatialAcceleration(
+                unfused_context, kV, *unfused_frames[b], p_BoBp_B,
+                *unfused_frames[a], *unfused_frames[e]);
+        // CompareMatrices() treats NaN as equal to NaN, so make sure the
+        // reference value is a number.
+        ASSERT_FALSE(AsBias_ABp_E_unfused.get_coeffs().hasNaN());
+        EXPECT_TRUE(CompareMatrices(
+            fused_plant
+                .CalcBiasSpatialAcceleration(fused_context, kV,
+                                             *fused_frames[b], p_BoBp_B,
+                                             *fused_frames[a], *fused_frames[e])
+                .get_coeffs(),
+            AsBias_ABp_E_unfused.get_coeffs(), kTolerance,
+            MatrixCompareType::relative));
+      }
+    }
+  }
+
+  // The center-of-mass bias translational accelerations, for all the links and
+  // for just the follower links Link2 and Link3.
+  const std::vector<ModelInstanceIndex> unfused_followers = {
+      unfused_model.link2->model_instance(),
+      unfused_model.link3->model_instance()};
+  const std::vector<ModelInstanceIndex> fused_followers = {
+      fused_model.link2->model_instance(), fused_model.link3->model_instance()};
+  for (int a = 0; a < num_frames; ++a) {
+    for (int e = 0; e < num_frames; ++e) {
+      SCOPED_TRACE(fmt::format("A = {}, E = {}", fused_frames[a]->name(),
+                               fused_frames[e]->name()));
+      const Vector3<double> asBias_AScm_E_unfused =
+          unfused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
+              unfused_context, kV, *unfused_frames[a], *unfused_frames[e]);
+      ASSERT_FALSE(asBias_AScm_E_unfused.hasNaN());
+      EXPECT_TRUE(CompareMatrices(
+          fused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
+              fused_context, kV, *fused_frames[a], *fused_frames[e]),
+          asBias_AScm_E_unfused, kTolerance, MatrixCompareType::relative));
+
+      const Vector3<double> asBias_AFcm_E_unfused =
+          unfused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
+              unfused_context, unfused_followers, kV, *unfused_frames[a],
+              *unfused_frames[e]);
+      ASSERT_FALSE(asBias_AFcm_E_unfused.hasNaN());
+      EXPECT_TRUE(CompareMatrices(
+          fused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
+              fused_context, fused_followers, kV, *fused_frames[a],
+              *fused_frames[e]),
+          asBias_AFcm_E_unfused, kTolerance, MatrixCompareType::relative));
     }
   }
 }

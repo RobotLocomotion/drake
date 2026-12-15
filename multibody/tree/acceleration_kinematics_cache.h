@@ -91,8 +91,7 @@ class AccelerationKinematicsCache {
   // Mutable version of get_vdot().
   VectorX<T>& get_mutable_vdot() { return vdot_; }
 
-  // Set all acceleration fields to zero. This must be done explicitly; on
-  // construction the fields are all set to NaN.
+  // Sets every field to zero, including vdot.
   void SetToZero();
 
  private:
