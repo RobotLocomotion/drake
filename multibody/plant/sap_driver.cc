@@ -518,15 +518,23 @@ void SapDriver<T>::AddDistanceConstraints(const systems::Context<T>& context,
                                                        BodyIndex bodyB) {
       const SpanningForest& forest = get_forest();
       const TreeIndex treeA_index = forest.link_to_tree_index(bodyA);
-      const SpanningForest::Tree& treeA = forest.trees(treeA_index);
-      const bool treeA_has_dofs = treeA.has_dofs();
+      const bool treeA_has_dofs =
+          treeA_index.is_valid() && forest.trees(treeA_index).has_dofs();
 
       const TreeIndex treeB_index = forest.link_to_tree_index(bodyB);
-      const SpanningForest::Tree& treeB = forest.trees(treeB_index);
-      const bool treeB_has_dofs = treeB.has_dofs();
+      const bool treeB_has_dofs =
+          treeB_index.is_valid() && forest.trees(treeB_index).has_dofs();
 
-      // Sanity check at least one body is not World or anchored to World.
-      DRAKE_DEMAND(treeA_has_dofs || treeB_has_dofs);
+      // TODO(joemasterjohn): Move this exception up to the plant level so that
+      // it fails as fast as possible. Currently, the earliest this can happen
+      // is in MbP::Finalize() after the topology has been finalized.
+      if (!treeA_has_dofs && !treeB_has_dofs) {
+        const std::string message = fmt::format(
+            "Creating a distance constraint between bodies '{}' and '{}' "
+            "where both are welded to the world is not allowed.",
+            plant().get_body(bodyA).name(), plant().get_body(bodyB).name());
+        throw std::runtime_error(message);
+      }
 
       // Both bodies A and B belong to the same tree or one of them is the
       // world.
@@ -534,10 +542,13 @@ void SapDriver<T>::AddDistanceConstraints(const systems::Context<T>& context,
           !treeA_has_dofs || !treeB_has_dofs || treeA_index == treeB_index;
 
       if (single_tree) {
-        const SpanningForest::Tree& tree = treeA_has_dofs ? treeA : treeB;
+        const SpanningForest::Tree& tree =
+            forest.trees(treeA_has_dofs ? treeA_index : treeB_index);
         MatrixX<T> Jtree = Jv_ApBq_W.middleCols(tree.v_start(), tree.nv());
         return SapConstraintJacobian<T>(tree.index(), std::move(Jtree));
       } else {
+        const SpanningForest::Tree& treeA = forest.trees(treeA_index);
+        const SpanningForest::Tree& treeB = forest.trees(treeB_index);
         MatrixX<T> JA = Jv_ApBq_W.middleCols(treeA.v_start(), treeA.nv());
         MatrixX<T> JB = Jv_ApBq_W.middleCols(treeB.v_start(), treeB.nv());
         return SapConstraintJacobian<T>(treeA_index, std::move(JA), treeB_index,
@@ -608,8 +619,10 @@ void SapDriver<T>::AddBallConstraints(
       const SpanningForest& forest = get_forest();
       const TreeIndex treeA_index = forest.link_to_tree_index(body_A.index());
       const TreeIndex treeB_index = forest.link_to_tree_index(body_B.index());
-      const bool treeA_has_dofs = forest.trees(treeA_index).has_dofs();
-      const bool treeB_has_dofs = forest.trees(treeB_index).has_dofs();
+      const bool treeA_has_dofs =
+          treeA_index.is_valid() && forest.trees(treeA_index).has_dofs();
+      const bool treeB_has_dofs =
+          treeB_index.is_valid() && forest.trees(treeB_index).has_dofs();
 
       // TODO(joemasterjohn): Move this exception up to the plant level so that
       // it fails as fast as possible. Currently, the earliest this can happen
@@ -708,12 +721,12 @@ void SapDriver<T>::AddWeldConstraints(
       const SpanningForest& forest = get_forest();
 
       const TreeIndex treeA_index = forest.link_to_tree_index(bodyA.index());
-      const SpanningForest::Tree& treeA = forest.trees(treeA_index);
-      const bool treeA_has_dofs = treeA.has_dofs();
+      const bool treeA_has_dofs =
+          treeA_index.is_valid() && forest.trees(treeA_index).has_dofs();
 
       const TreeIndex treeB_index = forest.link_to_tree_index(bodyB.index());
-      const SpanningForest::Tree& treeB = forest.trees(treeB_index);
-      const bool treeB_has_dofs = treeB.has_dofs();
+      const bool treeB_has_dofs =
+          treeB_index.is_valid() && forest.trees(treeB_index).has_dofs();
 
       // TODO(joemasterjohn): Move this exception up to the plant level so
       //  that it fails as fast as possible. Currently, the earliest this can
@@ -732,10 +745,13 @@ void SapDriver<T>::AddWeldConstraints(
           !treeA_has_dofs || !treeB_has_dofs || treeA_index == treeB_index;
 
       if (single_tree) {
-        const SpanningForest::Tree& tree = treeA_has_dofs ? treeA : treeB;
+        const SpanningForest::Tree& tree =
+            forest.trees(treeA_has_dofs ? treeA_index : treeB_index);
         MatrixX<T> Jtree_W = J_W_AmBm.middleCols(tree.v_start(), tree.nv());
         return SapConstraintJacobian<T>(tree.index(), std::move(Jtree_W));
       } else {
+        const SpanningForest::Tree& treeA = forest.trees(treeA_index);
+        const SpanningForest::Tree& treeB = forest.trees(treeB_index);
         MatrixX<T> JA_W = J_W_AmBm.middleCols(treeA.v_start(), treeA.nv());
         MatrixX<T> JB_W = J_W_AmBm.middleCols(treeB.v_start(), treeB.nv());
         return SapConstraintJacobian<T>(treeA_index, std::move(JA_W),
