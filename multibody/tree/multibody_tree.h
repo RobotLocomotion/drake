@@ -1547,10 +1547,10 @@ class MultibodyTree {
       const VelocityKinematicsCache<T>& vc, const VectorX<T>& known_vdot,
       AccelerationKinematicsCache<T>* ac) const;
 
-  // See MultibodyPlant method.
+  // See MultibodyPlant::CalcSpatialAccelerationsFromVdot().
   // @warning The output parameter `A_WB_array` is indexed by MobodIndex,
   // while MultibodyPlant's method returns accelerations indexed by BodyIndex.
-  void CalcSpatialAccelerationsFromVdot(
+  void CalcMobodSpatialAccelerationsFromVdot(
       const systems::Context<T>& context, const PositionKinematicsCache<T>& pc,
       const VelocityKinematicsCache<T>& vc, const VectorX<T>& known_vdot,
       std::vector<SpatialAcceleration<T>>* A_WB_array) const;
@@ -2813,14 +2813,14 @@ class MultibodyTree {
 
   // Given the state of this model in `context` and a known vector
   // of generalized accelerations `known_vdot`, this method computes the
-  // spatial acceleration `A_WB` for each body as measured and expressed in the
-  // world frame W.
+  // spatial acceleration `A_WB` for each mobod B as measured and expressed in
+  // the world frame W.
   //
   // Iff `ignore_velocities = true` velocity values stored in `context` are
   // ignored and are assumed to be zero. Therefore, Velocity kinematics and
   // velocity dependent terms that become zero (such as bias terms) are not
   // computed to avoid unnecessary work.
-  void CalcSpatialAccelerationsFromVdot(
+  void CalcMobodSpatialAccelerationsFromVdot(
       const systems::Context<T>& context, const VectorX<T>& known_vdot,
       bool ignore_velocities,
       std::vector<SpatialAcceleration<T>>* A_WB_array) const;
@@ -2828,8 +2828,9 @@ class MultibodyTree {
   // Given the spatial acceleration A_WB of every mobod B already in `ac`, sets
   // the spatial acceleration A_WL of every link L in `ac`. A_WL is the same as
   // A_WB for B's active link; other links that follow B are rigidly attached
-  // to it so A_WL is a shift of A_WB. Every path that computes acceleration
-  // kinematics must call this.
+  // to it so A_WL is a shift of A_WB. Links on anchored mobods are skipped;
+  // their zero accelerations were set when `ac` was constructed. Every path
+  // that computes acceleration kinematics must call this.
   // @pre pc and vc are in sync with the A_WB values in `ac`.
   void CalcLinkSpatialAccelerations(const PositionKinematicsCache<T>& pc,
                                     const VelocityKinematicsCache<T>& vc,

@@ -2058,17 +2058,17 @@ void MultibodyTree<T>::CalcDynamicBiasForces(
 }
 
 template <typename T>
-void MultibodyTree<T>::CalcSpatialAccelerationsFromVdot(
+void MultibodyTree<T>::CalcMobodSpatialAccelerationsFromVdot(
     const systems::Context<T>& context, const PositionKinematicsCache<T>&,
     const VelocityKinematicsCache<T>&, const VectorX<T>& known_vdot,
     std::vector<SpatialAcceleration<T>>* A_WB_array) const {
   const bool ignore_velocities = false;
-  CalcSpatialAccelerationsFromVdot(context, known_vdot, ignore_velocities,
-                                   &*A_WB_array);
+  CalcMobodSpatialAccelerationsFromVdot(context, known_vdot, ignore_velocities,
+                                        &*A_WB_array);
 }
 
 template <typename T>
-void MultibodyTree<T>::CalcSpatialAccelerationsFromVdot(
+void MultibodyTree<T>::CalcMobodSpatialAccelerationsFromVdot(
     const systems::Context<T>& context, const VectorX<T>& known_vdot,
     bool ignore_velocities,
     std::vector<SpatialAcceleration<T>>* A_WB_array) const {
@@ -2112,8 +2112,8 @@ void MultibodyTree<T>::CalcAccelerationKinematicsCache(
   DRAKE_DEMAND(known_vdot.size() == forest().num_velocities());
 
   ac->get_mutable_vdot() = known_vdot;
-  CalcSpatialAccelerationsFromVdot(context, pc, vc, known_vdot,
-                                   &ac->get_mutable_A_WB_pool());
+  CalcMobodSpatialAccelerationsFromVdot(context, pc, vc, known_vdot,
+                                        &ac->get_mutable_A_WB_pool());
   CalcLinkSpatialAccelerations(pc, vc, ac);
 }
 
@@ -2123,10 +2123,11 @@ void MultibodyTree<T>::CalcLinkSpatialAccelerations(
     AccelerationKinematicsCache<T>* ac) const {
   DRAKE_DEMAND(ac != nullptr);
 
-  // World and the links fused to it have zero accelerations, set when the
-  // cache was constructed, so World is skipped here.
   for (MobodIndex mobod_index{1}; mobod_index < num_mobods(); ++mobod_index) {
     const SpanningForest::Mobod& mobod_B = forest().mobods(mobod_index);
+    // Anchored Mobods (World and everything welded to it) and their Links have
+    // zero accelerations, set when the cache was constructed.
+    if (mobod_B.is_anchored()) continue;
     const std::vector<LinkOrdinal>& followers =
         mobod_B.follower_link_ordinals();
     const SpatialAcceleration<T>& A_WB = ac->get_A_WB(mobod_index);
@@ -2194,8 +2195,8 @@ void MultibodyTree<T>::CalcInverseDynamics(
 
   // Compute body spatial accelerations given the generalized accelerations are
   // known.
-  CalcSpatialAccelerationsFromVdot(context, known_vdot, ignore_velocities,
-                                   &*A_WB_array);
+  CalcMobodSpatialAccelerationsFromVdot(context, known_vdot, ignore_velocities,
+                                        &*A_WB_array);
 
   const FrameBodyPoseCache<T>& frame_body_pose_cache =
       EvalFrameBodyPoses(context);
@@ -3318,7 +3319,7 @@ void MultibodyTree<T>::CalcAllBodyBiasSpatialAccelerationsInWorld(
   const PositionKinematicsCache<T>& pc = EvalPositionKinematics(context);
   const VelocityKinematicsCache<T>& vc = EvalVelocityKinematics(context);
   const VectorX<T> vdot = VectorX<T>::Zero(num_velocities());
-  CalcSpatialAccelerationsFromVdot(context, pc, vc, vdot, AsBias_WB_all);
+  CalcMobodSpatialAccelerationsFromVdot(context, pc, vc, vdot, AsBias_WB_all);
 }
 
 template <typename T>

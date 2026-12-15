@@ -33,8 +33,9 @@ class AccelerationKinematicsCache {
   DRAKE_DEFAULT_COPY_AND_MOVE_AND_ASSIGN(AccelerationKinematicsCache);
 
   // Constructs an acceleration kinematics cache entry for the given
-  // SpanningForest. All quantities are initialized to NaN except for
-  // World and World-fixed Links whose accelerations are set to zero.
+  // SpanningForest. All quantities are initialized to NaN except for the
+  // accelerations of anchored Mobods and Links (World and everything welded to
+  // it, directly or indirectly), which are set to zero and never change.
   explicit AccelerationKinematicsCache(const SpanningForest& forest);
 
   // For the body B associated with mobilized body `mobod_index`, returns A_WB,

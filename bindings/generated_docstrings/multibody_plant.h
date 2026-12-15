@@ -8242,7 +8242,10 @@ std∷vector<SpatialForce<T>> and size num_joints() indexed by
 JointIndex, see Joint∷index(). Each entry corresponds to the spatial
 force ``F_CJc_Jc`` applied on the joint's child body C
 (Joint∷child_body()), at the joint's child frame ``Jc``
-(Joint∷frame_on_child()) and expressed in frame ``Jc``.
+(Joint∷frame_on_child()) and expressed in frame ``Jc``. The entry is
+NaN for a joint that has no mobilizer, such as a weld between links
+that were fused onto a single mobilized body (see
+SetFuseWeldedLinks()).
 
 The use_sampled_output_ports setting affects the output of this port
 for both continuous and discrete plants; see output_port_sampling

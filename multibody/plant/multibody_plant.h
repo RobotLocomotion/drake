@@ -1307,10 +1307,6 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   const systems::OutputPort<T>& get_generalized_contact_forces_output_port(
       ModelInstanceIndex model_instance) const;
 
-  // TODO(sherm1) Modify the next comment to explain that unmodeled joints will
-  //  have NaN reaction force entries here. (Joints can be unmodeled because
-  //  they were removed or because they are internal to a composite body.)
-
   /// Reports joint reaction forces as an @ref AbstractValue "abstract-valued"
   /// output port containing an `std::vector<SpatialForce<T>>` of size
   /// num_joints().
@@ -1331,7 +1327,9 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// size num_joints() indexed by JointIndex, see Joint::index(). Each entry
   /// corresponds to the spatial force `F_CJc_Jc` applied on the joint's child
   /// body C (Joint::child_body()), at the joint's child frame `Jc`
-  /// (Joint::frame_on_child()) and expressed in frame `Jc`.
+  /// (Joint::frame_on_child()) and expressed in frame `Jc`. The entry is NaN
+  /// for a joint that has no mobilizer, such as a weld between links that were
+  /// fused onto a single mobilized body (see SetFuseWeldedLinks()).
   ///
   /// The use_sampled_output_ports setting affects the output of this port for
   /// both continuous and discrete plants; see @ref output_port_sampling "Output

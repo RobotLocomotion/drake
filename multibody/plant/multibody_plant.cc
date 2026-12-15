@@ -1300,7 +1300,7 @@ void MultibodyPlant<T>::CalcSpatialAccelerationsFromVdot(
   //  still required dynamic allocation for recording permutation indices.
   //  Can change implementation once MultibodyTree becomes fully internal.
   std::vector<SpatialAcceleration<T>> A_WB_array_mobod(forest.num_mobods());
-  multibody_tree.CalcSpatialAccelerationsFromVdot(
+  multibody_tree.CalcMobodSpatialAccelerationsFromVdot(
       context, multibody_tree.EvalPositionKinematics(context),
       multibody_tree.EvalVelocityKinematics(context), known_vdot,
       &A_WB_array_mobod);
@@ -4616,8 +4616,8 @@ void MultibodyPlant<T>::CalcReactionForcesGivenAppliedForcesAndVdot(
   DRAKE_DEMAND(vdot.size() == num_velocities());
   const auto& Fapplied_Bo_W_array = applied_forces.body_forces();
   const auto& tau_applied = applied_forces.generalized_forces();
-  std::vector<SpatialAcceleration<T>> A_WB_vector(num_bodies());
-  std::vector<SpatialForce<T>> F_BMo_W_vector(num_bodies());
+  std::vector<SpatialAcceleration<T>> A_WB_vector(internal_tree().num_mobods());
+  std::vector<SpatialForce<T>> F_BMo_W_vector(internal_tree().num_mobods());
   VectorX<T> tau_id(num_velocities());
   internal_tree().CalcInverseDynamics(context, vdot, Fapplied_Bo_W_array,
                                       tau_applied, &A_WB_vector,
@@ -4639,7 +4639,15 @@ void MultibodyPlant<T>::CalcReactionForcesGivenAppliedForcesAndVdot(
   for (JointIndex joint_index : GetJointIndices()) {
     const Joint<T>& joint = get_joint(joint_index);
     const internal::MobodIndex mobilizer_index =
-        internal_tree().get_joint_mobilizer(joint_index);
+        internal_tree().graph().joint_by_index(joint_index).mobod_index();
+
+    // A joint with no mobilizer (e.g., a weld between fused links) has no
+    // reaction force available.
+    if (!mobilizer_index.is_valid()) {
+      output->at(joint.ordinal()) = SpatialForce<T>::NaN();
+      continue;
+    }
+
     const internal::Mobilizer<T>& mobilizer =
         internal_tree().get_mobilizer(mobilizer_index);
 

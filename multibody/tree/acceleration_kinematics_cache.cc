@@ -11,19 +11,19 @@ AccelerationKinematicsCache<T>::AccelerationKinematicsCache(
     const SpanningForest& forest) {
   Allocate(forest);
 
-  // World's acceleration is always zero.
-  A_WB_pool_[world_mobod_index()].SetZero();
-  A_WL_pool_[world_link_ordinal()].SetZero();
-
-  // Any links that are part of the World composite also have known zero
-  // accelerations.
-  const SpanningForest::Mobod& world_mobod = forest.mobods(world_mobod_index());
-  const std::vector<LinkOrdinal>& world_followers =
-      world_mobod.follower_link_ordinals();
-  DRAKE_DEMAND(world_followers[0] == world_link_ordinal());  // Done above.
-  for (size_t i = 1; i < world_followers.size(); ++i) {
-    const LinkOrdinal link_ordinal = world_followers[i];
-    A_WL_pool_[link_ordinal].SetZero();
+  // Anchored Mobods (World and every Mobod welded to it, directly or
+  // indirectly) and all the Links that follow them have zero acceleration
+  // forever. That includes every Link that is welded to World, whether or not
+  // it was fused. The anchored Mobods are the 0th WeldedMobods group.
+  const std::vector<MobodIndex>& anchored_mobods =
+      forest.welded_mobods(WeldedMobodsIndex(0));
+  DRAKE_DEMAND(anchored_mobods[0] == world_mobod_index());
+  for (MobodIndex mobod_index : anchored_mobods) {
+    A_WB_pool_[mobod_index].SetZero();
+    for (LinkOrdinal link_ordinal :
+         forest.mobods(mobod_index).follower_link_ordinals()) {
+      A_WL_pool_[link_ordinal].SetZero();
+    }
   }
 }
 
