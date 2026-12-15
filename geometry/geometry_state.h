@@ -855,11 +855,13 @@ class GeometryState {
       const KinematicsVector<FrameId, ValueType>& values) const;
 
   // Helper for RegisterGeometry() and RegisterDeformableGeometry() that
-  // validates the the source and frame ids (that they are registered) and
-  // geometry id (that there are no duplicates), and configures the topology of
-  // the geometry "tree".
-  void ValidateRegistrationAndSetTopology(SourceId source_id, FrameId frame_id,
-                                          GeometryId geometry_id);
+  // validates the source and frame ids (that they are registered), the
+  // geometry id (that there are no duplicates), and the geometry's name in each
+  // role defined on the instance (that it is unique among the frame's
+  // geometries with that role). It changes nothing, so that the caller can
+  // finish any other work that might throw before it modifies the state.
+  void ValidateRegistration(SourceId source_id, FrameId frame_id,
+                            const GeometryInstance& geometry) const;
 
   // Method that updates the proximity engine and the render engines with the
   // up-to-date _pose_ data in `kinematics_data`. Takes the data mutably so it
