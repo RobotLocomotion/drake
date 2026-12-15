@@ -1533,7 +1533,7 @@ class MultibodyTree {
   //   `context`.
   // @param[in] known_vdot
   //   A vector with the generalized accelerations for the full MultibodyTree
-  //   model.
+  //   model. It may be `ac->get_vdot()` itself.
   // @param[out] ac
   //   A pointer to a valid, non nullptr, acceleration kinematics cache. This
   //   method aborts if `ac` is nullptr.

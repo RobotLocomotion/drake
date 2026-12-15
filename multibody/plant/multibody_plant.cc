@@ -1299,21 +1299,14 @@ void MultibodyPlant<T>::CalcSpatialAccelerationsFromVdot(
   // TODO(eric.cousineau): Remove dynamic allocations. Making this in-place
   //  still required dynamic allocation for recording permutation indices.
   //  Can change implementation once MultibodyTree becomes fully internal.
-  std::vector<SpatialAcceleration<T>> A_WB_array_mobod(forest.num_mobods());
-  multibody_tree.CalcMobodSpatialAccelerationsFromVdot(
+  internal::AccelerationKinematicsCache<T> ac(forest);
+  multibody_tree.CalcAccelerationKinematicsCache(
       context, multibody_tree.EvalPositionKinematics(context),
-      multibody_tree.EvalVelocityKinematics(context), known_vdot,
-      &A_WB_array_mobod);
+      multibody_tree.EvalVelocityKinematics(context), known_vdot, &ac);
 
-  // Permute MobodIndex -> BodyIndex.
-  for (const auto& mobod : forest.mobods()) {
-    // TODO(sherm1) Need to calculate accelerations (optionally?) for the
-    //  inactive links on a link composite following this mobod.
-    // Make sure there aren't any inactives for now.
-    DRAKE_DEMAND(ssize(mobod.follower_link_ordinals()) == 1);
-    const BodyIndex active_link_index =
-        forest.links(mobod.active_link_ordinal()).index();
-    (*A_WB_array)[active_link_index] = A_WB_array_mobod[mobod.index()];
+  // Permute LinkOrdinal -> BodyIndex.
+  for (BodyIndex body_index(0); body_index < num_bodies(); ++body_index) {
+    (*A_WB_array)[body_index] = ac.get_A_WL(get_body(body_index).ordinal());
   }
 }
 
@@ -4482,8 +4475,7 @@ void MultibodyPlant<T>::CalcBodySpatialAccelerationsOutput(
   const AccelerationKinematicsCache<T>& ac =
       EvalAccelerationKinematicsCacheForOutputPortCalc<sampled>(context);
   for (BodyIndex body_index(0); body_index < num_bodies(); ++body_index) {
-    const auto mobod_index = get_body(body_index).mobod_index();
-    output->at(body_index) = ac.get_A_WB(mobod_index);
+    output->at(body_index) = ac.get_A_WL(get_body(body_index).ordinal());
   }
 }
 
@@ -4521,7 +4513,7 @@ MultibodyPlant<T>::EvalBodySpatialAccelerationInWorld(
   DRAKE_DEMAND(this == &body_B.GetParentPlant());
   this->ValidateContext(context);
   const AccelerationKinematicsCache<T>& ac = this->EvalForwardDynamics(context);
-  return ac.get_A_WB(body_B.mobod_index());
+  return ac.get_A_WL(body_B.ordinal());
 }
 
 template <typename T>

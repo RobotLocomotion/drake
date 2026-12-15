@@ -965,6 +965,76 @@ GTEST_TEST(FusedTest, CenicLinkAccelerationsGivenVdot) {
   }
 }
 
+/* The public APIs that report link and frame spatial accelerations must report
+each link's own A_WL, not its Mobod's A_WB. Checked for continuous and discrete
+plants. A continuous plant's output ports aren't sampled, so this also checks
+the body spatial accelerations output port. */
+GTEST_TEST(FusedTest, PublicSpatialAccelerationApis) {
+  for (double time_step : {0.0, 0.01}) {
+    SCOPED_TRACE(fmt::format("time_step = {}", time_step));
+    const TestModel unfused_model = MakeModel(false, time_step);
+    const TestModel fused_model = MakeModel(true, time_step);
+
+    // Returns the spatial accelerations of Link1-4 and Frame3 as reported by
+    // each public API.
+    auto calc_accelerations = [](const TestModel& model) {
+      const MultibodyPlant<double>& plant = *model.plant;
+      const systems::Context<double>& context = *model.context;
+      SetState(model, kAngle, kThetaDot);
+      plant.get_applied_generalized_force_input_port().FixValue(
+          model.context.get(), Vector1d(1.5));
+
+      std::vector<SpatialAcceleration<double>> from_vdot(plant.num_bodies());
+      plant.CalcSpatialAccelerationsFromVdot(context, Vector1d(0.7),
+                                             &from_vdot);
+      std::vector<SpatialAcceleration<double>> from_port;
+      if (!plant.has_sampled_output_ports()) {
+        from_port =
+            plant.get_body_spatial_accelerations_output_port()
+                .Eval<std::vector<SpatialAcceleration<double>>>(context);
+      }
+
+      std::vector<std::pair<std::string, SpatialAcceleration<double>>> result;
+      for (const Link<double>* link :
+           {model.link1, model.link2, model.link3, model.link4}) {
+        const std::string& name = link->name();
+        result.emplace_back(
+            name + " plant",
+            plant.EvalBodySpatialAccelerationInWorld(context, *link));
+        result.emplace_back(name + " link",
+                            link->EvalSpatialAccelerationInWorld(context));
+        result.emplace_back(
+            name + " frame",
+            link->body_frame().CalcSpatialAccelerationInWorld(context));
+        result.emplace_back(name + " cache",
+                            link->get_spatial_acceleration_in_world(
+                                plant.EvalForwardDynamics(context)));
+        result.emplace_back(name + " vdot", from_vdot[link->index()]);
+        if (!from_port.empty()) {
+          result.emplace_back(name + " port", from_port[link->index()]);
+        }
+      }
+      result.emplace_back(
+          "Frame3", model.frame3->CalcSpatialAccelerationInWorld(context));
+      return result;
+    };
+
+    const auto unfused = calc_accelerations(unfused_model);
+    const auto fused = calc_accelerations(fused_model);
+    ASSERT_EQ(fused.size(), unfused.size());
+    EXPECT_EQ(ssize(fused), time_step == 0.0 ? 25 : 21);
+    for (int i = 0; i < ssize(fused); ++i) {
+      SCOPED_TRACE(fused[i].first);
+      // CompareMatrices() treats NaN as equal to NaN, so make sure the
+      // reference value is a number.
+      ASSERT_FALSE(unfused[i].second.get_coeffs().hasNaN());
+      EXPECT_TRUE(CompareMatrices(fused[i].second.get_coeffs(),
+                                  unfused[i].second.get_coeffs(), kTolerance,
+                                  MatrixCompareType::relative));
+    }
+  }
+}
+
 /* Tests the AccelerationKinematicsCache's initial values: all NaN except for
 the anchored Mobods and Links (World and everything welded to it), whose
 accelerations are zero and never change. Link4 is welded to World so it is

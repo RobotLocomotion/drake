@@ -272,11 +272,11 @@ void CompliantContactManager<T>::DoCalcAccelerationKinematicsCache(
   // Discard the deformable velocities (keeping only the MbT velocities).
   const auto& v_next = results.v_next.head(plant().num_velocities());
 
-  const VectorX<T> vdot = (v_next - v0) / plant().time_step();
+  ac->get_mutable_vdot() = (v_next - v0) / plant().time_step();
 
   this->internal_tree().CalcAccelerationKinematicsCache(
       context0, plant().EvalPositionKinematics(context0),
-      plant().EvalVelocityKinematics(context0), vdot, ac);
+      plant().EvalVelocityKinematics(context0), ac->get_vdot(), ac);
 }
 
 template <typename T>

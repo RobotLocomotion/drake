@@ -2111,7 +2111,8 @@ void MultibodyTree<T>::CalcAccelerationKinematicsCache(
   DRAKE_DEMAND(ac != nullptr);
   DRAKE_DEMAND(known_vdot.size() == forest().num_velocities());
 
-  ac->get_mutable_vdot() = known_vdot;
+  // known_vdot may already be the vdot in `ac`; then there's nothing to copy.
+  if (&known_vdot != &ac->get_vdot()) ac->get_mutable_vdot() = known_vdot;
   CalcMobodSpatialAccelerationsFromVdot(context, pc, vc, known_vdot,
                                         &ac->get_mutable_A_WB_pool());
   CalcLinkSpatialAccelerations(pc, vc, ac);
@@ -3227,7 +3228,7 @@ MultibodyTree<T>::EvalLinkSpatialAccelerationInWorld(
     const systems::Context<T>& context, const Link<T>& link_L) const {
   DRAKE_MBT_THROW_IF_NOT_FINALIZED();
   link_L.HasThisParentTreeOrThrow(this);
-  return EvalAccelerationKinematics(context).get_A_WB(link_L.mobod_index());
+  return EvalAccelerationKinematics(context).get_A_WL(link_L.ordinal());
 }
 
 template <typename T>
