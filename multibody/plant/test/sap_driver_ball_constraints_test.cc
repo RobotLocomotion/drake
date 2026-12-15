@@ -244,7 +244,8 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
       const MatrixXd J_expected = bodyB_has_dofs ?
         (MatrixXd(3, 6) <<         0,  p_BQ_(2), -p_BQ_(1), 1, 0, 0,
                            -p_BQ_(2),         0,  p_BQ_(0), 0, 1, 0,
-                            p_BQ_(1), -p_BQ_(0),         0, 0, 0, 1).finished() :
+                            p_BQ_(1), -p_BQ_(0),         0, 0, 0, 1)
+            .finished() :
         -(MatrixXd(3, 6) <<        0,  p_AP_(2), -p_AP_(1), 1, 0, 0,
                            -p_AP_(2),         0,  p_AP_(0), 0, 1, 0,
                             p_AP_(1), -p_AP_(0),         0, 0, 0, 1).finished();
