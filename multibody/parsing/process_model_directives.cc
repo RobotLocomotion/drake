@@ -108,6 +108,7 @@ AddCollisionFilterGroup ApplyDirectiveNamespace(
   }
   // These will also have the `.model_namespace` applied.
   result.members = orig.members;
+  result.member_groups = orig.member_groups;
   result.ignored_collision_filter_groups = orig.ignored_collision_filter_groups;
   return result;
 }

@@ -20,6 +20,12 @@ directives:
     - camera::body
     ignored_collision_filter_groups:
     - panda_wrist_filter_group
+- add_collision_filter_group:
+    name: arm_filter_group
+    model_namespace: right
+    member_groups:
+    - panda_wrist_filter_group
+    - camera_filter_group
 - add_model_instance:
     name: left
 - add_model:
@@ -40,3 +46,9 @@ directives:
     - camera::body
     ignored_collision_filter_groups:
     - panda_wrist_filter_group
+- add_collision_filter_group:
+    name: arm_filter_group
+    model_namespace: left
+    member_groups:
+    - panda_wrist_filter_group
+    - camera_filter_group
