@@ -103,15 +103,36 @@ An unassembled system must be assembled prior to simulating it. That is, a
 configuration must be found in which all constraints are satisfied. We
 recommend doing that by optimization: find the configuration nearest the
 unassembled one at which the constraints are satisfied, and start the
-simulation from there. The Drake example
-`examples/multibody/four_bar/four_bar_unassembled` shows how, using a function
-`AssembleWelds()`. It closes kinematic loops by satisfying their weld
-constraints, but it satisfies only weld constraints: it ignores coupler,
-distance, ball, and tendon constraints (with a warning). You can adapt it for
-your own models; if they need other kinds of constraint satisfied, add those in
-the same way that it adds the welds. A system with loops can usually be
-assembled in more than one way, and this finds the one nearest the starting
-configuration, so start your system near the configuration you intend.
+simulation from there. SatisfyMultibodyPlantConstraints()
+([C++][c_SatisfyMultibodyPlantConstraints],
+[Python][p_SatisfyMultibodyPlantConstraints]) does that. It satisfies the
+weld constraints that close kinematic loops, along with the plant's other active
+constraints (coupler, distance, ball, weld, and tendon), its joint limits, and
+any locked joints. Distance and tendon constraints that are compliant (have
+finite stiffness) aren't imposed, so they may still be stretched after assembly.
+The Drake examples
+`examples/multibody/four_bar/four_bar_unassembled` and
+`examples/multibody/strandbeest_unassembled` show how to use it. A system with
+loops can usually be assembled in more than one way;
+SatisfyMultibodyPlantConstraints() looks for the one nearest the starting
+configuration, so start your system near the configuration you intend. If it
+fails, it leaves the system in the configuration at which the solver stopped
+(when possible). Visualizing that can show you which constraints couldn't be
+satisfied; often some of them conflict.
+
+A difficult assembly can be done in stages. In the context, lock some of the
+joints (`Joint::Lock()`) or deactivate some of the constraints
+(`MultibodyPlant::SetConstraintActiveStatus()`) so that what remains is easier
+to satisfy, and assemble that. Then unlock or reactivate some of them and
+assemble again from where that stage finished, and repeat until the whole system
+is assembled. The constraints you can deactivate include the weld constraints
+that close the loops (`MultibodyPlant::GetConstraintIds()` lists them along with
+the rest), so a system with several loops can be closed a few loops at a time.
+A stage doesn't have to succeed to help: if it fails, it still leaves the system
+where the solver stopped, and the next stage starts from there. Locks and active
+statuses are part of the context, so they also apply when you simulate from it;
+before simulating, unlock any joints and reactivate any constraints that you
+locked or deactivated just for assembly.
 
 If you simulate an unassembled system, SAP and CENIC will tend to satisfy the
 broken constraints after some initial steps. But those steps are nonphysical
@@ -375,6 +396,10 @@ sudo route -nv add -net 224.0.0.0/4 -interface lo0
 [p_QueryObject]: https://drake.mit.edu/pydrake/pydrake.geometry.html#pydrake.geometry.QueryObject_
 [c_SceneGraph]: https://drake.mit.edu/doxygen_cxx/classdrake_1_1geometry_1_1_scene_graph.html
 [p_SceneGraph]: https://drake.mit.edu/pydrake/pydrake.geometry.html#pydrake.geometry.SceneGraph_
+
+<!-- drake/multibody/inverse_kinematics -->
+[c_SatisfyMultibodyPlantConstraints]: https://drake.mit.edu/doxygen_cxx/satisfy__multibody__plant__constraints_8h.html
+[p_SatisfyMultibodyPlantConstraints]: https://drake.mit.edu/pydrake/pydrake.multibody.inverse_kinematics.html#pydrake.multibody.inverse_kinematics.SatisfyMultibodyPlantConstraints
 
 <!-- drake/multibody/plant -->
 [c_AddMultibodyPlantSceneGraph]: https://drake.mit.edu/doxygen_cxx/classdrake_1_1multibody_1_1_multibody_plant.html#aac66563a5f3eb9e2041bd4fa8d438827

@@ -17,10 +17,11 @@ generalized positions of the plant.
 Adds joint limits constraints, unit quaternion constraints, and constraints for
 any locked joints (via Joint::Lock()). Note that you must pass a valid
 `plant_context` to use joint locking. A locked joint is held at its position in
-`plant_context`, even if that is outside its limits. This also sets the initial
-guess in `prog` for the positions of each locked joint, and for each unlocked
-quaternion (to the normalized quaternion in `plant_context`, or to the identity
-if there is no `plant_context`).
+`plant_context`, even if that is outside its limits, except that a quaternion is
+held at its normalized value. This also sets the initial guess in `prog` for the
+positions of each locked joint, and for each quaternion (to the normalized
+quaternion in `plant_context`, or to the identity if there is no
+`plant_context` or that quaternion is zero).
 
 Adds constraints for coupler, distance, ball, weld, and tendon constraints. For
 a distance or tendon constraint with infinite stiffness, it is implemented here
@@ -41,7 +42,13 @@ constraints are still met as well as those solvers promise, though a solver may
 meet an exact equality more precisely. Zero tolerances impose these
 constraints exactly. Distance constraints are always imposed exactly.
 
+To move the positions in a context to the nearest configuration that satisfies
+all of these constraints, for example to assemble a model with kinematic loops
+before simulating it, you can use SatisfyMultibodyPlantConstraints(), which
+sets up and solves that program for you.
+
 @see AddUnitQuaternionConstraintOnPlant() for the unit quaternion constraints.
+@see SatisfyMultibodyPlantConstraints() to assemble a plant.
 
 @pre plant.is_finalized() == true.
 @throws std::exception if `plant` has constraints registered that are not yet
@@ -52,7 +59,8 @@ MultibodyPlant constraints requires it. (unit quaternion, coupler, and tendon
 constraints do not).
 @throws std::exception if `position_tolerance` or `angle_tolerance` is negative
 or NaN.
-*/
+
+@ingroup planning_kinematics */
 std::vector<solvers::Binding<solvers::Constraint>> AddMultibodyPlantConstraints(
     const std::shared_ptr<const MultibodyPlant<double>>& plant,
     const solvers::VectorXDecisionVariable& q,
