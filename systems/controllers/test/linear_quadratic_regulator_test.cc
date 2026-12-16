@@ -353,7 +353,11 @@ GTEST_TEST(TestLqr, AcrobotTest) {
       mbp, *mbp_context, Q, R, Eigen::Matrix<double, 4, 1>::Zero(),
       mbp.get_actuation_input_port().get_index());
 
-  EXPECT_TRUE(CompareMatrices(mbp_controller->D(), controller->D(), 1e-9));
+  ASSERT_TRUE(controller->D().allFinite());
+  ASSERT_TRUE(mbp_controller->D().allFinite());
+  // Use a relative tolerance because the gains range from about 57 to 278.
+  EXPECT_TRUE(CompareMatrices(mbp_controller->D(), controller->D(), 1e-11,
+                              MatrixCompareType::relative));
 }
 
 }  // namespace

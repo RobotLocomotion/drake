@@ -12,12 +12,15 @@ namespace math {
 /// S A + A' S - S B R^{-1} B' S + Q = 0
 /// @f]
 ///
-/// @throws std::exception if the Hamiltanoian matrix
+/// @throws std::exception if the Hamiltonian matrix
 /// <pre>
 /// ⌈A   BR⁻¹Bᵀ⌉
 /// ⌊Q      −Aᵀ⌋
 /// </pre>
 /// is not invertible.
+/// @throws std::exception if the matrix-sign iteration encounters a singular
+/// iterate or non-finite values. This can happen when a Hamiltonian eigenvalue
+/// is numerically on the imaginary axis.
 /// @throws std::exception if R is not positive definite.
 /// @note the pair (A, B) should be stabilizable, and (Q, A) should be
 /// detectable. For more information, please refer to page 526-527 of Linear
