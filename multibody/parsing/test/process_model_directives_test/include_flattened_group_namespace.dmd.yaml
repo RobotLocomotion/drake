@@ -1,0 +1,6 @@
+directives:
+- add_model_instance:
+    name: outer
+- add_directives:
+    file: package://process_model_directives_test/flattened_group_namespace.dmd.yaml
+    model_namespace: outer
