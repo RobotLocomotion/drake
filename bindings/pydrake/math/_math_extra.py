@@ -86,9 +86,10 @@ def _drake_vectorize(oper, *, doc):
 
 # As mentioned in top-level, add generic logical operators as ufuncs so that we
 # may do comparisons on arrays of any scalar type, without restriction on the
-# output type. These are added solely to work around #8315, where arrays of
+# output type. These are added to work around #8315, where arrays of
 # Expression can't use direct logical operators (e.g. `<=`) since the output
-# type is not bool.
+# type is not bool. They are still needed with pybind11 and for arrays that
+# were built by the user (e.g., `np.array([x0, x1])`).
 # N.B. Defined in order listed in Python documentation:
 # https://docs.python.org/3.6/library/operator.html
 lt = _drake_vectorize(operator.lt, doc="Drake's vectorized `lt`")
