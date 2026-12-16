@@ -42,3 +42,30 @@ class TestEigenPybind(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             test_util.takes_returns_matrix_pointer([0, 1, 2])
+
+    def test_const_reference_return_is_read_only(self):
+        holder = test_util.Holder()
+
+        for getter in [
+            "vector",
+            "vector_pointer",
+            "vector_with_plain_reference",
+        ]:
+            with self.subTest(getter=getter):
+                vector = getattr(holder, getter)()
+                self.assertFalse(vector.flags.writeable)
+                with self.assertRaises(ValueError):
+                    vector[0] = 10.0
+
+    def test_mutable_reference_return_is_writable(self):
+        holder = test_util.Holder()
+
+        holder.mutable_vector()[0] = 10.0
+        np.testing.assert_array_equal(holder.vector(), [10.0, 2.0, 3.0])
+
+    def test_return_by_value_is_writable(self):
+        holder = test_util.Holder()
+
+        copy = holder.vector_by_value()
+        copy[0] = 10.0
+        np.testing.assert_array_equal(holder.vector(), [1.0, 2.0, 3.0])

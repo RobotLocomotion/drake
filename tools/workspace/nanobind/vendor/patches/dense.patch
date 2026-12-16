@@ -5,6 +5,10 @@ list-of-lists for ndim==2 arrays. Until nanobind implements
 https://github.com/wjakob/nanobind/discussions/327, we need
 to fork its Eigen type_caster to allow this.
 
+Also make the ndarray read-only when a const Eigen::Matrix is returned by
+reference or pointer, as pybind11 did. Otherwise writing to the NumPy view
+silently modifies the C++ object.
+
 --- include/nanobind/eigen/dense.h
 +++ include/nanobind/eigen/dense.h
 @@ -125,6 +125,32 @@
@@ -58,7 +62,56 @@ to fork its Eigen type_caster to allow this.
              return false;
  
          const NDArrayConst &array = caster.value;
-@@ -449,6 +484,15 @@
+@@ -157,13 +192,18 @@
+     template <typename T2>
+     static handle from_cpp(T2 &&v, rv_policy policy, cleanup_list *cleanup) noexcept {
+         policy = infer_policy<T2>(policy);
++        constexpr bool is_const_source = std::is_const_v<
++            std::remove_pointer_t<std::remove_reference_t<T2>>>;
+         if constexpr (std::is_pointer_v<T2>)
+-            return from_cpp_internal((const T &) *v, policy, cleanup);
++            return from_cpp_internal((const T &) *v, policy, cleanup,
++                                     is_const_source);
+         else
+-            return from_cpp_internal((const T &) v, policy, cleanup);
++            return from_cpp_internal((const T &) v, policy, cleanup,
++                                     is_const_source);
+     }
+ 
+-    static handle from_cpp_internal(const T &v, rv_policy policy, cleanup_list *cleanup) noexcept {
++    static handle from_cpp_internal(const T &v, rv_policy policy, cleanup_list *cleanup,
++                                    bool is_const_source) noexcept {
+         size_t shape[ndim_v<T>];
+         int64_t strides[ndim_v<T>];
+ 
+@@ -186,6 +226,11 @@
+                 policy = rv_policy::copy;
+         }
+ 
++        // Drake-specific change: a view of a const object must be read-only.
++        const bool read_only =
++            is_const_source && (policy == rv_policy::reference ||
++                                policy == rv_policy::reference_internal);
++
+         object owner;
+         if (policy == rv_policy::move) {
+             T *temp = new T((T&&) v);
+@@ -200,6 +245,14 @@
+             policy = rv_policy::reference;
+         }
+ 
++        if (read_only) {
++            using NDArrayConst = array_for_eigen_t<T, const Scalar>;
++            object o = steal(make_caster<NDArrayConst>::from_cpp(
++                NDArrayConst(ptr, ndim_v<T>, shape, owner, strides),
++                policy, cleanup));
++            return o.release();
++        }
++
+         object o = steal(NDArrayCaster::from_cpp(
+             NDArray(ptr, ndim_v<T>, shape, owner, strides),
+             policy, cleanup));
+@@ -447,6 +500,15 @@
  
              if (dcaster.from_python_(src, flags, cleanup))
                  return true;

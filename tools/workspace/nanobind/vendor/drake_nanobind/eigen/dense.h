@@ -192,13 +192,18 @@ struct type_caster<T, enable_if_t<is_eigen_plain_v<T> &&
     template <typename T2>
     static handle from_cpp(T2 &&v, rv_policy policy, cleanup_list *cleanup) noexcept {
         policy = infer_policy<T2>(policy);
+        constexpr bool is_const_source = std::is_const_v<
+            std::remove_pointer_t<std::remove_reference_t<T2>>>;
         if constexpr (std::is_pointer_v<T2>)
-            return from_cpp_internal((const T &) *v, policy, cleanup);
+            return from_cpp_internal((const T &) *v, policy, cleanup,
+                                     is_const_source);
         else
-            return from_cpp_internal((const T &) v, policy, cleanup);
+            return from_cpp_internal((const T &) v, policy, cleanup,
+                                     is_const_source);
     }
 
-    static handle from_cpp_internal(const T &v, rv_policy policy, cleanup_list *cleanup) noexcept {
+    static handle from_cpp_internal(const T &v, rv_policy policy, cleanup_list *cleanup,
+                                    bool is_const_source) noexcept {
         size_t shape[ndim_v<T>];
         int64_t strides[ndim_v<T>];
 
@@ -221,6 +226,11 @@ struct type_caster<T, enable_if_t<is_eigen_plain_v<T> &&
                 policy = rv_policy::copy;
         }
 
+        // Drake-specific change: a view of a const object must be read-only.
+        const bool read_only =
+            is_const_source && (policy == rv_policy::reference ||
+                                policy == rv_policy::reference_internal);
+
         object owner;
         if (policy == rv_policy::move) {
             T *temp = new T((T&&) v);
@@ -233,6 +243,14 @@ struct type_caster<T, enable_if_t<is_eigen_plain_v<T> &&
                 return handle();
             owner = borrow(cleanup->self());
             policy = rv_policy::reference;
+        }
+
+        if (read_only) {
+            using NDArrayConst = array_for_eigen_t<T, const Scalar>;
+            object o = steal(make_caster<NDArrayConst>::from_cpp(
+                NDArrayConst(ptr, ndim_v<T>, shape, owner, strides),
+                policy, cleanup));
+            return o.release();
         }
 
         object o = steal(NDArrayCaster::from_cpp(
