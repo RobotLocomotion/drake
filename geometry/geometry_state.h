@@ -855,11 +855,8 @@ class GeometryState {
       const KinematicsVector<FrameId, ValueType>& values) const;
 
   // Helper for RegisterGeometry() and RegisterDeformableGeometry() that
-  // validates the source and frame ids (that they are registered), the
-  // geometry id (that there are no duplicates), and the geometry's name in each
-  // role defined on the instance (that it is unique among the frame's
-  // geometries with that role). It changes nothing, so that the caller can
-  // finish any other work that might throw before it modifies the state.
+  // validates the the source and frame ids (that they are registered) and
+  // geometry id (that there are no duplicates).
   void ValidateRegistration(SourceId source_id, FrameId frame_id,
                             const GeometryInstance& geometry) const;
 
