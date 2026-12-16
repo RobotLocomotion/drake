@@ -2,7 +2,7 @@
 # group that could not be correctly imported by another dmd file prior to
 # #20757.
 #
-# Note that this is "unflattened" in that FlattenModeDirectives will impose a
+# Note that this is "unflattened" in that FlattenModelDirectives will impose a
 # model namespace on the `add_collision_filter_group` members and member
 # groups.
 directives:
