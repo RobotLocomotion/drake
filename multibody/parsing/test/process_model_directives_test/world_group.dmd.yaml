@@ -1,0 +1,9 @@
+# A collision filter group whose name is "world" is an ordinary new name, so
+# including this file under a namespace qualifies it.
+directives:
+- add_model:
+    name: member
+    file: package://process_model_directives_test/simple_model.sdf
+- add_collision_filter_group:
+    name: world
+    members: [member::base]

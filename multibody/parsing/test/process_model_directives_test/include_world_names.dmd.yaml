@@ -1,0 +1,21 @@
+directives:
+- add_model_instance:
+    name: instance_scope
+- add_directives:
+    file: package://process_model_directives_test/world_instance.dmd.yaml
+    model_namespace: instance_scope
+- add_model_instance:
+    name: model_scope
+- add_directives:
+    file: package://process_model_directives_test/world_model.dmd.yaml
+    model_namespace: model_scope
+- add_model_instance:
+    name: namespace_scope
+- add_directives:
+    file: package://process_model_directives_test/world_namespace.dmd.yaml
+    model_namespace: namespace_scope
+- add_model_instance:
+    name: group_scope
+- add_directives:
+    file: package://process_model_directives_test/world_group.dmd.yaml
+    model_namespace: group_scope

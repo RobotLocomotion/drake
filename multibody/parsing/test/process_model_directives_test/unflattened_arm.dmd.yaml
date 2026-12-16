@@ -27,3 +27,9 @@ directives:
     member_groups:
     - panda_wrist_filter_group
     - camera_filter_group
+# "world" is not special as a group name; flattening qualifies it like any
+# other.
+- add_collision_filter_group:
+    name: world
+    members:
+    - panda::panda_link7
