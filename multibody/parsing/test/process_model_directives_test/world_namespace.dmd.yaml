@@ -1,0 +1,8 @@
+# A namespace named "world" is an ordinary new name, so including this file
+# under a namespace qualifies it.
+directives:
+- add_model_instance:
+    name: world
+- add_directives:
+    file: package://process_model_directives_test/world_leaf.dmd.yaml
+    model_namespace: world

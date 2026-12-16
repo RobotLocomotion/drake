@@ -16,8 +16,12 @@ namespace drake {
 namespace multibody {
 namespace internal {
 
-// DMD adds one small bit of sugar to Drake's ScopedName idiom:  The name
-// "world" always refers to the world regardless of any enclosing scopes.
+// DMD adds one small bit of sugar to Drake's ScopedName idiom:  When a name
+// refers to a frame, the name "world" always refers to the world frame
+// regardless of any enclosing scopes. Use this function only for such
+// references. A name that a directive introduces (a model, model instance,
+// namespace or collision filter group) is scoped like any other name, so join
+// it with ScopedName::Join().
 ScopedName DmdScopedNameJoin(const std::string& namespace_name,
                              const std::string& element_name);
 

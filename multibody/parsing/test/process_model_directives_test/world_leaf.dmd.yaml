@@ -1,0 +1,3 @@
+directives:
+- add_model_instance:
+    name: leaf
