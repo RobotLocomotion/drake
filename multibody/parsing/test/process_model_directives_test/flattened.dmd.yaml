@@ -26,6 +26,11 @@ directives:
     member_groups:
     - panda_wrist_filter_group
     - camera_filter_group
+- add_collision_filter_group:
+    name: world
+    model_namespace: right
+    members:
+    - panda::panda_link7
 - add_model_instance:
     name: left
 - add_model:
@@ -52,3 +57,8 @@ directives:
     member_groups:
     - panda_wrist_filter_group
     - camera_filter_group
+- add_collision_filter_group:
+    name: world
+    model_namespace: left
+    members:
+    - panda::panda_link7

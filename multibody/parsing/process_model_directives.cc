@@ -104,10 +104,12 @@ AddCollisionFilterGroup ApplyDirectiveNamespace(
     const AddCollisionFilterGroup& orig, const std::string& model_namespace) {
   if (model_namespace.empty()) return orig;
   AddCollisionFilterGroup result;
+  // DmdScopedNameJoin() leaves anything named "world" unscoped, which is right
+  // for frames and models but not for a group name.
   ScopedName orig_name =
-      DmdScopedNameJoin(orig.model_namespace.value_or(""), orig.name);
+      ScopedName::Join(orig.model_namespace.value_or(""), orig.name);
   ScopedName full_name =
-      DmdScopedNameJoin(model_namespace, orig_name.to_string());
+      ScopedName::Join(model_namespace, orig_name.to_string());
   result.name = full_name.get_element();
   if (!full_name.get_namespace().empty()) {
     result.model_namespace = full_name.get_namespace();
