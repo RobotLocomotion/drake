@@ -213,7 +213,8 @@ struct AddDirectives {
   /// - AddFrame::X_PF::base_frame
   /// - AddCollisionFilterGroup::name
   /// - AddCollisionFilterGroup::members
-  /// - AddCollisionFilterGroup::ignored_colllision_filter_groups
+  /// - AddCollisionFilterGroup::member_groups
+  /// - AddCollisionFilterGroup::ignored_collision_filter_groups
   /// - AddDirectives::model_namespace
   /// See `README.md` for example references and namespacing.
   std::optional<std::string> model_namespace;

@@ -1,0 +1,12 @@
+# A group may name its model instance with `model_namespace`, as
+# FlattenModelDirectives writes it.
+directives:
+- add_model_instance:
+    name: inner
+- add_model:
+    name: inner::scoped
+    file: package://process_model_directives_test/simple_model.sdf
+- add_collision_filter_group:
+    name: inner_group
+    model_namespace: inner::scoped
+    members: [base]

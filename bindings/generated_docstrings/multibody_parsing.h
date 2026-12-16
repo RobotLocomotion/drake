@@ -808,7 +808,8 @@ AddModel∷default_free_body_pose[*].base_frame - AddModelInstance∷name
 - AddFrame∷name - AddWeld∷parent - AddWeld∷child -
 AddFrame∷X_PF∷base_frame - AddCollisionFilterGroup∷name -
 AddCollisionFilterGroup∷members -
-AddCollisionFilterGroup∷ignored_colllision_filter_groups -
+AddCollisionFilterGroup∷member_groups -
+AddCollisionFilterGroup∷ignored_collision_filter_groups -
 AddDirectives∷model_namespace See ``README.md`` for example references
 and namespacing.)""";
           } model_namespace;
