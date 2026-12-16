@@ -1296,24 +1296,17 @@ void MultibodyPlant<T>::CalcSpatialAccelerationsFromVdot(
   const internal::MultibodyTree<T>& multibody_tree = internal_tree();
   const internal::SpanningForest& forest = multibody_tree.forest();
 
-  // TODO(eric.cousineau): Remove dynamic allocations. Making this in-place
-  //  still required dynamic allocation for recording permutation indices.
-  //  Can change implementation once MultibodyTree becomes fully internal.
-  std::vector<SpatialAcceleration<T>> A_WB_array_mobod(forest.num_mobods());
-  multibody_tree.CalcSpatialAccelerationsFromVdot(
+  // TODO(sherm1) Remove this heap allocation, which happens when the cache is
+  //  constructed. We can't compute in place because the output is indexed by
+  //  BodyIndex while the cache is indexed by MobodIndex and LinkOrdinal.
+  internal::AccelerationKinematicsCache<T> ac(forest);
+  multibody_tree.CalcAccelerationKinematicsCache(
       context, multibody_tree.EvalPositionKinematics(context),
-      multibody_tree.EvalVelocityKinematics(context), known_vdot,
-      &A_WB_array_mobod);
+      multibody_tree.EvalVelocityKinematics(context), known_vdot, &ac);
 
-  // Permute MobodIndex -> BodyIndex.
-  for (const auto& mobod : forest.mobods()) {
-    // TODO(sherm1) Need to calculate accelerations (optionally?) for the
-    //  inactive links on a link composite following this mobod.
-    // Make sure there aren't any inactives for now.
-    DRAKE_DEMAND(ssize(mobod.follower_link_ordinals()) == 1);
-    const BodyIndex active_link_index =
-        forest.links(mobod.active_link_ordinal()).index();
-    (*A_WB_array)[active_link_index] = A_WB_array_mobod[mobod.index()];
+  // Permute LinkOrdinal -> BodyIndex.
+  for (BodyIndex body_index(0); body_index < num_bodies(); ++body_index) {
+    (*A_WB_array)[body_index] = ac.get_A_WL(get_body(body_index).ordinal());
   }
 }
 
@@ -1636,9 +1629,7 @@ void MultibodyPlant<T>::FinalizePlantOnly() {
   if (use_sampled_output_ports_) {
     auto cache = std::make_unique<AccelerationKinematicsCache<T>>(
         internal_tree().forest());
-    for (SpatialAcceleration<T>& A_WB : cache->get_mutable_A_WB_pool()) {
-      A_WB.SetZero();
-    }
+    cache->SetToZero();
     zero_acceleration_kinematics_placeholder_ = std::move(cache);
   }
   FinalizeConstraints();
@@ -4484,8 +4475,7 @@ void MultibodyPlant<T>::CalcBodySpatialAccelerationsOutput(
   const AccelerationKinematicsCache<T>& ac =
       EvalAccelerationKinematicsCacheForOutputPortCalc<sampled>(context);
   for (BodyIndex body_index(0); body_index < num_bodies(); ++body_index) {
-    const auto mobod_index = get_body(body_index).mobod_index();
-    output->at(body_index) = ac.get_A_WB(mobod_index);
+    output->at(body_index) = ac.get_A_WL(get_body(body_index).ordinal());
   }
 }
 
@@ -4523,7 +4513,7 @@ MultibodyPlant<T>::EvalBodySpatialAccelerationInWorld(
   DRAKE_DEMAND(this == &body_B.GetParentPlant());
   this->ValidateContext(context);
   const AccelerationKinematicsCache<T>& ac = this->EvalForwardDynamics(context);
-  return ac.get_A_WB(body_B.mobod_index());
+  return ac.get_A_WL(body_B.ordinal());
 }
 
 template <typename T>
@@ -4585,13 +4575,20 @@ void MultibodyPlant<T>::CalcReactionForces(
   // Compute the multibody forces applied during the computation of forward
   // dynamics, consistent with the value of vdot obtained below.
   MultibodyForces<T> applied_forces(*this);
-  auto& Fapplied_Bo_W_array = applied_forces.mutable_body_forces();
   if (is_discrete()) {
     applied_forces =
         discrete_update_manager_->EvalDiscreteUpdateMultibodyForces(context);
   } else {
     CalcNonContactForcesContinuous(context, &applied_forces);
-    CalcAndAddSpatialContactForcesContinuous(context, &Fapplied_Bo_W_array);
+    // Add the same contact forces that forward dynamics used. Like the applied
+    // body forces, they are indexed by MobodIndex.
+    std::vector<SpatialForce<T>>& Fapplied_Bo_W_array =
+        applied_forces.mutable_body_forces();
+    const std::vector<SpatialForce<T>>& Fcontact_Bo_W_array =
+        EvalSpatialContactForcesContinuous(context);
+    for (int i = 0; i < ssize(Fapplied_Bo_W_array); ++i) {
+      Fapplied_Bo_W_array[i] += Fcontact_Bo_W_array[i];
+    }
   }
 
   // Compute reaction forces at each mobilizer.
@@ -4618,8 +4615,8 @@ void MultibodyPlant<T>::CalcReactionForcesGivenAppliedForcesAndVdot(
   DRAKE_DEMAND(vdot.size() == num_velocities());
   const auto& Fapplied_Bo_W_array = applied_forces.body_forces();
   const auto& tau_applied = applied_forces.generalized_forces();
-  std::vector<SpatialAcceleration<T>> A_WB_vector(num_bodies());
-  std::vector<SpatialForce<T>> F_BMo_W_vector(num_bodies());
+  std::vector<SpatialAcceleration<T>> A_WB_vector(internal_tree().num_mobods());
+  std::vector<SpatialForce<T>> F_BMo_W_vector(internal_tree().num_mobods());
   VectorX<T> tau_id(num_velocities());
   internal_tree().CalcInverseDynamics(context, vdot, Fapplied_Bo_W_array,
                                       tau_applied, &A_WB_vector,
@@ -4641,7 +4638,15 @@ void MultibodyPlant<T>::CalcReactionForcesGivenAppliedForcesAndVdot(
   for (JointIndex joint_index : GetJointIndices()) {
     const Joint<T>& joint = get_joint(joint_index);
     const internal::MobodIndex mobilizer_index =
-        internal_tree().get_joint_mobilizer(joint_index);
+        internal_tree().graph().joint_by_index(joint_index).mobod_index();
+
+    // A joint with no mobilizer (e.g., a weld between fused links) has no
+    // reaction force available.
+    if (!mobilizer_index.is_valid()) {
+      output->at(joint.ordinal()) = SpatialForce<T>::NaN();
+      continue;
+    }
+
     const internal::Mobilizer<T>& mobilizer =
         internal_tree().get_mobilizer(mobilizer_index);
 
@@ -4703,10 +4708,9 @@ void MultibodyPlant<T>::CalcAccelerationKinematicsAndReactionForces(
   DRAKE_DEMAND(vdot.size() == num_velocities());
 
   // Acceleration kinematics, consistent with the given vdot.
-  ac->get_mutable_vdot() = vdot;
-  internal_tree().CalcSpatialAccelerationsFromVdot(
+  internal_tree().CalcAccelerationKinematicsCache(
       context, EvalPositionKinematics(context), EvalVelocityKinematics(context),
-      ac->get_vdot(), &ac->get_mutable_A_WB_pool());
+      vdot, ac);
 
   // Joint reaction forces, consistent with the applied forces and vdot.
   reaction_forces->resize(num_joints());
