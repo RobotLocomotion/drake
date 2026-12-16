@@ -4,10 +4,13 @@
 #include <cmath>
 #include <limits>
 #include <list>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <fmt/ranges.h>
@@ -15,6 +18,7 @@
 
 #include "drake/common/autodiff.h"
 #include "drake/common/drake_assert.h"
+#include "drake/common/extract_double.h"
 #include "drake/common/never_destroyed.h"
 #include "drake/common/string_map.h"
 #include "drake/common/text_logging.h"
@@ -34,20 +38,41 @@ Eigen::VectorXd MakeEigenVector(const std::vector<double>& x) {
   return xvec;
 }
 
-AutoDiffVecXd MakeInputAutoDiffVec(const MathematicalProgram& prog,
-                                   const Eigen::VectorXd& xvec,
-                                   const VectorXDecisionVariable& vars) {
+// Returns the elements of `x`, which has a value for each of prog's decision
+// variables, that correspond to `vars`.
+template <typename T>
+VectorX<T> SelectVariables(const MathematicalProgram& prog, const VectorX<T>& x,
+                           const VectorXDecisionVariable& vars) {
   const int num_vars = vars.rows();
-
-  auto tx = math::InitializeAutoDiff(xvec);
-  AutoDiffVecXd this_x(num_vars);
-
+  VectorX<T> result(num_vars);
   for (int i = 0; i < num_vars; ++i) {
-    this_x(i) = tx(prog.FindDecisionVariableIndex(vars(i)));
+    result(i) = x(prog.FindDecisionVariableIndex(vars(i)));
+  }
+  return result;
+}
+
+// The point where a function was last evaluated. NLopt often asks for the same
+// point several times in a row, so we keep the results to reuse them.
+class LastPoint {
+ public:
+  // Returns true if the results at `x` are known, including the gradient if
+  // `need_gradient` is true.
+  bool Matches(const Eigen::VectorXd& x, bool need_gradient) const {
+    return valid_ && (has_gradient_ || !need_gradient) && x_ == x;
   }
 
-  return this_x;
-}
+  // Call this once the results at `x` are complete.
+  void Set(const Eigen::VectorXd& x, bool has_gradient) {
+    x_ = x;
+    has_gradient_ = has_gradient;
+    valid_ = true;
+  }
+
+ private:
+  bool valid_{false};
+  bool has_gradient_{false};
+  Eigen::VectorXd x_;
+};
 
 // Records exceptions thrown by Drake's cost and constraint evaluators. We
 // can't let them propagate directly to NLopt because they will be swallowed.
@@ -76,48 +101,61 @@ struct CostData {
   const MathematicalProgram* prog{};
   // Where to report an exception thrown while evaluating a cost.
   ErrorSink* error_sink{};
+  // The total cost at last_point, and its gradient if that was requested.
+  LastPoint last_point;
+  double cost{};
+  std::vector<double> gradient;
 };
 
-double DoEvaluateCosts(const std::vector<double>& x,
-                       std::vector<double>* grad_out,
-                       const MathematicalProgram* prog) {
-  DRAKE_DEMAND(grad_out != nullptr);
-  std::vector<double>& grad = *grad_out;
+// Returns the sum of prog's costs at `x`. When T is AutoDiffXd, also sets
+// `gradient` to the sum's gradient.
+template <typename T>
+double SumCosts(const MathematicalProgram& prog, const VectorX<T>& x,
+                std::vector<double>* gradient) {
   double cost = 0;
-  Eigen::VectorXd xvec = MakeEigenVector(x);
-
-  prog->EvalVisualizationCallbacks(xvec);
-
-  auto tx = math::InitializeAutoDiff(xvec);
-  AutoDiffVecXd ty(1);
-  AutoDiffVecXd this_x;
-
-  if (!grad.empty()) {
-    grad.assign(grad.size(), 0);
+  VectorX<T> y(1);
+  if constexpr (std::is_same_v<T, AutoDiffXd>) {
+    gradient->assign(x.size(), 0);
   }
-
-  for (auto const& binding : prog->GetAllCosts()) {
-    int num_vars = binding.GetNumElements();
-    this_x.resize(num_vars);
-    for (int i = 0; i < num_vars; ++i) {
-      this_x(i) = tx(prog->FindDecisionVariableIndex(binding.variables()(i)));
-    }
-
-    binding.evaluator()->Eval(this_x, &ty);
-
-    cost += ty(0).value();
-    if (!grad.empty()) {
-      if (ty(0).derivatives().size() > 0) {
-        for (int j = 0; j < num_vars; ++j) {
-          const size_t vj_index =
-              prog->FindDecisionVariableIndex(binding.variables()(j));
-          grad[vj_index] += ty(0).derivatives()(vj_index);
+  for (const auto& binding : prog.GetAllCosts()) {
+    const VectorXDecisionVariable& vars = binding.variables();
+    binding.evaluator()->Eval(SelectVariables<T>(prog, x, vars), &y);
+    cost += ExtractDoubleOrThrow(y(0));
+    if constexpr (std::is_same_v<T, AutoDiffXd>) {
+      if (y(0).derivatives().size() > 0) {
+        for (int j = 0; j < vars.rows(); ++j) {
+          const int vj_index = prog.FindDecisionVariableIndex(vars(j));
+          (*gradient)[vj_index] += y(0).derivatives()(vj_index);
         }
       }
     }
   }
-
   return cost;
+}
+
+// NLopt passes an empty `grad` when it doesn't need the gradient.
+double DoEvaluateCosts(const std::vector<double>& x, std::vector<double>* grad,
+                       CostData* data) {
+  DRAKE_DEMAND(grad != nullptr);
+  const MathematicalProgram& prog = *data->prog;
+  const Eigen::VectorXd xvec = MakeEigenVector(x);
+
+  prog.EvalVisualizationCallbacks(xvec);
+
+  const bool need_gradient = !grad->empty();
+  if (!data->last_point.Matches(xvec, need_gradient)) {
+    if (need_gradient) {
+      data->cost =
+          SumCosts<AutoDiffXd>(prog, math::InitializeAutoDiff(xvec), grad);
+      data->gradient = *grad;
+    } else {
+      data->cost = SumCosts<double>(prog, xvec, nullptr);
+    }
+    data->last_point.Set(xvec, need_gradient);
+  } else if (need_gradient) {
+    *grad = data->gradient;
+  }
+  return data->cost;
 }
 
 // This function meets the signature requirements for nlopt::vfunc as
@@ -128,14 +166,22 @@ double DoEvaluateCosts(const std::vector<double>& x,
 // TODO(#2274) Fix NOLINTNEXTLINE(runtime/references).
 double EvaluateCosts(const std::vector<double>& x, std::vector<double>& grad,
                      void* f_data) {
-  const CostData* data = reinterpret_cast<const CostData*>(f_data);
+  CostData* data = reinterpret_cast<CostData*>(f_data);
   try {
-    return DoEvaluateCosts(x, &grad, data->prog);
+    return DoEvaluateCosts(x, &grad, data);
   } catch (const std::exception& e) {
     DRAKE_DEMAND(data->error_sink != nullptr);
     data->error_sink->Record(e);
   }
 }
+
+// A constraint's values at last_point. If the gradient was requested there,
+// `ty` has the values and the gradient.
+struct ConstraintEvaluation {
+  LastPoint last_point;
+  Eigen::VectorXd y;
+  AutoDiffVecXd ty;
+};
 
 /// Structure to marshall data into the NLopt callback functions,
 /// which take only a single pointer argument.
@@ -143,11 +189,13 @@ struct WrappedConstraint {
   WrappedConstraint(const Constraint* constraint_in,
                     const VectorXDecisionVariable* vars_in,
                     const MathematicalProgram* prog_in,
-                    ErrorSink* error_sink_in)
+                    ErrorSink* error_sink_in,
+                    std::shared_ptr<ConstraintEvaluation> evaluation_in)
       : constraint(constraint_in),
         vars(vars_in),
         prog(prog_in),
         error_sink(error_sink_in),
+        evaluation(std::move(evaluation_in)),
         force_bounds(false),
         force_upper(false) {}
 
@@ -156,17 +204,12 @@ struct WrappedConstraint {
   const MathematicalProgram* prog;
   // Where to report an exception thrown while evaluating this constraint.
   ErrorSink* error_sink;
+  // Shared by every WrappedConstraint for the same binding.
+  std::shared_ptr<ConstraintEvaluation> evaluation;
   bool force_bounds;  ///< force usage of only upper or lower bounds
   bool force_upper;   ///< Only used if force_bounds is set.  Selects
                       ///< which bounds are being tested (lower bound
                       ///< vs. upper bound).
-  // TODO(sam.creasey) It might be desirable to have a cache for the
-  // result of evaluating the constraints if NLopt were being used in
-  // a situation where constraints were frequently being wrapped in
-  // such a way as to result in multiple evaluations.  As this is a
-  // speculative case, and since NLopt's roundoff issues with
-  // duplicate constraints preclude it from being used in some
-  // scenarios, I'm not implementing such a cache at this time.
   std::set<size_t> active_constraints;
 };
 
@@ -202,10 +245,7 @@ double ApplyConstraintBounds(double result, double lb, double ub) {
 void DoEvaluateVectorConstraint(unsigned m, double* result, unsigned n,
                                 const double* x, double* grad,
                                 const WrappedConstraint* wrapped) {
-  Eigen::VectorXd xvec(n);
-  for (size_t i = 0; i < n; i++) {
-    xvec[i] = x[i];
-  }
+  const Eigen::VectorXd xvec = Eigen::Map<const Eigen::VectorXd>(x, n);
 
   // http://ab-initio.mit.edu/wiki/index.php/NLopt_Reference#Vector-valued_constraints
   // explicitly tells us that it's allocated m * n array elements
@@ -222,10 +262,27 @@ void DoEvaluateVectorConstraint(unsigned m, double* result, unsigned n,
   DRAKE_ASSERT(num_constraints >= static_cast<int>(m));
   DRAKE_ASSERT(wrapped->active_constraints.size() == m);
 
-  AutoDiffVecXd ty(num_constraints);
-  AutoDiffVecXd this_x =
-      MakeInputAutoDiffVec(*(wrapped->prog), xvec, *(wrapped->vars));
-  c->Eval(this_x, &ty);
+  ConstraintEvaluation& evaluation = *wrapped->evaluation;
+  const bool need_gradient = grad != nullptr;
+  if (!evaluation.last_point.Matches(xvec, need_gradient)) {
+    if (need_gradient) {
+      AutoDiffVecXd new_ty(num_constraints);
+      c->Eval(
+          SelectVariables<AutoDiffXd>(
+              *wrapped->prog, math::InitializeAutoDiff(xvec), *wrapped->vars),
+          &new_ty);
+      evaluation.y = math::ExtractValue(new_ty);
+      evaluation.ty = std::move(new_ty);
+    } else {
+      Eigen::VectorXd new_y(num_constraints);
+      c->Eval(SelectVariables<double>(*wrapped->prog, xvec, *wrapped->vars),
+              &new_y);
+      evaluation.y = std::move(new_y);
+    }
+    evaluation.last_point.Set(xvec, need_gradient);
+  }
+  const Eigen::VectorXd& y = evaluation.y;
+  const AutoDiffVecXd& ty = evaluation.ty;
 
   const Eigen::VectorXd& lower_bound = c->lower_bound();
   const Eigen::VectorXd& upper_bound = c->upper_bound();
@@ -237,16 +294,14 @@ void DoEvaluateVectorConstraint(unsigned m, double* result, unsigned n,
     if (wrapped->force_bounds && wrapped->force_upper &&
         (upper_bound(i) != std::numeric_limits<double>::infinity())) {
       result[result_idx] = ApplyConstraintBounds(
-          ty(i).value(), -std::numeric_limits<double>::infinity(),
-          upper_bound(i));
+          y(i), -std::numeric_limits<double>::infinity(), upper_bound(i));
     } else if (wrapped->force_bounds && !wrapped->force_upper &&
                (lower_bound(i) != -std::numeric_limits<double>::infinity())) {
-      result[result_idx] =
-          ApplyConstraintBounds(ty(i).value(), lower_bound(i),
-                                std::numeric_limits<double>::infinity());
+      result[result_idx] = ApplyConstraintBounds(
+          y(i), lower_bound(i), std::numeric_limits<double>::infinity());
     } else {
       result[result_idx] =
-          ApplyConstraintBounds(ty(i).value(), lower_bound(i), upper_bound(i));
+          ApplyConstraintBounds(y(i), lower_bound(i), upper_bound(i));
     }
     result_idx++;
     DRAKE_ASSERT(result_idx <= m);
@@ -303,17 +358,19 @@ void WrapConstraint(const MathematicalProgram& prog, const Binding<C>& binding,
                     double constraint_tol, ErrorSink* error_sink,
                     nlopt::opt* opt,
                     std::list<WrappedConstraint>* wrapped_list) {
+  const auto evaluation = std::make_shared<ConstraintEvaluation>();
+
   // Version of the wrapped constraint which refers only to equality
   // constraints (if any), and will be used with
   // add_equality_mconstraint.
   WrappedConstraint wrapped_eq(binding.evaluator().get(), &binding.variables(),
-                               &prog, error_sink);
+                               &prog, error_sink, evaluation);
 
   // Version of the wrapped constraint which refers only to inequality
   // constraints (if any), and will be used with
   // add_equality_mconstraint.
   WrappedConstraint wrapped_in(binding.evaluator().get(), &binding.variables(),
-                               &prog, error_sink);
+                               &prog, error_sink, evaluation);
 
   bool is_pure_inequality = true;
   // The inequality rows that have a finite upper bound, and those that have a
@@ -610,7 +667,7 @@ void NloptSolver::DoSolve2(const MathematicalProgram& prog,
   // message after calling optimize().
   ErrorSink error_sink;
 
-  CostData cost_data{&prog, &error_sink};
+  CostData cost_data{.prog = &prog, .error_sink = &error_sink};
   opt.set_min_objective(EvaluateCosts, &cost_data);
 
   std::list<WrappedConstraint> wrapped_vector;

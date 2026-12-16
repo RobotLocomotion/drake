@@ -1,8 +1,10 @@
 #include "drake/solvers/nlopt_solver.h"
 
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -11,6 +13,7 @@
 
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/math/autodiff.h"
 #include "drake/solvers/mathematical_program.h"
 #include "drake/solvers/test/linear_program_examples.h"
 #include "drake/solvers/test/mathematical_program_test_util.h"
@@ -176,6 +179,100 @@ GTEST_TEST(NloptSolverTest, AllKindsOfRows) {
     prog.AddQuadraticErrorCost(1.0, x_target, x);
     prog.AddLinearConstraint(R, lb, ub, x);
     CheckGradientBasedAlgorithms(prog, x_target, R.transpose() * y_expected);
+  }
+}
+
+// One evaluation of a cost or constraint.
+struct EvalRecord {
+  bool is_autodiff{};
+  Eigen::VectorXd x;
+};
+
+// The function |x - (2, 0, 0)|², which records each evaluation in `log`.
+struct RecordingCost {
+  static size_t numInputs() { return 3; }
+  static size_t numOutputs() { return 1; }
+
+  template <typename T>
+  void eval(const Eigen::Ref<const VectorX<T>>& x, VectorX<T>* y) const {
+    log->push_back({std::is_same_v<T, AutoDiffXd>, math::DiscardGradient(x)});
+    (*y)(0) = (x(0) - 2.0) * (x(0) - 2.0) + x(1) * x(1) + x(2) * x(2);
+  }
+
+  std::vector<EvalRecord>* log{};
+};
+
+// The function (x(0) + x(1), x(0) - x(1), x(2)), which records each evaluation
+// in `log`.
+struct RecordingConstraint {
+  static size_t numInputs() { return 3; }
+  static size_t numOutputs() { return 3; }
+
+  template <typename T>
+  void eval(const Eigen::Ref<const VectorX<T>>& x, VectorX<T>* y) const {
+    log->push_back({std::is_same_v<T, AutoDiffXd>, math::DiscardGradient(x)});
+    (*y)(0) = x(0) + x(1);
+    (*y)(1) = x(0) - x(1);
+    (*y)(2) = x(2);
+  }
+
+  std::vector<EvalRecord>* log{};
+};
+
+// Checks that each evaluation in `log` was needed.
+void CheckEvaluations(const std::vector<EvalRecord>& log,
+                      bool algorithm_uses_gradients) {
+  ASSERT_FALSE(log.empty());
+  int num_autodiff = 0;
+  for (int i = 0; i < std::ssize(log); ++i) {
+    num_autodiff += log[i].is_autodiff;
+    if (i > 0 && log[i].x == log[i - 1].x) {
+      // The only reason to repeat a point is to get its gradient.
+      EXPECT_FALSE(log[i - 1].is_autodiff) << fmt::format("i={}", i);
+      EXPECT_TRUE(log[i].is_autodiff) << fmt::format("i={}", i);
+    }
+  }
+  EXPECT_EQ(num_autodiff > 0, algorithm_uses_gradients);
+}
+
+// Costs and constraints are evaluated with AutoDiffXd only when NLopt asks for
+// a gradient, and are not evaluated again at a point whose results are known.
+GTEST_TEST(NloptSolverTest, AvoidsUnneededEvaluations) {
+  const double kInf = std::numeric_limits<double>::infinity();
+  for (const std::string algorithm : {"LD_SLSQP", "LD_AUGLAG", "LN_COBYLA"}) {
+    SCOPED_TRACE(algorithm);
+    std::vector<EvalRecord> cost_log;
+    std::vector<EvalRecord> constraint_log;
+    MathematicalProgram prog;
+    auto x = prog.NewContinuousVariables<3>();
+    prog.AddCost(MakeFunctionCost(RecordingCost{&cost_log}), x);
+    // This has a two-sided row, an upper-only row, and an equality row, so
+    // NloptSolver passes it to NLopt as three constraints.
+    prog.AddConstraint(
+        std::make_shared<EvaluatorConstraint<>>(
+            MakeFunctionEvaluator(RecordingConstraint{&constraint_log}),
+            Eigen::Vector3d(-10, -kInf, 1), Eigen::Vector3d(10, 0, 1)),
+        x);
+    NloptSolver solver;
+    SolverOptions options;
+    options.SetOption(solver.id(), NloptSolver::AlgorithmName(), algorithm);
+    // Only LD_AUGLAG uses this.
+    options.SetOption(solver.id(), NloptSolver::LocalOptimizerAlgorithmName(),
+                      "LD_SLSQP");
+    const MathematicalProgramResult result =
+        solver.Solve(prog, Eigen::Vector3d(2, 0, 0), options);
+    EXPECT_TRUE(result.is_success());
+    EXPECT_TRUE(
+        CompareMatrices(result.get_x_val(), Eigen::Vector3d(1, 1, 1), 1e-3));
+
+    // Ignore the last evaluation of the constraint. It may be NloptSolver's own
+    // check that the solution is feasible.
+    ASSERT_FALSE(constraint_log.empty());
+    constraint_log.pop_back();
+
+    const bool uses_gradients = algorithm != "LN_COBYLA";
+    CheckEvaluations(cost_log, uses_gradients);
+    CheckEvaluations(constraint_log, uses_gradients);
   }
 }
 
