@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "drake/common/drake_throw.h"
+#include "drake/common/drake_assert.h"
 #include "drake/lcm/lcm_messages.h"
 #include "drake/lcmt_panda_status.hpp"
 #include "drake/manipulation/franka_panda/panda_constants.h"
