@@ -1118,6 +1118,101 @@ TEST_F(SdfParserTest, WorldJointNotFixedError) {
       MatchesRegex(".*Only fixed joints are permitted in world joints.*"));
 }
 
+// A fixed joint with a drake:reaction_force_required element makes a WeldJoint
+// whose reaction force is required. The element is an error on any other type
+// of joint.
+TEST_F(SdfParserTest, ReactionForceRequired) {
+  ParseTestString(R"""(
+<model name='sensor_model'>
+  <link name='base'/>
+  <link name='sensor_link'/>
+  <link name='plain_link'/>
+  <joint name='sensor' type='fixed'>
+    <parent>base</parent>
+    <child>sensor_link</child>
+    <drake:reaction_force_required/>
+  </joint>
+  <joint name='plain' type='fixed'>
+    <parent>sensor_link</parent>
+    <child>plain_link</child>
+  </joint>
+</model>
+)""");
+  EXPECT_TRUE(
+      plant_.GetJointByName<WeldJoint>("sensor").reaction_force_required());
+  EXPECT_FALSE(
+      plant_.GetJointByName<WeldJoint>("plain").reaction_force_required());
+
+  ParseTestString(R"""(
+<model name='pin_model'>
+  <link name='base'/>
+  <link name='pin_link'/>
+  <joint name='pin' type='revolute'>
+    <parent>base</parent>
+    <child>pin_link</child>
+    <axis><xyz>0 0 1</xyz></axis>
+    <drake:reaction_force_required/>
+  </joint>
+</model>
+)""");
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*Joint 'pin' of type 'revolute' has a "
+                           "drake:reaction_force_required element, which is "
+                           "permitted only on a fixed joint.*"));
+  EXPECT_FALSE(plant_.HasJointNamed("pin"));
+
+  // A <drake:joint> is never fixed, so the element is unsupported there.
+  ParseTestString(R"""(
+<model name='planar_model'>
+  <link name='base'/>
+  <link name='planar_link'/>
+  <drake:joint name='planar' type='planar'>
+    <drake:parent>base</drake:parent>
+    <drake:child>planar_link</drake:child>
+    <drake:damping>0.1 0.1 0.1</drake:damping>
+    <drake:reaction_force_required/>
+  </drake:joint>
+</model>
+)""");
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*Unsupported SDFormat element in drake:joint: "
+                           "drake:reaction_force_required.*"));
+
+  // Only the element's presence matters, so it must be empty, with no
+  // attributes, and appear only once, since a value, nested element, or
+  // attribute might seem to turn it off.
+  const std::string kEmpty =
+      "<drake:reaction_force_required> must be empty and have no attributes";
+  const std::string kOnce =
+      "<drake:reaction_force_required> may appear only once per joint";
+  const std::vector<std::pair<std::string, std::string>> cases{
+      {"<drake:reaction_force_required>false</drake:reaction_force_required>",
+       kEmpty},
+      {"<drake:reaction_force_required><drake:disabled/>"
+       "</drake:reaction_force_required>",
+       kEmpty},
+      {"<drake:reaction_force_required enabled='false'/>", kEmpty},
+      {"<drake:reaction_force_required/><drake:reaction_force_required/>",
+       kOnce}};
+  for (const auto& [elements, error] : cases) {
+    SCOPED_TRACE(elements);
+    ParseTestString(fmt::format(R"""(
+<model name='m{}'>
+  <link name='base'/>
+  <link name='sensor_link'/>
+  <joint name='malformed' type='fixed'>
+    <parent>base</parent>
+    <child>sensor_link</child>
+    {}
+  </joint>
+</model>
+)""",
+                                plant_.num_model_instances(), elements));
+    EXPECT_THAT(TakeError(), MatchesRegex(".*" + error + ".*"));
+    EXPECT_FALSE(plant_.HasJointNamed("malformed"));
+  }
+}
+
 // A mimic on a world joint is diagnosed, rather than failing to find the joint.
 // The mimic can be an official one on either axis, or a drake:mimic tag.
 constexpr char kWorldJointMimicTemplate[] = R"""(

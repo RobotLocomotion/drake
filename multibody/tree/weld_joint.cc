@@ -28,7 +28,7 @@ std::unique_ptr<Joint<ToScalar>> WeldJoint<T>::TemplatedDoCloneToScalar(
   // Make the Joint<T> clone.
   auto joint_clone = std::make_unique<WeldJoint<ToScalar>>(
       this->name(), frame_on_parent_body_clone, frame_on_child_body_clone,
-      X_FM());
+      X_FM(), reaction_force_required());
 
   return joint_clone;
 }
@@ -54,7 +54,8 @@ std::unique_ptr<Joint<symbolic::Expression>> WeldJoint<T>::DoCloneToScalar(
 template <typename T>
 std::unique_ptr<Joint<T>> WeldJoint<T>::DoShallowClone() const {
   return std::make_unique<WeldJoint<T>>(this->name(), this->frame_on_parent(),
-                                        this->frame_on_child(), X_FM());
+                                        this->frame_on_child(), X_FM(),
+                                        reaction_force_required());
 }
 
 /* For a weld joint, we are given Jp on parent P, Jc on child C, and a fixed
