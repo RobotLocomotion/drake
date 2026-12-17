@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -99,6 +101,15 @@ namespace py = nanobind;
 /// the @ref PydrakeReturnValuePolicy "Return Value Policy" section.
 using py_rvp = py::rv_policy;
 
+/// Pass `eigen_passthrough` as an extra argument to `def`, `def_prop_ro`,
+/// `def_prop_rw`, `def_ro` or `def_rw` to bind a function or member exactly as
+/// written, without the nanobind read-only protection for const Eigen values
+/// that `class_` otherwise adds (the conversion to `Eigen::Ref<const U>`). Use
+/// it when that conversion does not suit a binding, rather than teaching
+/// `class_` about that case. Under pybind11 it has no effect.
+struct EigenPassthrough {};
+inline constexpr EigenPassthrough eigen_passthrough{};
+
 // This alias helps ease Drake's transition to nanobind.
 #ifdef PYDRAKE_USE_PYBIND11
 using py::class_;
@@ -130,6 +141,151 @@ struct PyClassRemoveSharedPtrHolderAnnotation<T, Base1, Base2, Holder, Ts...> {
 };
 }  // namespace internal
 
+namespace internal {
+
+template <typename U, bool = std::is_base_of_v<Eigen::PlainObjectBase<U>, U> >
+struct IsNumericPlainEigen : std::false_type {};
+template <typename U>
+struct IsNumericPlainEigen<U, true>
+    : std::bool_constant<py::detail::is_ndarray_scalar_v<typename U::Scalar> > {
+};
+template <typename U>
+inline constexpr bool is_numeric_plain_eigen_v = IsNumericPlainEigen<U>::value;
+
+// For a return type `const U&` or `const U*` where U is a plain Eigen type that
+// nanobind maps to an ndarray, `type` is U. Otherwise, `type` is void.
+template <typename R>
+struct ConstEigenTarget {
+  using type = void;
+};
+template <typename U>
+  requires(is_numeric_plain_eigen_v<U>)
+struct ConstEigenTarget<const U&> {
+  using type = U;
+};
+template <typename U>
+  requires(is_numeric_plain_eigen_v<U>)
+struct ConstEigenTarget<const U*> {
+  using type = U;
+};
+
+// The signature of a function pointer, const member function pointer (with the
+// object as an explicit first argument) or non-generic lambda. Other callables
+// have no `type`.
+template <typename F, typename = void>
+struct Signature {};
+template <typename R, typename... A>
+struct Signature<R (*)(A...)> {
+  using type = R(A...);
+};
+template <typename C, typename R, typename... A>
+struct Signature<R (C::*)(A...) const> {
+  using type = R(const C&, A...);
+};
+template <typename F>
+struct Signature<F, std::void_t<decltype(&F::operator())> > {
+  template <typename>
+  struct Call;
+  template <typename C, typename R, typename... A>
+  struct Call<R (C::*)(A...) const> {
+    using type = R(A...);
+  };
+  using type = typename Call<decltype(&F::operator())>::type;
+};
+
+// The Eigen type U (see ConstEigenTarget) when callable F returns `const U&` or
+// `const U*`, else void.
+template <typename F, typename = void>
+struct ReturnedConstEigen {
+  using type = void;
+};
+template <typename F>
+struct ReturnedConstEigen<F, std::void_t<typename Signature<F>::type> > {
+  template <typename>
+  struct Return;
+  template <typename R, typename... A>
+  struct Return<R(A...)> {
+    using type = typename ConstEigenTarget<R>::type;
+  };
+  using type = typename Return<typename Signature<F>::type>::type;
+};
+template <typename F>
+inline constexpr bool returns_const_eigen_v =
+    !std::is_void_v<typename ReturnedConstEigen<std::decay_t<F> >::type>;
+
+template <typename... Extra>
+inline constexpr bool has_eigen_passthrough_v =
+    (std::is_same_v<Extra, EigenPassthrough> || ... || false);
+
+template <typename E>
+auto KeepUnlessPassthrough(const E& e) {
+  if constexpr (std::is_same_v<E, EigenPassthrough>) {
+    return std::tuple<>();
+  } else {
+    return std::tuple<const E&>(e);
+  }
+}
+
+// Calls `fn(kept...)`, where `kept` is `extra` without any EigenPassthrough.
+// nanobind rejects annotations it does not know about, so `class_` must remove
+// the tag before forwarding the rest.
+template <typename Fn, typename... Extra>
+decltype(auto) ApplyWithoutPassthrough(Fn&& fn, const Extra&... extra) {
+  return std::apply(
+      std::forward<Fn>(fn), std::tuple_cat(KeepUnlessPassthrough(extra)...));
+}
+
+template <typename U, typename F, typename R, typename... A>
+auto WrapConstEigenReturn(F f, std::type_identity<R(A...)>) {
+  return [f](A... a) -> Eigen::Ref<const U> {
+    decltype(auto) result = std::invoke(f, std::forward<A>(a)...);
+    if constexpr (std::is_pointer_v<std::remove_reference_t<R> >) {
+      return *result;
+    } else {
+      return result;
+    }
+  };
+}
+
+// Returns `f` unless it returns a const Eigen reference or pointer, in which
+// case returns an equivalent callable that returns `Eigen::Ref<const U>`.
+template <typename F>
+auto PreserveConstEigen(F&& f) {
+  using D = std::decay_t<F>;
+  if constexpr (returns_const_eigen_v<D>) {
+    return WrapConstEigenReturn<typename ReturnedConstEigen<D>::type>(
+        D(f), std::type_identity<typename Signature<D>::type>{});
+  } else {
+    return std::forward<F>(f);
+  }
+}
+
+// nanobind passes return value policies as compile-time tags, so `class_`
+// matches them by type; nanobind rejects a run-time policy value here.
+template <typename E>
+struct IsReferencePolicy : std::false_type {};
+template <py::rv_policy::value V>
+struct IsReferencePolicy<py::rv_policy::policy_tag<V> >
+    : std::bool_constant<V == py::rv_policy::reference_v ||
+                         V == py::rv_policy::reference_internal_v> {};
+template <typename... E>
+inline constexpr bool any_reference_policy_v =
+    (IsReferencePolicy<E>::value || ... || false);
+
+}  // namespace internal
+
+// Unlike pybind11, nanobind casts away `const` when it returns an Eigen value
+// by reference, so Python code could silently modify a C++ object through a
+// const getter. The def*() methods below instead return `Eigen::Ref<const U>`,
+// which nanobind exposes as a read-only array, in the cases where pybind11
+// gave a read-only array. Return types that are not plain Eigen types with a
+// numeric scalar are passed through unchanged. This does not reach def_static
+// or module-level functions, which are bound as written.
+//
+// The methods below call `Base` through a local reference instead of `this`
+// inside their lambdas: GCC 13.3.0 fails with "internal compiler error: trying
+// to capture 'this' in instantiation of generic lambda". Remove that
+// workaround when the oldest GCC Drake supports compiles it.
 template <typename T, typename... Ts>
 class __attribute__((visibility("hidden"))) class_
     : public internal::PyClassRemoveSharedPtrHolderAnnotation<T, Ts...>::type {
@@ -142,6 +298,120 @@ class __attribute__((visibility("hidden"))) class_
       drake::internal::AddTypeInfoAlias(
           typeid(typename Base::Alias), &typeid(T));
     }
+  }
+
+  template <typename Func, typename... Extra>
+  class_& def(const char* name, Func&& f, const Extra&... extra) {
+    constexpr bool rewrite = internal::returns_const_eigen_v<Func> &&
+                             internal::any_reference_policy_v<Extra...> &&
+                             !internal::has_eigen_passthrough_v<Extra...>;
+    Base& base = *this;
+    internal::ApplyWithoutPassthrough(
+        [&](const auto&... kept) {
+          if constexpr (rewrite) {
+            base.def(name, internal::PreserveConstEigen(f), kept...);
+          } else {
+            base.def(name, std::forward<Func>(f), kept...);
+          }
+        },
+        extra...);
+    return *this;
+  }
+
+  // Overloads for visitors and operators. These return this type so that
+  // chained calls keep using the methods here.
+  template <typename V, typename... Extra>
+    requires(!std::is_convertible_v<V, const char*>)
+  class_& def(V&& v, const Extra&... extra) {
+    Base::def(std::forward<V>(v), extra...);
+    return *this;
+  }
+
+  template <typename Func, typename... Extra>
+  class_& def_static(const char* name, Func&& f, const Extra&... extra) {
+    Base::def_static(name, std::forward<Func>(f), extra...);
+    return *this;
+  }
+
+  template <typename Getter, typename Setter, typename... Extra>
+  class_& def_prop_rw(const char* name, Getter&& getter, Setter&& setter,
+      const Extra&... extra) {
+    constexpr bool rewrite = internal::returns_const_eigen_v<Getter> &&
+                             !internal::has_eigen_passthrough_v<Extra...>;
+    Base& base = *this;
+    internal::ApplyWithoutPassthrough(
+        [&](const auto&... kept) {
+          if constexpr (rewrite) {
+            base.def_prop_rw(name, internal::PreserveConstEigen(getter),
+                std::forward<Setter>(setter), kept...);
+          } else {
+            base.def_prop_rw(name, std::forward<Getter>(getter),
+                std::forward<Setter>(setter), kept...);
+          }
+        },
+        extra...);
+    return *this;
+  }
+
+  template <typename Getter, typename... Extra>
+  class_& def_prop_ro(
+      const char* name, Getter&& getter, const Extra&... extra) {
+    constexpr bool rewrite = internal::returns_const_eigen_v<Getter> &&
+                             !internal::has_eigen_passthrough_v<Extra...>;
+    Base& base = *this;
+    internal::ApplyWithoutPassthrough(
+        [&](const auto&... kept) {
+          if constexpr (rewrite) {
+            base.def_prop_ro(
+                name, internal::PreserveConstEigen(getter), kept...);
+          } else {
+            base.def_prop_ro(name, std::forward<Getter>(getter), kept...);
+          }
+        },
+        extra...);
+    return *this;
+  }
+
+  template <typename C, typename D, typename... Extra>
+  class_& def_ro(const char* name, D C::* p, const Extra&... extra) {
+    constexpr bool rewrite = internal::is_numeric_plain_eigen_v<D> &&
+                             !internal::has_eigen_passthrough_v<Extra...>;
+    static_assert(!rewrite || std::is_base_of_v<C, T> || std::is_same_v<C, T>);
+    Base& base = *this;
+    internal::ApplyWithoutPassthrough(
+        [&](const auto&... kept) {
+          if constexpr (rewrite) {
+            base.def_prop_ro(
+                name, [p](const T& c) -> Eigen::Ref<const D> { return c.*p; },
+                kept...);
+          } else {
+            base.def_ro(name, p, kept...);
+          }
+        },
+        extra...);
+    return *this;
+  }
+
+  template <typename C, typename D, typename... Extra>
+  class_& def_rw(const char* name, D C::* p, const Extra&... extra) {
+    constexpr bool rewrite = internal::is_numeric_plain_eigen_v<D> &&
+                             !internal::has_eigen_passthrough_v<Extra...>;
+    static_assert(!rewrite || std::is_base_of_v<C, T> || std::is_same_v<C, T>);
+    Base& base = *this;
+    internal::ApplyWithoutPassthrough(
+        [&](const auto&... kept) {
+          if constexpr (rewrite) {
+            // As with pybind11, the getter's array is read-only; assigning to
+            // the attribute replaces the whole value.
+            base.def_prop_rw(
+                name, [p](const T& c) -> Eigen::Ref<const D> { return c.*p; },
+                [p](T& c, const D& value) { c.*p = value; }, kept...);
+          } else {
+            base.def_rw(name, p, kept...);
+          }
+        },
+        extra...);
+    return *this;
   }
 };
 #endif  // PYDRAKE_USE_PYBIND11
@@ -375,6 +645,15 @@ std::shared_ptr<T> make_shared_ptr_from_py_object(py::object py_object) {
 
 }  // namespace pydrake
 }  // namespace drake
+
+#ifdef PYDRAKE_USE_PYBIND11
+namespace pybind11::detail {
+// Lets pybind11 accept `eigen_passthrough` as a (do-nothing) extra argument.
+template <>
+struct process_attribute<drake::pydrake::EigenPassthrough>
+    : process_attribute_default<drake::pydrake::EigenPassthrough> {};
+}  // namespace pybind11::detail
+#endif  // PYDRAKE_USE_PYBIND11
 
 /// Allow numpy arrays of with dtype=object containing `Type` objects to convert
 /// to and from Eigen matrices of `Type`.

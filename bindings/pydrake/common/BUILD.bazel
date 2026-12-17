@@ -445,6 +445,7 @@ drake_pybind_library(
 drake_py_unittest(
     name = "eigen_pybind_test",
     deps = [
+        ":common",
         ":eigen_pybind_test_util_py",
     ],
 )
