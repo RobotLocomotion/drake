@@ -7427,8 +7427,10 @@ basis. If SetFuseWeldedLinks() is called with a model instance then
 that setting is used for elements in that model instance; otherwise,
 the global setting is used.
 
-You will be able to override this setting for individual weld joints,
-for example to model a force/torque sensor (not available yet).
+A weld joint whose reaction force is required is never fused,
+regardless of this setting. Use that for a weld whose reaction force
+you need, for example one that represents a force/torque sensor. See
+the WeldJoint constructor and WeldFrames().
 
 The default global setting for Drake is *not* to combine welded
 RigidBody elements.
@@ -7643,6 +7645,11 @@ value ``X_FM``. If ``X_FM`` is omitted, the identity transform will be
 used. The call to this method creates and adds a new WeldJoint to the
 model. The new WeldJoint is named as: frame_on_parent_F.name() +
 "_welds_to_" + frame_on_child_M.name().
+
+Set ``reaction_force_required`` to ``True`` if you need the reaction
+force at this weld, for example because it represents a force/torque
+sensor. See the WeldJoint constructor for details. To use the identity
+transform in that case, pass ``{}`` for ``X_FM``.
 
 Returns:
     a constant reference to the WeldJoint welding frames F and M.
@@ -8247,14 +8254,16 @@ order to attain the same motions of the mechanical system.
 This output port allows to evaluate the reaction force ``F_CJc_Jc`` on
 the *child* body C, at ``Jc``, and expressed in Jc for all joints in
 the model. This port evaluates to a vector of type
-std∷vector<SpatialForce<T>> and size num_joints() indexed by
-JointIndex, see Joint∷index(). Each entry corresponds to the spatial
-force ``F_CJc_Jc`` applied on the joint's child body C
-(Joint∷child_body()), at the joint's child frame ``Jc``
-(Joint∷frame_on_child()) and expressed in frame ``Jc``. The entry is
-NaN for a joint that has no mobilizer, such as a weld between links
-that were fused onto a single mobilized body (see
-SetFuseWeldedLinks()).
+std∷vector<SpatialForce<T>> and size num_joints() indexed by joint
+ordinal, see Joint∷ordinal(). Don't index it with Joint∷index(), which
+differs from the ordinal once a joint has been removed (see
+RemoveJoint()). Each entry corresponds to the spatial force
+``F_CJc_Jc`` applied on the joint's child body C (Joint∷child_body()),
+at the joint's child frame ``Jc`` (Joint∷frame_on_child()) and
+expressed in frame ``Jc``. The entry is NaN for a joint that has no
+mobilizer, such as a weld between links that were fused onto a single
+mobilized body (see SetFuseWeldedLinks()). A weld whose reaction force
+is required is never fused (see WeldJoint∷reaction_force_required()).
 
 The use_sampled_output_ports setting affects the output of this port
 for both continuous and discrete plants; see output_port_sampling

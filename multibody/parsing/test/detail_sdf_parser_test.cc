@@ -1118,6 +1118,69 @@ TEST_F(SdfParserTest, WorldJointNotFixedError) {
       MatchesRegex(".*Only fixed joints are permitted in world joints.*"));
 }
 
+// A fixed joint with a drake:reaction_force_required element makes a WeldJoint
+// whose reaction force is required. The element is an error on any other type
+// of joint.
+TEST_F(SdfParserTest, ReactionForceRequired) {
+  ParseTestString(R"""(
+<model name='sensor_model'>
+  <link name='base'/>
+  <link name='sensor_link'/>
+  <link name='plain_link'/>
+  <joint name='sensor' type='fixed'>
+    <parent>base</parent>
+    <child>sensor_link</child>
+    <drake:reaction_force_required/>
+  </joint>
+  <joint name='plain' type='fixed'>
+    <parent>sensor_link</parent>
+    <child>plain_link</child>
+  </joint>
+</model>
+)""");
+  EXPECT_TRUE(
+      plant_.GetJointByName<WeldJoint>("sensor").reaction_force_required());
+  EXPECT_FALSE(
+      plant_.GetJointByName<WeldJoint>("plain").reaction_force_required());
+
+  ParseTestString(R"""(
+<model name='pin_model'>
+  <link name='base'/>
+  <link name='pin_link'/>
+  <joint name='pin' type='revolute'>
+    <parent>base</parent>
+    <child>pin_link</child>
+    <axis><xyz>0 0 1</xyz></axis>
+    <drake:reaction_force_required/>
+  </joint>
+</model>
+)""");
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*Joint 'pin' has a drake:reaction_force_required "
+                           "element, which is permitted only on a fixed "
+                           "joint.*"));
+  EXPECT_FALSE(plant_.HasJointNamed("pin"));
+
+  // A <drake:joint> is never a fixed joint.
+  ParseTestString(R"""(
+<model name='planar_model'>
+  <link name='base'/>
+  <link name='planar_link'/>
+  <drake:joint name='planar' type='planar'>
+    <drake:parent>base</drake:parent>
+    <drake:child>planar_link</drake:child>
+    <drake:damping>0.1 0.1 0.1</drake:damping>
+    <drake:reaction_force_required/>
+  </drake:joint>
+</model>
+)""");
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*Joint 'planar' has a "
+                           "drake:reaction_force_required element, which is "
+                           "permitted only on a fixed joint.*"));
+  EXPECT_FALSE(plant_.HasJointNamed("planar"));
+}
+
 // A mimic on a world joint is diagnosed, rather than failing to find the joint.
 // The mimic can be an official one on either axis, or a drake:mimic tag.
 constexpr char kWorldJointMimicTemplate[] = R"""(

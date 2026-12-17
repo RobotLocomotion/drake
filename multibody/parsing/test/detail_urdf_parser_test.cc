@@ -352,6 +352,51 @@ TEST_F(UrdfParserTest, DryFrictionIgnoredOnPlanarJoint) {
               MatchesRegex(".*'a'.*one degree of freedom.*ignored.*"));
 }
 
+// A fixed joint with a drake:reaction_force_required element makes a WeldJoint
+// whose reaction force is required. The element is an error on any other type
+// of joint.
+TEST_F(UrdfParserTest, ReactionForceRequired) {
+  EXPECT_NE(AddModelFromUrdfString(R"""(
+    <robot name='sensor_model' xmlns:drake='https://drake.mit.edu'>
+      <link name='base'/>
+      <link name='sensor_link'/>
+      <link name='plain_link'/>
+      <joint name='sensor' type='fixed'>
+        <parent link='base'/>
+        <child link='sensor_link'/>
+        <drake:reaction_force_required/>
+      </joint>
+      <joint name='plain' type='fixed'>
+        <parent link='sensor_link'/>
+        <child link='plain_link'/>
+      </joint>
+    </robot>)""",
+                                   ""),
+            std::nullopt);
+  EXPECT_TRUE(
+      plant_.GetJointByName<WeldJoint>("sensor").reaction_force_required());
+  EXPECT_FALSE(
+      plant_.GetJointByName<WeldJoint>("plain").reaction_force_required());
+
+  AddModelFromUrdfString(R"""(
+    <robot name='pin_model' xmlns:drake='https://drake.mit.edu'>
+      <link name='base'/>
+      <link name='pin_link'/>
+      <joint name='pin' type='continuous'>
+        <parent link='base'/>
+        <child link='pin_link'/>
+        <axis xyz='0 0 1'/>
+        <drake:reaction_force_required/>
+      </joint>
+    </robot>)""",
+                         "");
+  EXPECT_THAT(TakeError(),
+              MatchesRegex(".*Joint 'pin' has a drake:reaction_force_required "
+                           "element, which is permitted only on a fixed "
+                           "joint.*"));
+  EXPECT_FALSE(plant_.HasJointNamed("pin"));
+}
+
 // An invalid value is an error. The diagnostic points at the <dynamics>
 // element, on line 8.
 TEST_F(UrdfParserTest, InvalidDryFriction) {

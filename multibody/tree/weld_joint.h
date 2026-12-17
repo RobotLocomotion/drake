@@ -38,9 +38,20 @@ class WeldJoint final : public Joint<T> {
   /// Constructor for a %WeldJoint between a `frame_on_parent_F` and a
   /// `frame_on_child_M` so that their relative pose `X_FM` is fixed as if
   /// they were "welded" together.
+  ///
+  /// Set `reaction_force_required` to `true` if you need the reaction force
+  /// at this weld, for example because the weld represents a force/torque
+  /// sensor. MultibodyPlant may model links that are welded together as a
+  /// single rigid body (see MultibodyPlant::SetFuseWeldedLinks()), in which
+  /// case no reaction force is computed for the welds between them. A weld
+  /// whose reaction force is required is always modeled, so its reaction force
+  /// is reported by MultibodyPlant::get_reaction_forces_output_port(). When
+  /// welded links are not combined, every weld's reaction force is reported
+  /// and this setting has no effect.
   WeldJoint(const std::string& name, const Frame<T>& frame_on_parent_F,
             const Frame<T>& frame_on_child_M,
-            const math::RigidTransform<double>& X_FM)
+            const math::RigidTransform<double>& X_FM,
+            bool reaction_force_required = false)
       : Joint<T>(name, frame_on_parent_F, frame_on_child_M,
                  VectorX<double>() /* no pos lower limits */,
                  VectorX<double>() /* no pos upper limits */,
@@ -48,7 +59,8 @@ class WeldJoint final : public Joint<T> {
                  VectorX<double>() /* no vel upper limits */,
                  VectorX<double>() /* no acc lower limits */,
                  VectorX<double>() /* no acc upper limits */),
-        X_JpJc_(X_FM) {}
+        X_JpJc_(X_FM),
+        reaction_force_required_(reaction_force_required) {}
 
   ~WeldJoint() final;
 
@@ -57,6 +69,10 @@ class WeldJoint final : public Joint<T> {
   // See note above. We're returning X_JpJc here.
   /// Returns the pose X_FM of frame M in F.
   const math::RigidTransform<double>& X_FM() const { return X_JpJc_; }
+
+  /// Returns `true` if the reaction force at this weld is required, in which
+  /// case the weld is always modeled. See the constructor for details.
+  bool reaction_force_required() const { return reaction_force_required_; }
 
  protected:
   /// Joint<T> override called through public NVI, Joint::AddInForce().
@@ -120,6 +136,9 @@ class WeldJoint final : public Joint<T> {
 
   // The pose of frame M in F.
   const math::RigidTransform<double> X_JpJc_;
+
+  // Whether this weld must be modeled so that its reaction force is available.
+  const bool reaction_force_required_;
 };
 
 template <typename T>

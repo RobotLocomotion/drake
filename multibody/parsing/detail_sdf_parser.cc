@@ -1181,11 +1181,24 @@ bool AddJointFromSpecification(const SDFormatDiagnostic& diagnostic,
       "drake:gear_ratio",
       "drake:controller_gains",
       "drake:mimic",
+      "drake:reaction_force_required",
       "parent",
       "pose",
       "screw_thread_pitch"};
   CheckSupportedElements(diagnostic, joint_spec.Element(),
                          supported_joint_elements);
+
+  // Only a fixed joint can have its reaction force required.
+  const bool reaction_force_required =
+      joint_spec.Element()->HasElement("drake:reaction_force_required");
+  if (reaction_force_required && joint_spec.Type() != sdf::JointType::FIXED) {
+    diagnostic.Error(
+        joint_spec.Element()->GetElement("drake:reaction_force_required"),
+        fmt::format("Joint '{}' has a drake:reaction_force_required element, "
+                    "which is permitted only on a fixed joint.",
+                    joint_spec.Name()));
+    return false;
+  }
 
   // Axis elements should be fully supported, let sdformat validate those.
 
@@ -1212,9 +1225,9 @@ bool AddJointFromSpecification(const SDFormatDiagnostic& diagnostic,
 
   switch (joint_spec.Type()) {
     case sdf::JointType::FIXED: {
-      AddJointBetweenFrames<WeldJoint>(
-          plant, joint_spec.Name(), *frames,
-          RigidTransformd::Identity() /* X_JpJc */);
+      AddJointBetweenFrames<WeldJoint>(plant, joint_spec.Name(), *frames,
+                                       RigidTransformd::Identity() /* X_JpJc */,
+                                       reaction_force_required);
       break;
     }
     case sdf::JointType::PRISMATIC: {
@@ -2414,6 +2427,7 @@ bool AddDrakeJointFromSpecification(const SDFormatDiagnostic& diagnostic,
       "drake:length",
       "drake:radius",
       "drake:angle",
+      "drake:reaction_force_required",
       "pose"};
   // clang-format on
   CheckSupportedElements(diagnostic, node, supported_joint_elements);
@@ -2430,6 +2444,17 @@ bool AddDrakeJointFromSpecification(const SDFormatDiagnostic& diagnostic,
     return false;
   }
   const std::string joint_name = node->Get<std::string>("name");
+
+  // Only a fixed joint can have its reaction force required, and a
+  // <drake:joint> is never a fixed joint.
+  if (node->HasElement("drake:reaction_force_required")) {
+    diagnostic.Error(
+        node->GetElement("drake:reaction_force_required"),
+        fmt::format("Joint '{}' has a drake:reaction_force_required element, "
+                    "which is permitted only on a fixed joint.",
+                    joint_name));
+    return false;
+  }
 
   // For now a <drake:joint> always has independent frames, so a
   // <drake:independent_frames/> element changes nothing here, but it is held to
