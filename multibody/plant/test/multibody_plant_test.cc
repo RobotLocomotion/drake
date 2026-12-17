@@ -472,6 +472,14 @@ GTEST_TEST(MultibodyPlantTest, PerInstanceActuatorQueriesPreFinalize) {
   check();
   plant.Finalize();
   check();
+
+  // The actuation vector for instance a skips b0 between a0 and a2.
+  EXPECT_THAT(plant.GetActuatorNames(instance_a),
+              testing::ElementsAre("a0", "a2"));
+  EXPECT_THAT(
+      plant.GetActuatorNames(instance_a, true /* add_model_instance_prefix */),
+      testing::ElementsAre("a_a0", "a_a2"));
+  EXPECT_THAT(plant.GetActuatorNames(instance_b), testing::ElementsAre("b0"));
 }
 
 GTEST_TEST(MultibodyPlantTest, AddMultibodyPlantSceneGraph) {

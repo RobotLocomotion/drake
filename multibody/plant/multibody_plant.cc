@@ -2148,32 +2148,21 @@ template <typename T>
 std::vector<std::string> MultibodyPlant<T>::GetActuatorNames(
     ModelInstanceIndex model_instance, bool add_model_instance_prefix) const {
   DRAKE_MBP_THROW_IF_NOT_FINALIZED();
-  std::vector<std::string> names(num_actuators(model_instance));
-  std::vector<JointActuatorIndex> actuator_indices =
+  const std::vector<JointActuatorIndex> actuator_indices =
       GetJointActuatorIndices(model_instance);
-  // The offset into the actuation array is the start of the first
-  // mobilizer in the tree; here we just take the minimum.
-  int offset = num_actuators();
-  for (const auto& actuator_index : actuator_indices) {
-    offset = std::min(offset, get_joint_actuator(actuator_index).input_start());
-  }
-
+  const std::string prefix =
+      add_model_instance_prefix
+          ? fmt::format("{}_", GetModelInstanceName(model_instance))
+          : "";
+  std::vector<std::string> names;
+  names.reserve(actuator_indices.size());
   for (const auto& actuator_index : actuator_indices) {
     const JointActuator<T>& actuator = get_joint_actuator(actuator_index);
-    // Sanity check: indices are in range.
-    DRAKE_DEMAND(actuator.input_start() >= offset);
-    DRAKE_DEMAND(actuator.input_start() - offset < ssize(names));
-
-    const std::string prefix =
-        add_model_instance_prefix
-            ? fmt::format("{}_", GetModelInstanceName(model_instance))
-            : "";
     // TODO(russt): Need to add actuator name suffix to JointActuator and loop
     // over actuator.num_inputs() if we ever actually support actuators with
     // multiple inputs.
     DRAKE_DEMAND(actuator.num_inputs() == 1);
-    names[actuator.input_start() - offset] =
-        fmt::format("{}{}", prefix, actuator.name());
+    names.push_back(prefix + actuator.name());
   }
   return names;
 }
