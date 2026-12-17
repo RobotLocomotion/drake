@@ -181,6 +181,36 @@ void ModelInstance<T>::SetVelocitiesInArray(
   }
 }
 
+template <typename T>
+std::vector<int> ModelInstance<T>::MakePositionIndexMap() const {
+  DRAKE_THROW_UNLESS(this->has_parent_tree());
+  std::vector<int> q_to_instance(this->get_parent_tree().num_positions(), -1);
+  // Walk the mobilizers in the same order as GetPositionsFromArray().
+  int position_offset = 0;
+  for (const Mobilizer<T>* mobilizer : mobilizers_) {
+    for (int i = 0; i < mobilizer->num_positions(); ++i) {
+      q_to_instance[mobilizer->position_start_in_q() + i] = position_offset++;
+    }
+  }
+  DRAKE_DEMAND(position_offset == num_positions_);
+  return q_to_instance;
+}
+
+template <typename T>
+std::vector<int> ModelInstance<T>::MakeVelocityIndexMap() const {
+  DRAKE_THROW_UNLESS(this->has_parent_tree());
+  std::vector<int> v_to_instance(this->get_parent_tree().num_velocities(), -1);
+  // Walk the mobilizers in the same order as GetVelocitiesFromArray().
+  int velocity_offset = 0;
+  for (const Mobilizer<T>* mobilizer : mobilizers_) {
+    for (int i = 0; i < mobilizer->num_velocities(); ++i) {
+      v_to_instance[mobilizer->velocity_start_in_v() + i] = velocity_offset++;
+    }
+  }
+  DRAKE_DEMAND(velocity_offset == num_velocities_);
+  return v_to_instance;
+}
+
 }  // namespace internal
 }  // namespace multibody
 }  // namespace drake

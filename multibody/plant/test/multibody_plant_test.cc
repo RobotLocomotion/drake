@@ -6503,6 +6503,54 @@ GTEST_TEST(MultibodyPlantTest, GetNames) {
                           "iiwa_joint_7", "iiwa_joint_1", "iiwa_joint_2",
                           "iiwa_joint_3", "iiwa_joint_4", "iiwa_joint_5",
                           "iiwa_joint_6", "iiwa_joint_7"}));
+
+  // A model instance's coordinates need not be contiguous in the plant's q
+  // and v, nor need its joints be in the order of its coordinates (#25439).
+  // Here instance a's outboard joint a2_pin is added before a1_pin, and b's
+  // pendulum lands between a's coordinates. Instance a also has a removed
+  // joint: a3's pin is removed, so a3 becomes a free body whose coordinates
+  // come after b's.
+  {
+    MultibodyPlant<double> interleaved(0.0);
+    const ModelInstanceIndex a = interleaved.AddModelInstance("a");
+    const ModelInstanceIndex b = interleaved.AddModelInstance("b");
+    const auto M = SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1);
+    const Link<double>& a1 = interleaved.AddRigidBody("a1", a, M);
+    const Link<double>& a2 = interleaved.AddRigidBody("a2", a, M);
+    const Link<double>& b1 = interleaved.AddRigidBody("b1", b, M);
+    const Link<double>& a3 = interleaved.AddRigidBody("a3", a, M);
+    const Link<double>& world = interleaved.world_body();
+    interleaved.AddJoint<RevoluteJoint>("a2_pin", a1, {}, a2, {},
+                                        Vector3d::UnitZ());
+    interleaved.AddJoint<RevoluteJoint>("a1_pin", world, {}, a1, {},
+                                        Vector3d::UnitZ());
+    const Joint<double>& a3_pin = interleaved.AddJoint<RevoluteJoint>(
+        "a3_pin", world, {}, a3, {}, Vector3d::UnitZ());
+    interleaved.AddJoint<RevoluteJoint>("b1_pin", world, {}, b1, {},
+                                        Vector3d::UnitZ());
+    interleaved.RemoveJoint(a3_pin);
+    interleaved.Finalize();
+
+    // Confirm the layout described above.
+    ASSERT_THAT(
+        interleaved.GetPositionNames(true /* add_model_instance_prefix */),
+        testing::ElementsAreArray({"a_a1_pin_q", "a_a2_pin_q", "b_b1_pin_q",
+                                   "a_a3_qw", "a_a3_qx", "a_a3_qy", "a_a3_qz",
+                                   "a_a3_x", "a_a3_y", "a_a3_z"}));
+
+    EXPECT_THAT(
+        interleaved.GetPositionNames(a),
+        testing::ElementsAreArray({"a1_pin_q", "a2_pin_q", "a3_qw", "a3_qx",
+                                   "a3_qy", "a3_qz", "a3_x", "a3_y", "a3_z"}));
+    EXPECT_THAT(
+        interleaved.GetVelocityNames(a),
+        testing::ElementsAreArray({"a1_pin_w", "a2_pin_w", "a3_wx", "a3_wy",
+                                   "a3_wz", "a3_vx", "a3_vy", "a3_vz"}));
+    EXPECT_THAT(interleaved.GetPositionNames(b),
+                testing::ElementsAre("b1_pin_q"));
+    EXPECT_THAT(interleaved.GetVelocityNames(b),
+                testing::ElementsAre("b1_pin_w"));
+  }
 }
 
 GTEST_TEST(MultibodyPlantTest, FloatingJointNames) {
