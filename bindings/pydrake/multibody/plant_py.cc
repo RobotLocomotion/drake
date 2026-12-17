@@ -313,6 +313,7 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
         .def("WeldFrames", &Class::WeldFrames, py::arg("frame_on_parent_F"),
             py::arg("frame_on_child_M"),
             py::arg("X_FM") = RigidTransform<double>::Identity(),
+            py::arg("reaction_force_required") = false,
             py_rvp::reference_internal, cls_doc.WeldFrames.doc)
         .def(
             "AddForceElement",

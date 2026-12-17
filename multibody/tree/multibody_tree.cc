@@ -87,10 +87,31 @@ void MultibodyTree<T>::RegisterJointAndMaybeJointTypeInGraph(
     link_joint_graph_.RegisterJointType(type_name, joint.num_positions(),
                                         joint.num_velocities(), has_quaternion);
   }
+
+  // A weld whose reaction force is required must be modeled (that is, it must
+  // have a mobilizer) even if welded links are being fused. Note that this
+  // is specific to the literal WeldJoint type; if there were other zero-dof
+  // joints they would not be subject to fusing. Hence use of dynamic_cast
+  // here is not an inheritance dispatch workaround as prohibited by our style
+  // guide -- we are just looking for a WeldJoint.
+  const auto* weld = dynamic_cast<const WeldJoint<T>*>(&joint);
+  const JointFlags flags = weld != nullptr && weld->reaction_force_required()
+                               ? JointFlags::kMustBeModeled
+                               : JointFlags::kDefault;
+
+  // The topology code recognizes a weld by its type name alone, so no other
+  // joint class may use that name.
+  if (weld == nullptr && type_name == WeldJoint<T>::kTypeName) {
+    throw std::logic_error(fmt::format(
+        "AddJoint(): Joint '{}' of class {} has type name '{}', which is "
+        "reserved for WeldJoint.",
+        joint.name(), NiceTypeName::Get(joint), type_name));
+  }
+
   // Note changes in the graph.
   const JointIndex graph_joint_index = link_joint_graph_.AddJoint(
       joint.name(), joint.model_instance(), type_name,
-      joint.parent_body().index(), joint.child_body().index());
+      joint.parent_body().index(), joint.child_body().index(), flags);
   const LinkJointGraph::Joint& graph_joint =
       link_joint_graph_.joint_by_index(graph_joint_index);
   const LinkJointGraph::JointTraits& traits =
