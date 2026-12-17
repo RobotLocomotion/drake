@@ -423,6 +423,9 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
     BindMultibodyElementMixin<T>(&cls);
     cls  // BR
         .def("index", &Class::index, cls_doc.index.doc)
+        .def(
+            "ordinal", [](const Class& self) { return int{self.ordinal()}; },
+            cls_doc.ordinal.doc)
         .def("name", &Class::name, cls_doc.name.doc)
         .def("parent_body", &Class::parent_body, py_rvp::reference_internal,
             cls_doc.parent_body.doc)

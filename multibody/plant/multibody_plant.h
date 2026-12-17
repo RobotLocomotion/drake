@@ -1718,7 +1718,9 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// Set `reaction_force_required` to `true` if you need the reaction force at
   /// this weld, for example because it represents a force/torque sensor. See
   /// the WeldJoint constructor for details. To use the identity transform in
-  /// that case, pass `{}` for `X_FM`.
+  /// that case, pass a default-constructed RigidTransform for `X_FM` (`{}` in
+  /// C++), or in Python omit `X_FM` and pass `reaction_force_required` by
+  /// keyword.
   /// @returns a constant reference to the WeldJoint welding frames
   /// F and M.
   /// @throws std::exception if the weld produces a duplicate joint name.

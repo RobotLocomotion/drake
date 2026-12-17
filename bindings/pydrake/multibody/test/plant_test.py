@@ -350,6 +350,10 @@ class TestPlant(unittest.TestCase):
         plant.Finalize()
         # 6 dof joint will be added for the now free body.
         self.assertEqual(plant.GetJointIndices(), [JointIndex(1)])
+        # Its ordinal (used to index reaction forces) differs from its index.
+        floating_joint = plant.get_joint(joint_index=JointIndex(1))
+        self.assertIsInstance(floating_joint.ordinal(), int)
+        self.assertEqual(floating_joint.ordinal(), 0)
 
     def test_multibody_plant_config(self):
         MultibodyPlantConfig()
