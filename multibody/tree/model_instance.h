@@ -194,6 +194,22 @@ class ModelInstance final : public MultibodyElement<T> {
   void SetVelocitiesInArray(const Eigen::Ref<const VectorX<T>>& v_instance,
                             EigenPtr<VectorX<T>> v) const;
 
+  // Returns a map from the generalized positions `q` of the entire
+  // MultibodyTree model to those of `this` model instance. Entry i is the
+  // index of q[i] within the vector that GetPositionsFromArray() returns, or
+  // -1 if q[i] belongs to a different model instance. A model instance's
+  // positions need not be contiguous in `q`.
+  // @returns a vector of size MultibodyTree::num_positions().
+  std::vector<int> MakePositionIndexMap() const;
+
+  // Returns a map from the generalized velocities `v` of the entire
+  // MultibodyTree model to those of `this` model instance. Entry i is the
+  // index of v[i] within the vector that GetVelocitiesFromArray() returns, or
+  // -1 if v[i] belongs to a different model instance. A model instance's
+  // velocities need not be contiguous in `v`.
+  // @returns a vector of size MultibodyTree::num_velocities().
+  std::vector<int> MakeVelocityIndexMap() const;
+
  private:
   void DoSetTopology() final {}
 

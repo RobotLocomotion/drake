@@ -1991,37 +1991,28 @@ std::vector<std::string> MultibodyPlant<T>::GetPositionNames(
     bool always_add_suffix) const {
   DRAKE_MBP_THROW_IF_NOT_FINALIZED();
   std::vector<std::string> names(num_positions(model_instance));
-  std::vector<JointIndex> joint_indices = GetJointIndices(model_instance);
-  // The offset into the position array is the position_start of the first
-  // joint with positions; here we just take the minimum. Zero-dof joints can
-  // inherit a start from a fused Mobod in a different model instance.
-  int position_offset = num_positions();
-  for (const auto& joint_index : joint_indices) {
-    if (get_joint(joint_index).num_positions() == 0) continue;
-    position_offset =
-        std::min(position_offset, get_joint(joint_index).position_start());
-  }
 
-  for (const auto& joint_index : joint_indices) {
+  // A model instance's positions need not be contiguous in the full-system's
+  // positions q. Given a joint's entry in q, this map gives us the
+  // corresponding entry in the instance's position array.
+  const std::vector<int> q_to_instance =
+      internal_tree().MakePositionIndexMap(model_instance);
+  const std::string prefix =
+      add_model_instance_prefix
+          ? fmt::format("{}_", GetModelInstanceName(model_instance))
+          : "";
+
+  for (const auto& joint_index : GetJointIndices(model_instance)) {
     const Joint<T>& joint = get_joint(joint_index);
-    if (joint.num_positions() == 0) continue;  // Skip welds.
-
-    // Sanity check: joint positions are in range.
-    DRAKE_DEMAND(joint.position_start() >= position_offset);
-    DRAKE_DEMAND(joint.position_start() + joint.num_positions() -
-                     position_offset <=
-                 ssize(names));
-
-    const std::string prefix =
-        add_model_instance_prefix
-            ? fmt::format("{}_", GetModelInstanceName(model_instance))
-            : "";
+    // (Welds are skipped.)
     for (int i = 0; i < joint.num_positions(); ++i) {
+      const int name_index = q_to_instance[joint.position_start() + i];
+      DRAKE_DEMAND(name_index >= 0);
       const std::string suffix =
           always_add_suffix || joint.num_positions() > 1
               ? fmt::format("_{}", joint.position_suffix(i))
               : "";
-      names[joint.position_start() + i - position_offset] =
+      names.at(name_index) =
           fmt::format("{}{}{}", prefix, joint.name(), suffix);
     }
   }
@@ -2060,37 +2051,27 @@ std::vector<std::string> MultibodyPlant<T>::GetVelocityNames(
     bool always_add_suffix) const {
   DRAKE_MBP_THROW_IF_NOT_FINALIZED();
   std::vector<std::string> names(num_velocities(model_instance));
-  std::vector<JointIndex> joint_indices = GetJointIndices(model_instance);
-  // The offset into the velocity array is the velocity_start of the first
-  // joint with velocities; here we just take the minimum. Zero-dof joints can
-  // inherit a start from a fused Mobod in a different model instance.
-  int velocity_offset = num_velocities();
-  for (const auto& joint_index : joint_indices) {
-    if (get_joint(joint_index).num_velocities() == 0) continue;
-    velocity_offset =
-        std::min(velocity_offset, get_joint(joint_index).velocity_start());
-  }
+  // A model instance's velocities need not be contiguous in v, so we use the
+  // instance's own map from v to its velocities.
+  const std::vector<int> v_to_instance =
+      internal_tree().MakeVelocityIndexMap(model_instance);
+  const std::string prefix =
+      add_model_instance_prefix
+          ? fmt::format("{}_", GetModelInstanceName(model_instance))
+          : "";
 
-  for (const auto& joint_index : joint_indices) {
+  for (const auto& joint_index : GetJointIndices(model_instance)) {
     const Joint<T>& joint = get_joint(joint_index);
     if (joint.num_velocities() == 0) continue;  // Skip welds.
 
-    // Sanity check: joint velocities are in range.
-    DRAKE_DEMAND(joint.velocity_start() >= velocity_offset);
-    DRAKE_DEMAND(joint.velocity_start() + joint.num_velocities() -
-                     velocity_offset <=
-                 ssize(names));
-
-    const std::string prefix =
-        add_model_instance_prefix
-            ? fmt::format("{}_", GetModelInstanceName(model_instance))
-            : "";
     for (int i = 0; i < joint.num_velocities(); ++i) {
+      const int name_index = v_to_instance[joint.velocity_start() + i];
+      DRAKE_DEMAND(name_index >= 0);
       const std::string suffix =
           always_add_suffix || joint.num_velocities() > 1
               ? fmt::format("_{}", joint.velocity_suffix(i))
               : "";
-      names[joint.velocity_start() + i - velocity_offset] =
+      names.at(name_index) =
           fmt::format("{}{}{}", prefix, joint.name(), suffix);
     }
   }

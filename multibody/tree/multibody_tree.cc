@@ -787,6 +787,20 @@ void MultibodyTree<T>::SetVelocitiesInArray(
       .SetVelocitiesInArray(v_instance, v);
 }
 
+template <typename T>
+std::vector<int> MultibodyTree<T>::MakePositionIndexMap(
+    ModelInstanceIndex model_instance) const {
+  DRAKE_MBT_THROW_IF_NOT_FINALIZED();
+  return model_instances_.get_element(model_instance).MakePositionIndexMap();
+}
+
+template <typename T>
+std::vector<int> MultibodyTree<T>::MakeVelocityIndexMap(
+    ModelInstanceIndex model_instance) const {
+  DRAKE_MBT_THROW_IF_NOT_FINALIZED();
+  return model_instances_.get_element(model_instance).MakeVelocityIndexMap();
+}
+
 /* Create Joint implementations from the already-built SpanningForest. Joints
 are implemented with a Mobilizer (either forward or reversed), unless they are
 welds between Links that were merged onto a composite Mobod. We visit the
