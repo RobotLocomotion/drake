@@ -620,6 +620,36 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     return X_PF;
   };
 
+  // Only a fixed joint can have its reaction force required. Only the element's
+  // presence matters, so a duplicate, or any content or attribute (such as
+  // enabled="false"), would be misleading.
+  XMLElement* reaction_force_required_node =
+      node->FirstChildElement("drake:reaction_force_required");
+  const bool reaction_force_required = reaction_force_required_node != nullptr;
+  if (reaction_force_required) {
+    if (const XMLElement* duplicate =
+            reaction_force_required_node->NextSiblingElement(
+                "drake:reaction_force_required")) {
+      Error(*duplicate,
+            "<drake:reaction_force_required> may appear only once per joint.");
+      return;
+    }
+    if (!reaction_force_required_node->NoChildren() ||
+        reaction_force_required_node->FirstAttribute() != nullptr) {
+      Error(*reaction_force_required_node,
+            "<drake:reaction_force_required> must be empty and have no "
+            "attributes; only its presence matters.");
+      return;
+    }
+  }
+  if (reaction_force_required && type.compare("fixed") != 0) {
+    Error(*reaction_force_required_node,
+          fmt::format("Joint '{}' has a drake:reaction_force_required element, "
+                      "which is permitted only on a fixed joint.",
+                      name));
+    return;
+  }
+
   auto plant = w_.plant;
   std::optional<JointIndex> index{};
   if (type.compare("revolute") == 0 || type.compare("continuous") == 0) {
@@ -646,7 +676,8 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
     index = plant
                 ->AddJoint<WeldJoint>(name, *parent_body,
                                       elide_identity_frame(X_PF), *child_body,
-                                      std::nullopt, RigidTransformd::Identity())
+                                      std::nullopt, RigidTransformd::Identity(),
+                                      reaction_force_required)
                 .index();
   } else if (type.compare("prismatic") == 0) {
     throw_on_custom_joint(false);

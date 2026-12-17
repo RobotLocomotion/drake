@@ -54,9 +54,9 @@ class WeldJointTest : public ::testing::Test {
     model->AddFrame<FixedOffsetFrame>("collide_collide_parent_F",
                                       *collide_body_,
                                       RigidTransformd(Vector3d(1.0, 2.0, 3.0)));
-    collide_joint_ =
-        &model->AddJoint<WeldJoint>("collide", model->world_link(), X_PJp_,
-                                    *collide_body_, X_CJc_, X_JpJc_);
+    collide_joint_ = &model->AddJoint<WeldJoint>(
+        "collide", model->world_link(), X_PJp_, *collide_body_, X_CJc_, X_JpJc_,
+        true /* reaction_force_required */);
 
     // We are done adding modeling elements. Transfer tree to system for
     // computation. This finalizes the MultibodyTree.
@@ -203,6 +203,29 @@ TEST_F(WeldJointTest, Clone) {
     EXPECT_EQ(clone->frame_on_child().index(),
               joint_->frame_on_child().index());
     EXPECT_TRUE(clone->X_FM().IsExactlyEqualTo(joint_->X_FM()));
+  }
+}
+
+// A weld reports whether its reaction force is required, tells the graph that
+// such a weld must be modeled, and keeps the setting in both kinds of clone.
+TEST_F(WeldJointTest, ReactionForceRequired) {
+  EXPECT_FALSE(joint_->reaction_force_required());
+  EXPECT_TRUE(collide_joint_->reaction_force_required());
+  const internal::LinkJointGraph& graph = tree().graph();
+  EXPECT_FALSE(graph.joint_by_index(joint_->index()).must_be_modeled());
+  EXPECT_TRUE(graph.joint_by_index(collide_joint_->index()).must_be_modeled());
+
+  auto model_clone = tree().CloneToScalar<AutoDiffXd>();
+  for (const WeldJoint<double>* joint : {joint_, collide_joint_}) {
+    SCOPED_TRACE(joint->name());
+    const auto& clone = dynamic_cast<const WeldJoint<AutoDiffXd>&>(
+        model_clone->get_variant(*joint));
+    EXPECT_EQ(clone.reaction_force_required(),
+              joint->reaction_force_required());
+    const std::unique_ptr<Joint<AutoDiffXd>> shallow = clone.ShallowClone();
+    EXPECT_EQ(dynamic_cast<const WeldJoint<AutoDiffXd>&>(*shallow)
+                  .reaction_force_required(),
+              joint->reaction_force_required());
   }
 }
 

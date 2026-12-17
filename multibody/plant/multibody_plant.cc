@@ -949,11 +949,12 @@ void MultibodyPlant<T>::RemoveJoint(const Joint<T>& joint) {
 template <typename T>
 const WeldJoint<T>& MultibodyPlant<T>::WeldFrames(
     const Frame<T>& frame_on_parent_F, const Frame<T>& frame_on_child_M,
-    const RigidTransform<double>& X_FM) {
+    const RigidTransform<double>& X_FM, bool reaction_force_required) {
   const std::string joint_name =
       frame_on_parent_F.name() + "_welds_to_" + frame_on_child_M.name();
   return AddJoint(std::make_unique<WeldJoint<T>>(joint_name, frame_on_parent_F,
-                                                 frame_on_child_M, X_FM));
+                                                 frame_on_child_M, X_FM,
+                                                 reaction_force_required));
 }
 
 template <typename T>

@@ -1106,29 +1106,27 @@ std::optional<JointFrames> ResolveJointFramesAtJ(
 }
 
 // Reports an error and returns false if the joint `node` has more than one
-// <drake:independent_frames> element, or one that isn't empty. Only the
-// element's presence matters, so any text, nested element, or attribute (such
-// as enabled="false") would be misleading.
-bool CheckIndependentFramesElement(const SDFormatDiagnostic& diagnostic,
-                                   const sdf::ElementPtr node) {
-  const sdf::ElementPtr independent_frames =
-      node->FindElement("drake:independent_frames");
-  if (independent_frames == nullptr) return true;
-  if (const sdf::ElementPtr duplicate =
-          independent_frames->GetNextElement("drake:independent_frames")) {
+// `name` element (such as <drake:independent_frames>), or one that isn't empty.
+// Only the element's presence matters, so any text, nested element, or
+// attribute (such as enabled="false") would be misleading.
+bool CheckPresenceOnlyElement(const SDFormatDiagnostic& diagnostic,
+                              const sdf::ElementPtr node,
+                              const std::string& name) {
+  const sdf::ElementPtr element = node->FindElement(name);
+  if (element == nullptr) return true;
+  if (const sdf::ElementPtr duplicate = element->GetNextElement(name)) {
     diagnostic.Error(duplicate,
-                     "<drake:independent_frames> may appear only once per "
-                     "joint.");
+                     fmt::format("<{}> may appear only once per joint.", name));
     return false;
   }
   // libsdformat gives an unknown element a value only if it has text (see
   // copyChildren() in its src/Utils.cc), so an empty one has none.
-  if (independent_frames->GetValue() != nullptr ||
-      independent_frames->GetFirstElement() != nullptr ||
-      independent_frames->GetAttributeCount() > 0) {
-    diagnostic.Error(independent_frames,
-                     "<drake:independent_frames> must be empty and have no "
-                     "attributes; only its presence matters.");
+  if (element->GetValue() != nullptr || element->GetFirstElement() != nullptr ||
+      element->GetAttributeCount() > 0) {
+    diagnostic.Error(element, fmt::format("<{}> must be empty and have no "
+                                          "attributes; only its presence "
+                                          "matters.",
+                                          name));
     return false;
   }
   return true;
@@ -1141,7 +1139,7 @@ std::optional<JointFrames> FindIndependentJointFrames(
     const SDFormatDiagnostic& diagnostic, const sdf::Joint& joint_spec,
     const SdfNameScope& scope) {
   const sdf::ElementPtr node = joint_spec.Element();
-  if (!CheckIndependentFramesElement(diagnostic, node)) {
+  if (!CheckPresenceOnlyElement(diagnostic, node, "drake:independent_frames")) {
     return std::nullopt;
   }
   if (!CheckJointHasNoPose(diagnostic, node, joint_spec.Name(), "parent",
@@ -1181,11 +1179,28 @@ bool AddJointFromSpecification(const SDFormatDiagnostic& diagnostic,
       "drake:gear_ratio",
       "drake:controller_gains",
       "drake:mimic",
+      "drake:reaction_force_required",
       "parent",
       "pose",
       "screw_thread_pitch"};
   CheckSupportedElements(diagnostic, joint_spec.Element(),
                          supported_joint_elements);
+
+  // Only a fixed joint can have its reaction force required.
+  if (!CheckPresenceOnlyElement(diagnostic, joint_spec.Element(),
+                                "drake:reaction_force_required")) {
+    return false;
+  }
+  const bool reaction_force_required =
+      joint_spec.Element()->HasElement("drake:reaction_force_required");
+  if (reaction_force_required && joint_spec.Type() != sdf::JointType::FIXED) {
+    diagnostic.Error(
+        joint_spec.Element()->GetElement("drake:reaction_force_required"),
+        fmt::format("Joint '{}' has a drake:reaction_force_required element, "
+                    "which is permitted only on a fixed joint.",
+                    joint_spec.Name()));
+    return false;
+  }
 
   // Axis elements should be fully supported, let sdformat validate those.
 
@@ -1212,9 +1227,9 @@ bool AddJointFromSpecification(const SDFormatDiagnostic& diagnostic,
 
   switch (joint_spec.Type()) {
     case sdf::JointType::FIXED: {
-      AddJointBetweenFrames<WeldJoint>(
-          plant, joint_spec.Name(), *frames,
-          RigidTransformd::Identity() /* X_JpJc */);
+      AddJointBetweenFrames<WeldJoint>(plant, joint_spec.Name(), *frames,
+                                       RigidTransformd::Identity() /* X_JpJc */,
+                                       reaction_force_required);
       break;
     }
     case sdf::JointType::PRISMATIC: {
@@ -2414,6 +2429,7 @@ bool AddDrakeJointFromSpecification(const SDFormatDiagnostic& diagnostic,
       "drake:length",
       "drake:radius",
       "drake:angle",
+      "drake:reaction_force_required",
       "pose"};
   // clang-format on
   CheckSupportedElements(diagnostic, node, supported_joint_elements);
@@ -2431,10 +2447,21 @@ bool AddDrakeJointFromSpecification(const SDFormatDiagnostic& diagnostic,
   }
   const std::string joint_name = node->Get<std::string>("name");
 
+  // Only a fixed joint can have its reaction force required, and a
+  // <drake:joint> is never a fixed joint.
+  if (node->HasElement("drake:reaction_force_required")) {
+    diagnostic.Error(
+        node->GetElement("drake:reaction_force_required"),
+        fmt::format("Joint '{}' has a drake:reaction_force_required element, "
+                    "which is permitted only on a fixed joint.",
+                    joint_name));
+    return false;
+  }
+
   // For now a <drake:joint> always has independent frames, so a
   // <drake:independent_frames/> element changes nothing here, but it is held to
   // the same rules as in a <joint>.
-  if (!CheckIndependentFramesElement(diagnostic, node)) {
+  if (!CheckPresenceOnlyElement(diagnostic, node, "drake:independent_frames")) {
     return false;
   }
   if (!CheckJointHasNoPose(diagnostic, node, joint_name, "drake:parent",
