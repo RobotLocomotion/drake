@@ -100,6 +100,7 @@ from pydrake.multibody.tree import (
     JointActuator_,
     JointActuatorIndex,
     JointIndex,
+    JointOrdinal,
     LinearBushingRollPitchYaw_,
     LinearSpringDamper_,
     ModelInstanceIndex,
@@ -350,6 +351,10 @@ class TestPlant(unittest.TestCase):
         plant.Finalize()
         # 6 dof joint will be added for the now free body.
         self.assertEqual(plant.GetJointIndices(), [JointIndex(1)])
+        # Its ordinal (used to index reaction forces) differs from its index.
+        floating_joint = plant.get_joint(joint_index=JointIndex(1))
+        self.assertIsInstance(floating_joint.ordinal(), JointOrdinal)
+        self.assertEqual(floating_joint.ordinal(), JointOrdinal(0))
 
     def test_multibody_plant_config(self):
         MultibodyPlantConfig()
@@ -2045,18 +2050,21 @@ class TestPlant(unittest.TestCase):
         X_EeGripper = RigidTransform_[float](
             RollPitchYaw_[float](np.pi / 2, 0, np.pi / 2), [0, 0, 0.081]
         )
-        plant_f.WeldFrames(
+        base_weld = plant_f.WeldFrames(
             frame_on_parent_F=plant_f.world_frame(),
             frame_on_child_M=plant_f.GetFrameByName("iiwa_link_0", iiwa_model),
             X_FM=RigidTransform_[float](),
+            reaction_force_required=True,
         )
+        self.assertTrue(base_weld.reaction_force_required())
         # Perform the second weld without named arguments to ensure that the
         # proper binding gets invoked.
-        plant_f.WeldFrames(
+        gripper_weld = plant_f.WeldFrames(
             plant_f.GetFrameByName("iiwa_link_7", iiwa_model),
             plant_f.GetFrameByName("body", gripper_model),
             X_EeGripper,
         )
+        self.assertFalse(gripper_weld.reaction_force_required())
         plant_f.Finalize()
         plant = to_type(plant_f, T)
 
@@ -2502,6 +2510,7 @@ class TestPlant(unittest.TestCase):
                 frame_on_parent_F=P,
                 frame_on_child_M=C,
                 X_FM=X_PC,
+                reaction_force_required=True,
             )
 
         make_joint_list = [
@@ -2875,6 +2884,7 @@ class TestPlant(unittest.TestCase):
                 numpy_compare.assert_float_equal(
                     joint.X_FM().GetAsMatrix4(), X_PC.GetAsMatrix4()
                 )
+                self.assertTrue(joint.reaction_force_required())
             else:
                 raise TypeError(
                     "Joint type " + joint.name() + " not recognized."
