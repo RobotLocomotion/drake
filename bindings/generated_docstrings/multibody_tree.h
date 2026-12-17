@@ -5676,9 +5676,14 @@ R"""(Sets ``this`` to store zero forces (no applied forces).)""";
         struct /* body_forces */ {
           // Source: drake/multibody/tree/multibody_forces.h
           const char* doc =
-R"""((Advanced) Returns a constant reference to the vector of spatial body
-forces ``F_BBo_W`` on each body B in the model, at the body's frame
-origin ``Bo``, expressed in the world frame W.
+R"""((Advanced) Returns a constant reference to the vector of spatial
+forces ``F_BBo_W`` on each mobilized body (mobod) B in the model,
+applied at B's origin ``Bo`` and expressed in the world frame W.
+Several links can be fused onto one mobod (see
+MultibodyPlant∷SetFuseWeldedLinks()), so to add a force applied to a
+particular link, use RigidBody∷AddInForceInWorld() or
+RigidBody∷AddInForce(), which shift the force to the mobod's origin as
+needed.
 
 Note:
     Entries are ordered by MobodIndex.)""";
@@ -7413,7 +7418,12 @@ Returns ``V_WB_W``:
           // Source: drake/multibody/tree/rigid_body.h
           const char* doc =
 R"""(Gets the SpatialForce on this RigidBody (%Link) B from ``forces`` as
-F_BBo_W: applied at body B's origin Bo and expressed in world frame W.)""";
+F_BBo_W: applied at body B's origin Bo and expressed in world frame W.
+
+Raises:
+    RuntimeError if B is fused with other links onto a single
+    mobilized body (see MultibodyPlant∷SetFuseWeldedLinks()), since
+    ``forces`` then holds only the total force on all of them.)""";
         } GetForceInWorld;
         // Symbol: drake::multibody::RigidBody::Lock
         struct /* Lock */ {
