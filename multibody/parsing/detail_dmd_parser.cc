@@ -254,13 +254,14 @@ void ParseModelDirectivesImpl(const ModelDirectives& directives,
       }
       auto& group = *directive.add_collision_filter_group;
 
-      // Find the model instance index that corresponds to model_namespace, if
-      // the name is non-empty.
+      // Find the model instance for the group's full namespace (the include's
+      // namespace joined with the group's own), if it is non-empty.
       std::optional<ModelInstanceIndex> model_instance;
-      if (!model_namespace.empty()) {
-        model_instance = plant->GetModelInstanceByName(model_namespace);
-      } else if (group.model_namespace.has_value()) {
-        model_instance = plant->GetModelInstanceByName(*group.model_namespace);
+      const std::string group_namespace =
+          ScopedName::Join(model_namespace, group.model_namespace.value_or(""))
+              .to_string();
+      if (!group_namespace.empty()) {
+        model_instance = plant->GetModelInstanceByName(group_namespace);
       }
 
       drake::log()->debug("  add_collision_filter_group: {}", group.name);

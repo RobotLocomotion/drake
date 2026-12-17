@@ -757,7 +757,9 @@ tag_drake_member in XML model formats.)""";
             const char* doc =
 R"""(Optional model namespace. Allows ``name`` to be reused between models
 and lets you use the scoped name in
-``ignored_collision_filter_groups``.)""";
+``ignored_collision_filter_groups``. When this group is included by an
+``add_directives`` directive, this namespace is relative to that
+directive's AddDirectives∷model_namespace, not absolute.)""";
           } model_namespace;
           // Symbol: drake::multibody::parsing::AddCollisionFilterGroup::name
           struct /* name */ {
@@ -807,8 +809,10 @@ scoping (i.e. the following members): - AddModel∷name -
 AddModel∷default_free_body_pose[*].base_frame - AddModelInstance∷name
 - AddFrame∷name - AddWeld∷parent - AddWeld∷child -
 AddFrame∷X_PF∷base_frame - AddCollisionFilterGroup∷name -
+AddCollisionFilterGroup∷model_namespace -
 AddCollisionFilterGroup∷members -
-AddCollisionFilterGroup∷ignored_colllision_filter_groups -
+AddCollisionFilterGroup∷member_groups -
+AddCollisionFilterGroup∷ignored_collision_filter_groups -
 AddDirectives∷model_namespace See ``README.md`` for example references
 and namespacing.)""";
           } model_namespace;

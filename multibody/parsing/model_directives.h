@@ -169,6 +169,9 @@ struct AddCollisionFilterGroup {
   std::string name;
   /// Optional model namespace.  Allows `name` to be reused between models
   /// and lets you use the scoped name in `ignored_collision_filter_groups`.
+  /// When this group is included by an `add_directives` directive, this
+  /// namespace is relative to that directive's AddDirectives::model_namespace,
+  /// not absolute.
   std::optional<std::string> model_namespace;
   /// Names of members of the group. May be scoped and refer to bodies of
   /// already added models. This data is analogous to a sequence of
@@ -212,8 +215,10 @@ struct AddDirectives {
   /// - AddWeld::child
   /// - AddFrame::X_PF::base_frame
   /// - AddCollisionFilterGroup::name
+  /// - AddCollisionFilterGroup::model_namespace
   /// - AddCollisionFilterGroup::members
-  /// - AddCollisionFilterGroup::ignored_colllision_filter_groups
+  /// - AddCollisionFilterGroup::member_groups
+  /// - AddCollisionFilterGroup::ignored_collision_filter_groups
   /// - AddDirectives::model_namespace
   /// See `README.md` for example references and namespacing.
   std::optional<std::string> model_namespace;

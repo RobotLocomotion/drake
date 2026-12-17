@@ -360,6 +360,34 @@ GTEST_TEST(ProcessModelDirectivesTest, CollisionFilterGroupSmokeTest) {
   EXPECT_EQ(parser->GetCollisionFilterGroups(), expected_report);
 }
 
+// A group's own model_namespace combines with the namespace of the
+// add_directives that includes it. Flattening gives the same result.
+GTEST_TEST(ProcessModelDirectivesTest, CollisionFilterGroupNamespaceInInclude) {
+  PackageMap package_map;
+  add_test_package(&package_map);
+  const ModelDirectives directives = LoadModelDirectives(FindResourceOrThrow(
+      std::string(kTestDir) + "/include_flattened_group_namespace.dmd.yaml"));
+  ModelDirectives flat_directives;
+  FlattenModelDirectives(directives, package_map, &flat_directives);
+  const ModelDirectives& flattened = flat_directives;
+
+  CollisionFilterGroups expected_report;
+  expected_report.AddGroup("outer::inner::scoped::inner_group",
+                           {"outer::inner::scoped::base"});
+  expected_report.AddGroup("outer::inner::scoped::composite_group",
+                           {"outer::inner::scoped::base"});
+  expected_report.AddExclusionPair({"outer::inner::scoped::composite_group",
+                                    "outer::inner::scoped::inner_group"});
+
+  for (const ModelDirectives* d : {&directives, &flattened}) {
+    MultibodyPlant<double> plant(0.0);
+    geometry::SceneGraph<double> scene_graph;
+    std::unique_ptr<Parser> parser = make_parser(&plant, &scene_graph);
+    ProcessModelDirectives(*d, parser.get());
+    EXPECT_EQ(parser->GetCollisionFilterGroups(), expected_report);
+  }
+}
+
 // Test collision filter groups in ModelDirectives.
 GTEST_TEST(ProcessModelDirectivesTest, CollisionFilterGroupNoSceneGraph) {
   ModelDirectives directives = LoadModelDirectives(FindResourceOrThrow(
