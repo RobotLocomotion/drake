@@ -942,6 +942,20 @@ class MultibodyTree {
                             const Eigen::Ref<const VectorX<T>>& v_instance,
                             EigenPtr<VectorX<T>> v) const;
 
+  // See ModelInstance::MakePositionIndexMap().
+  std::vector<int> MakePositionIndexMap(
+      ModelInstanceIndex model_instance) const {
+    DRAKE_MBT_THROW_IF_NOT_FINALIZED();
+    return model_instances_.get_element(model_instance).MakePositionIndexMap();
+  }
+
+  // See ModelInstance::MakeVelocityIndexMap().
+  std::vector<int> MakeVelocityIndexMap(
+      ModelInstanceIndex model_instance) const {
+    DRAKE_MBT_THROW_IF_NOT_FINALIZED();
+    return model_instances_.get_element(model_instance).MakeVelocityIndexMap();
+  }
+
   // End of "Model instance accessors" section.
 
   // MultibodyPlant invokes this to construct a spanning forest/loop constraint
