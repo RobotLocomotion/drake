@@ -47,6 +47,10 @@ class TestValue(unittest.TestCase):
                 value[:] += 1
                 self.assertTrue(np.allclose(value, expected_add))
                 self.assertTrue(np.allclose(value_data.value(), expected_add))
+                if n > 0:
+                    # Under nanobind an empty array is flagged writeable, but
+                    # there is nothing to write.
+                    self.assertFalse(value_data.value().flags.writeable)
                 self.assertTrue(
                     np.allclose(value_data.get_value(), expected_add)
                 )
