@@ -396,6 +396,7 @@ Here is the full list of custom elements:
 - @ref tag_drake_poissons_ratio
 - @ref tag_drake_proximity_properties
 - @ref tag_drake_radius
+- @ref tag_drake_reaction_force_required
 - @ref tag_drake_relaxation_time
 - @ref tag_drake_rigid_hydroelastic
 - @ref tag_drake_rotor_inertia
@@ -1838,6 +1839,23 @@ drake::geometry::ProximityProperties
 Specifies the radius of a circular arc. Units are meters.
 
 @see @ref tag_drake_circular_arc
+
+@subsection tag_drake_reaction_force_required drake:reaction_force_required
+
+- SDFormat path: `//model/joint/drake:reaction_force_required`
+- URDF path: `/robot/joint/drake:reaction_force_required`
+- Syntax: Empty element.
+
+@subsubsection tag_drake_reaction_force_required_semantics Semantics
+
+This element states that the reaction force at a fixed joint (a weld) is
+required, for example because the weld represents a force/torque sensor.
+MultibodyPlant may model links that are welded together as a single rigid body,
+in which case no reaction force is computed for the welds between them; a weld
+whose reaction force is required is always modeled. It is an error for this
+element to appear on any other type of joint.
+
+@see drake::multibody::WeldJoint, drake::multibody::MultibodyPlant::get_reaction_forces_output_port()
 
 @subsection tag_drake_relaxation_time drake:relaxation_time
 

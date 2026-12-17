@@ -423,6 +423,9 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
     BindMultibodyElementMixin<T>(&cls);
     cls  // BR
         .def("index", &Class::index, cls_doc.index.doc)
+        .def(
+            "ordinal", [](const Class& self) { return int{self.ordinal()}; },
+            cls_doc.ordinal.doc)
         .def("name", &Class::name, cls_doc.name.doc)
         .def("parent_body", &Class::parent_body, py_rvp::reference_internal,
             cls_doc.parent_body.doc)
@@ -946,10 +949,13 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
         .def_prop_ro_static(
             "kTypeName", [](py::object /* self */) { return Class::kTypeName; })
         .def(py::init<const string&, const Frame<T>&, const Frame<T>&,
-                 const RigidTransform<double>&>(),
+                 const RigidTransform<double>&, bool>(),
             py::arg("name"), py::arg("frame_on_parent_F"),
-            py::arg("frame_on_child_M"), py::arg("X_FM"), cls_doc.ctor.doc)
-        .def("X_FM", &Class::X_FM, cls_doc.X_FM.doc);
+            py::arg("frame_on_child_M"), py::arg("X_FM"),
+            py::arg("reaction_force_required") = false, cls_doc.ctor.doc)
+        .def("X_FM", &Class::X_FM, cls_doc.X_FM.doc)
+        .def("reaction_force_required", &Class::reaction_force_required,
+            cls_doc.reaction_force_required.doc);
   }
 
   // Actuators.
