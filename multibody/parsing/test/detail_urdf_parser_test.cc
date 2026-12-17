@@ -391,9 +391,9 @@ TEST_F(UrdfParserTest, ReactionForceRequired) {
     </robot>)""",
                          "");
   EXPECT_THAT(TakeError(),
-              MatchesRegex(".*Joint 'pin' has a drake:reaction_force_required "
-                           "element, which is permitted only on a fixed "
-                           "joint.*"));
+              MatchesRegex(".*Joint 'pin' of type 'continuous' has a "
+                           "drake:reaction_force_required element, which is "
+                           "permitted only on a fixed joint.*"));
   EXPECT_FALSE(plant_.HasJointNamed("pin"));
 
   // Only the element's presence matters, so it must be empty, with no

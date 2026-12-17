@@ -1196,9 +1196,11 @@ bool AddJointFromSpecification(const SDFormatDiagnostic& diagnostic,
   if (reaction_force_required && joint_spec.Type() != sdf::JointType::FIXED) {
     diagnostic.Error(
         joint_spec.Element()->GetElement("drake:reaction_force_required"),
-        fmt::format("Joint '{}' has a drake:reaction_force_required element, "
-                    "which is permitted only on a fixed joint.",
-                    joint_spec.Name()));
+        fmt::format("Joint '{}' of type '{}' has a "
+                    "drake:reaction_force_required element, which is "
+                    "permitted only on a fixed joint.",
+                    joint_spec.Name(),
+                    joint_spec.Element()->Get<std::string>("type")));
     return false;
   }
 
@@ -2452,9 +2454,10 @@ bool AddDrakeJointFromSpecification(const SDFormatDiagnostic& diagnostic,
   if (node->HasElement("drake:reaction_force_required")) {
     diagnostic.Error(
         node->GetElement("drake:reaction_force_required"),
-        fmt::format("Joint '{}' has a drake:reaction_force_required element, "
-                    "which is permitted only on a fixed joint.",
-                    joint_name));
+        fmt::format("Joint '{}' of type '{}' has a "
+                    "drake:reaction_force_required element, which is "
+                    "permitted only on a fixed joint.",
+                    joint_name, joint_type));
     return false;
   }
 

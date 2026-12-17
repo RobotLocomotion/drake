@@ -1156,9 +1156,9 @@ TEST_F(SdfParserTest, ReactionForceRequired) {
 </model>
 )""");
   EXPECT_THAT(TakeError(),
-              MatchesRegex(".*Joint 'pin' has a drake:reaction_force_required "
-                           "element, which is permitted only on a fixed "
-                           "joint.*"));
+              MatchesRegex(".*Joint 'pin' of type 'revolute' has a "
+                           "drake:reaction_force_required element, which is "
+                           "permitted only on a fixed joint.*"));
   EXPECT_FALSE(plant_.HasJointNamed("pin"));
 
   // A <drake:joint> is never a fixed joint.
@@ -1175,7 +1175,7 @@ TEST_F(SdfParserTest, ReactionForceRequired) {
 </model>
 )""");
   EXPECT_THAT(TakeError(),
-              MatchesRegex(".*Joint 'planar' has a "
+              MatchesRegex(".*Joint 'planar' of type 'planar' has a "
                            "drake:reaction_force_required element, which is "
                            "permitted only on a fixed joint.*"));
   EXPECT_FALSE(plant_.HasJointNamed("planar"));

@@ -7650,8 +7650,8 @@ Set ``reaction_force_required`` to ``True`` if you need the reaction
 force at this weld, for example because it represents a force/torque
 sensor. See the WeldJoint constructor for details. To use the identity
 transform in that case, pass a default-constructed RigidTransform for
-``X_FM`` (`{}` in C++), or in Python omit ``X_FM`` and pass
-``reaction_force_required`` by keyword.
+``X_FM``. In C++ you can write that as ``{}``. In Python you can
+instead omit ``X_FM`` and pass ``reaction_force_required`` by keyword.
 
 Returns:
     a constant reference to the WeldJoint welding frames F and M.

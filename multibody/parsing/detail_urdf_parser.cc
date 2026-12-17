@@ -644,9 +644,10 @@ void UrdfParser::ParseJoint(JointEffortLimits* joint_effort_limits,
   }
   if (reaction_force_required && type.compare("fixed") != 0) {
     Error(*reaction_force_required_node,
-          fmt::format("Joint '{}' has a drake:reaction_force_required element, "
-                      "which is permitted only on a fixed joint.",
-                      name));
+          fmt::format("Joint '{}' of type '{}' has a "
+                      "drake:reaction_force_required element, which is "
+                      "permitted only on a fixed joint.",
+                      name, type));
     return;
   }
 
