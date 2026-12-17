@@ -258,6 +258,35 @@ void RigidBody<T>::SetCenterOfMassInBodyFrameAndPreserveCentralInertia(
 }
 
 template <typename T>
+const SpatialForce<T>& RigidBody<T>::GetForceInWorld(
+    const systems::Context<T>&, const MultibodyForces<T>& forces) const {
+  ThrowIfNotFinalized(__func__);
+  const internal::MultibodyTree<T>& tree = this->get_parent_tree();
+  DRAKE_THROW_UNLESS(forces.CheckHasRightSizeForModel(tree));
+  // `forces` holds one force per mobod. If other links are fused onto this
+  // link's mobod, that is their total, and this link's share is unknown.
+  if (tree.forest().mobods(mobod_index()).is_fused()) {
+    throw std::logic_error(fmt::format(
+        "{}(): Body '{}' is fused with other bodies onto a single mobilized "
+        "body, so MultibodyForces holds only the total force on all of them.",
+        __func__, name()));
+  }
+  return forces.body_forces()[mobod_index()];
+}
+
+template <typename T>
+void RigidBody<T>::AddInForceInWorld(const systems::Context<T>& context,
+                                     const SpatialForce<T>& F_Bo_W,
+                                     MultibodyForces<T>* forces) const {
+  DRAKE_THROW_UNLESS(forces != nullptr);
+  ThrowIfNotFinalized(__func__);
+  const internal::MultibodyTree<T>& tree = this->get_parent_tree();
+  DRAKE_THROW_UNLESS(forces->CheckHasRightSizeForModel(tree));
+  tree.AddInLinkSpatialForce(tree.EvalPositionKinematics(context), *this,
+                             F_Bo_W, &forces->mutable_body_forces());
+}
+
+template <typename T>
 void RigidBody<T>::AddInForce(const systems::Context<T>& context,
                               const Vector3<T>& p_BP_E,
                               const SpatialForce<T>& F_Bp_E,

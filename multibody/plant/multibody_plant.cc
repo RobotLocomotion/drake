@@ -2501,7 +2501,7 @@ void MultibodyPlant<T>::CalcAndAddPointContactForcesContinuous(
     std::vector<SpatialForce<T>>* F_BBo_W_array) const {
   this->ValidateContext(context);
   DRAKE_DEMAND(F_BBo_W_array != nullptr);
-  DRAKE_DEMAND(ssize(*F_BBo_W_array) == num_bodies());
+  DRAKE_DEMAND(ssize(*F_BBo_W_array) == internal_tree().num_mobods());
   if (num_collision_geometries() == 0) return;
 
   const std::vector<PointPairContactInfo<T>>& contact_results_point_pair =
@@ -2567,8 +2567,9 @@ void MultibodyPlant<T>::CalcHydroelasticContactForcesContinuous(
 
   std::vector<SpatialForce<T>>& F_BBo_W_array = output->F_BBo_W_array;
   std::vector<SpatialForce<T>>& F_Ac_W_array = output->F_Ac_W_array;
-  DRAKE_DEMAND(ssize(F_BBo_W_array) == num_bodies());
-  F_BBo_W_array.assign(num_bodies(), SpatialForce<T>::Zero());
+  const int num_mobods = internal_tree().num_mobods();
+  DRAKE_DEMAND(ssize(F_BBo_W_array) == num_mobods);
+  F_BBo_W_array.assign(num_mobods, SpatialForce<T>::Zero());
   F_Ac_W_array.clear();
 
   if (num_collision_geometries() == 0) {
@@ -2582,6 +2583,8 @@ void MultibodyPlant<T>::CalcHydroelasticContactForcesContinuous(
       friction_model_.stiction_tolerance());
 
   const SceneGraphInspector<T>& inspector = EvalSceneGraphInspector(context);
+  const internal::PositionKinematicsCache<T>& pc =
+      EvalPositionKinematics(context);
 
   F_Ac_W_array.reserve(all_surfaces.size());
   for (const ContactSurface<T>& surface : all_surfaces) {
@@ -2659,11 +2662,11 @@ void MultibodyPlant<T>::CalcHydroelasticContactForcesContinuous(
         data, F_Ac_W, &F_Ao_W, &F_Bo_W);
 
     if (bodyA_index != world_index()) {
-      F_BBo_W_array.at(bodyA.mobod_index()) += F_Ao_W;
+      internal_tree().AddInLinkSpatialForce(pc, bodyA, F_Ao_W, &F_BBo_W_array);
     }
 
     if (bodyB_index != world_index()) {
-      F_BBo_W_array.at(bodyB.mobod_index()) += F_Bo_W;
+      internal_tree().AddInLinkSpatialForce(pc, bodyB, F_Bo_W, &F_BBo_W_array);
     }
 
     // Add the information for contact reporting.
@@ -2781,8 +2784,8 @@ void MultibodyPlant<T>::CalcGeneralizedForces(
   generalized_forces->resize(num_velocities());
   // Heap allocate the necessary workspace.
   // TODO(amcastro-tri): Get rid of these heap allocations.
-  std::vector<SpatialAcceleration<T>> A_scratch(num_bodies());
-  std::vector<SpatialForce<T>> F_scratch(num_bodies());
+  std::vector<SpatialAcceleration<T>> A_scratch(internal_tree().num_mobods());
+  std::vector<SpatialForce<T>> F_scratch(internal_tree().num_mobods());
   const VectorX<T> zero_vdot = VectorX<T>::Zero(num_velocities());
   // TODO(amcastro-tri): For performance, update this implementation to exclude
   // terms involving accelerations.
@@ -2820,11 +2823,12 @@ void MultibodyPlant<T>::AddAppliedExternalSpatialForces(
     }
   };
   // Loop over all forces.
+  const internal::PositionKinematicsCache<T>& pc =
+      EvalPositionKinematics(context);
   for (const auto& force_structure : *applied_input) {
     throw_if_contains_nan(force_structure);
     const BodyIndex body_index = force_structure.body_index;
     const RigidBody<T>& body = get_body(body_index);
-    const auto body_mobod_index = body.mobod_index();
 
     // Get the pose for this body in the world frame.
     const RigidTransform<T>& X_WB = EvalBodyPoseInWorld(context, body);
@@ -2833,8 +2837,9 @@ void MultibodyPlant<T>::AddAppliedExternalSpatialForces(
     // force application (Bq), expressed in the world frame (W).
     const Vector3<T> p_BoBq_W = X_WB.rotation() * force_structure.p_BoBq_B;
 
-    // Shift the spatial force from Bq to Bo.
-    F_BBo_W_array[body_mobod_index] += force_structure.F_Bq_W.Shift(-p_BoBq_W);
+    // Shift the spatial force from Bq to Bo, and add it to the body's mobod.
+    internal_tree().AddInLinkSpatialForce(
+        pc, body, force_structure.F_Bq_W.Shift(-p_BoBq_W), &F_BBo_W_array);
   }
 }
 
@@ -3331,11 +3336,11 @@ void MultibodyPlant<T>::CalcGeneralizedContactForcesContinuous(
   const std::vector<SpatialForce<T>>& Fcontact_BBo_W_array =
       EvalSpatialContactForcesContinuous(context);
 
-  // Bodies' accelerations and inboard mobilizer reaction forces, respectively,
+  // Mobods' accelerations and inboard mobilizer reaction forces, respectively,
   // ordered by MobodIndex and required as output arguments for
   // CalcInverseDynamics() below but otherwise not used by this method.
-  std::vector<SpatialAcceleration<T>> A_WB_array(num_bodies());
-  std::vector<SpatialForce<T>> F_BMo_W_array(num_bodies());
+  std::vector<SpatialAcceleration<T>> A_WB_array(internal_tree().num_mobods());
+  std::vector<SpatialForce<T>> F_BMo_W_array(internal_tree().num_mobods());
 
   // With vdot = 0, this computes:
   //   tau_contact = - ∑ J_WBᵀ(q) Fcontact_Bo_W.
@@ -3364,7 +3369,7 @@ void MultibodyPlant<T>::CalcSpatialContactForcesContinuous(
     std::vector<SpatialForce<T>>* F_BBo_W_array) const {
   this->ValidateContext(context);
   DRAKE_DEMAND(F_BBo_W_array != nullptr);
-  DRAKE_DEMAND(ssize(*F_BBo_W_array) == num_bodies());
+  DRAKE_DEMAND(ssize(*F_BBo_W_array) == internal_tree().num_mobods());
   DRAKE_DEMAND(!is_discrete());
 
   // Forces can accumulate into F_BBo_W_array; initialize it to zero first.
@@ -3390,7 +3395,7 @@ void MultibodyPlant<T>::CalcAndAddSpatialContactForcesContinuous(
     std::vector<SpatialForce<T>>* F_BBo_W_array) const {
   this->ValidateContext(context);
   DRAKE_DEMAND(F_BBo_W_array != nullptr);
-  DRAKE_DEMAND(ssize(*F_BBo_W_array) == num_bodies());
+  DRAKE_DEMAND(ssize(*F_BBo_W_array) == internal_tree().num_mobods());
   DRAKE_DEMAND(!is_discrete());
 
   // Early exit if there are no contact forces.
@@ -4053,7 +4058,7 @@ void MultibodyPlant<T>::DeclareCacheEntries() {
           this->DeclareCacheEntry(
               std::string("HydroelasticContactForcesContinuous"),
               internal::HydroelasticContactForcesContinuousCacheData<T>(
-                  this->num_bodies()),
+                  internal_tree().num_mobods()),
               &MultibodyPlant<T>::CalcHydroelasticContactForcesContinuous,
               // Compliant contact forces due to hydroelastics with Hunt &
               // Crossley are function of the kinematic variables q & v and
@@ -4084,7 +4089,7 @@ void MultibodyPlant<T>::DeclareCacheEntries() {
     auto& spatial_contact_forces_continuous_cache_entry =
         this->DeclareCacheEntry(
             "SpatialContactForcesContinuous",
-            std::vector<SpatialForce<T>>(num_bodies()),
+            std::vector<SpatialForce<T>>(internal_tree().num_mobods()),
             &MultibodyPlant::CalcSpatialContactForcesContinuous,
             {state_ticket, this->all_parameters_ticket(),
              get_geometry_query_input_port().ticket(),

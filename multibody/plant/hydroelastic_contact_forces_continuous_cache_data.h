@@ -11,12 +11,12 @@ namespace internal {
 // Structure used in the calculation of hydroelastic contact forces.
 template <typename T>
 struct HydroelasticContactForcesContinuousCacheData {
-  explicit HydroelasticContactForcesContinuousCacheData(int num_bodies) {
-    F_BBo_W_array.resize(num_bodies);
+  explicit HydroelasticContactForcesContinuousCacheData(int num_mobods) {
+    F_BBo_W_array.resize(num_mobods);
   }
 
-  // Forces from hydroelastic contact applied to the origin of each body
-  // (indexed by MobodIndex) in the MultibodyPlant.
+  // Forces from hydroelastic contact on each mobilized body B, applied at B's
+  // origin Bo (indexed by MobodIndex).
   std::vector<SpatialForce<T>> F_BBo_W_array;
 
   // The i'th element of this vector is congruent with the i'th element of the

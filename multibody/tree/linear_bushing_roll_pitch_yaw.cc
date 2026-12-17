@@ -97,7 +97,7 @@ SpatialForce<T> LinearBushingRollPitchYaw<T>::CalcBushingSpatialForceOnFrameC(
 template <typename T>
 void LinearBushingRollPitchYaw<T>::DoCalcAndAddForceContribution(
     const systems::Context<T>& context,
-    const internal::PositionKinematicsCache<T>& /* pc */,
+    const internal::PositionKinematicsCache<T>& pc,
     const internal::VelocityKinematicsCache<T>& /* vc */,
     MultibodyForces<T>* forces) const {
   // Form F_Ao_A, the spatial force at point Ao of frame A due to the bushing.
@@ -128,14 +128,12 @@ void LinearBushingRollPitchYaw<T>::DoCalcAndAddForceContribution(
   // (link L0's origin) to L1ₒ (link L1's origin) and negating the result.
   const SpatialForce<T> F_L1_W = -(F_L0_W.Shift(p_L0L1_W));
 
-  // Alias to the array of spatial forces applied to each link (body).
-  std::vector<SpatialForce<T>>& F_BodyOrigin_W_array =
-      forces->mutable_body_forces();
-
   // Apply a torque to link L0 and apply the force −𝐟 to L0ₒ.
   // Apply a torque to link L1 and apply the force +𝐟 to L1ₒ.
-  F_BodyOrigin_W_array[link0().mobod_index()] += F_L0_W;
-  F_BodyOrigin_W_array[link1().mobod_index()] += F_L1_W;
+  const internal::MultibodyTree<T>& tree = this->get_parent_tree();
+  std::vector<SpatialForce<T>>& F_Bo_W_array = forces->mutable_body_forces();
+  tree.AddInLinkSpatialForce(pc, link0(), F_L0_W, &F_Bo_W_array);
+  tree.AddInLinkSpatialForce(pc, link1(), F_L1_W, &F_Bo_W_array);
 }
 
 template <typename T>
