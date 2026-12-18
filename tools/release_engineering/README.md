@@ -16,6 +16,29 @@ Additionally, `awscli` is a required dependency, but is unavailable via `apt`
 on Ubuntu Noble. Follow these instructions to install it:
 https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html
 
+# Release tools
+
+Each tool's usage instructions are at the top of its source file. In
+release playbook order:
+
+| Tool | Used for |
+|---|---|
+| `relnotes` | Creating, updating, checking (`--action=check`), auditing labels for (`--action=audit`), and finalizing (`--action=finalize`) the release notes. |
+| `check_website` | Checking the drake.mit.edu docs for regressions before a release (optionally against the previous run's saved results). |
+| `stage_release` | Preflight checks for the staging builds; with `--execute`, launches them (and with `--wait`, waits for them and checks the results). |
+| `download_release_candidate` | Checking (`--check_only`) and downloading the staged binaries, and listing the files to attach to the GitHub release. |
+| `run_release_job` | Starting the parameterless release jobs on Jenkins: the documentation build, and Mirror to S3. |
+| `mirror_to_s3` | Mirroring the GitHub release attachments to S3 (normally run by Jenkins, via the Mirror to S3 job). |
+| `push_apt` | Publishing the release to Drake's apt repository (see below). |
+| `verify_release` | Checking that a published release is complete on GitHub, S3, PyPI, and apt. |
+| `repack_deb` | Converting a Drake `.tar.gz` into a `.deb`. |
+
+`release_info.py` is the single source of truth for which files a release
+has and which Jenkins jobs build them; update it when platforms change.
+`relnotes_text.py`, `website_scan.py`, and `release_staging.py` hold the
+unit-tested parts of `relnotes`, `check_website`, and `stage_release` /
+`run_release_job`.
+
 # apt Repository Mirroring
 
 This describes the process of running the `push_apt` script to update
