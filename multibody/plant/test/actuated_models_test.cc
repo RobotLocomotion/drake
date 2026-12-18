@@ -1,4 +1,5 @@
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <tuple>
@@ -16,6 +17,7 @@
 #include "drake/multibody/plant/multibody_plant.h"
 #include "drake/multibody/plant/multibody_plant_config.h"
 #include "drake/multibody/plant/multibody_plant_config_functions.h"
+#include "drake/multibody/tree/revolute_joint.h"
 #include "drake/systems/framework/context.h"
 
 using drake::multibody::internal::DesiredStateInput;
@@ -292,6 +294,9 @@ class ActuatedModelsTest : public ::testing::TestWithParam<TestParam> {
                         u, tolerance, MatrixCompareType::relative));
   }
 
+  // Compare actuation inputs with equivalent generalized forces.
+  void CheckActuationMatchesAppliedGeneralizedForces();
+
   // Helper that calculates either:
   // - in discrete time: the x_next state if we were to take a step,
   // - in continuous time: the x' derivatives.
@@ -529,7 +534,7 @@ TEST_P(ActuatedModelsTest, ActuationMatchesAppliedGeneralizedForces) {
   SetUpModel();
 
   // Set the desired state input to the current state.
-  for (const auto& model : {arm_model_, acrobot_model_, gripper_model_}) {
+  const auto connect = [this](ModelInstanceIndex model) {
     const auto& full_q = plant_->GetPositions(*context_);
     const auto& full_v = plant_->GetVelocities(*context_);
     const int num_u = expected_num_actuators(model);
@@ -544,8 +549,24 @@ TEST_P(ActuatedModelsTest, ActuationMatchesAppliedGeneralizedForces) {
     }
     plant_->get_desired_state_input_port(model).FixValue(context_.get(),
                                                          x_desired);
-  }
+  };
 
+  const bool check_disarmed = plant_->is_discrete() && param_.use_pd_control;
+  if (check_disarmed) {
+    SCOPED_TRACE("All PD controllers disarmed");
+    CheckActuationMatchesAppliedGeneralizedForces();
+  }
+  connect(gripper_model_);
+  if (check_disarmed) {
+    SCOPED_TRACE("Only the gripper PD controllers armed");
+    CheckActuationMatchesAppliedGeneralizedForces();
+  }
+  connect(arm_model_);
+  connect(acrobot_model_);
+  CheckActuationMatchesAppliedGeneralizedForces();
+}
+
+void ActuatedModelsTest::CheckActuationMatchesAppliedGeneralizedForces() {
   for (const bool iiwa_within_limits : {true, false}) {
     SCOPED_TRACE(fmt::format("iiwa_within_limits = {}", iiwa_within_limits));
 
@@ -600,6 +621,41 @@ TEST_P(ActuatedModelsTest, ActuationMatchesAppliedGeneralizedForces) {
     VerifyNetActuationOutputPorts(arm_u_clamped, acrobot_u, gripper_u,
                                   expected_u, kTolerance);
   }
+}
+
+// A locked joint ignores PD control; unlocking must re-enable it even when
+// neither input port value changed.
+GTEST_TEST(SapActuationTest, UnlockReenablesPd) {
+  constexpr double kTimeStep = 0.01;
+  MultibodyPlant<double> plant(kTimeStep);
+  plant.set_discrete_contact_approximation(DiscreteContactApproximation::kSap);
+  plant.SetUseSampledOutputPorts(false);
+  const auto& body =
+      plant.AddRigidBody("body", SpatialInertia<double>::MakeUnitary());
+  const auto& joint = plant.AddJoint<RevoluteJoint>(
+      "joint", plant.world_body(), std::nullopt, body, std::nullopt,
+      Eigen::Vector3d::UnitZ());
+  const auto& actuator = plant.AddJointActuator("motor", joint, 3.0);
+  plant.get_mutable_joint_actuator(actuator.index())
+      .set_controller_gains({.p = 10, .d = 1});
+  plant.Finalize();
+  auto context = plant.CreateDefaultContext();
+  plant.get_actuation_input_port().FixValue(context.get(),
+                                            Eigen::VectorXd::Constant(1, 2.0));
+  const auto& net = plant.get_net_actuation_output_port();
+  joint.Lock(context.get());
+  VectorXd xd = VectorXd::Zero(2);
+  xd[0] = 0.5;
+  plant.get_desired_state_input_port(joint.model_instance())
+      .FixValue(context.get(), xd);
+  EXPECT_TRUE(CompareMatrices(net.Eval(*context),
+                              Eigen::VectorXd::Constant(1, 2.0), 1e-12));
+  joint.Unlock(context.get());
+  EXPECT_TRUE(CompareMatrices(net.Eval(*context),
+                              Eigen::VectorXd::Constant(1, 3.0), 1e-12));
+  auto updates = plant.AllocateDiscreteVariables();
+  plant.CalcForcedDiscreteVariableUpdate(*context, updates.get());
+  EXPECT_NEAR(updates->value()[1], kTimeStep * 3.0, 1e-12);
 }
 
 // This unit test verifies that forces induced through the desired state input

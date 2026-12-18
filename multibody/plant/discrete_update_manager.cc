@@ -1,11 +1,13 @@
 #include "drake/multibody/plant/discrete_update_manager.h"
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
 #include "drake/multibody/plant/contact_properties.h"
 #include "drake/multibody/plant/deformable_driver.h"
 #include "drake/multibody/plant/deformable_model.h"
+#include "drake/multibody/plant/desired_state_input.h"
 #include "drake/multibody/plant/multibody_plant.h"
 #include "drake/multibody/plant/multibody_plant_discrete_update_manager_attorney.h"
 #include "drake/multibody/topology/forest.h"
@@ -353,6 +355,9 @@ void DiscreteUpdateManager<T>::CalcJointActuationForces(
   actuation_w_pd->setZero();
   actuation_wo_pd->setZero();
   if (plant().num_actuators() > 0) {
+    // Only a connected desired state input arms a PD controller; the same
+    // condition EvalDesiredStateInput uses to build its items.
+    const DesiredStateInput<T>& desired_states = EvalDesiredStateInput(context);
     const VectorX<T>& u =
         EvalActuationInput(context, /* apply_effort_limit = */ true);
     for (JointActuatorIndex actuator_index :
@@ -363,8 +368,14 @@ void DiscreteUpdateManager<T>::CalcJointActuationForces(
       // We only support actuators on single dof joints for now.
       DRAKE_DEMAND(joint.num_velocities() == 1);
       const int v_index = joint.velocity_start();
-      VectorX<T>& actuation =
-          actuator.has_controller() ? *actuation_w_pd : *actuation_wo_pd;
+      // A disarmed PD controller has no effect on the dynamics, so its
+      // actuation input must be applied like any other feedforward input.
+      const bool pd_armed =
+          std::any_of(desired_states.items.begin(), desired_states.items.end(),
+                      [actuator_index](const auto& item) {
+                        return item.actuator_index == actuator_index;
+                      });
+      VectorX<T>& actuation = pd_armed ? *actuation_w_pd : *actuation_wo_pd;
       actuation[v_index] = u[actuator.input_start()];
     }
   }
