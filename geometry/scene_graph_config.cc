@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <fmt/format.h>
+
 #include "drake/geometry/proximity_properties.h"
 #include "drake/multibody/plant/coulomb_friction.h"
 
@@ -69,6 +71,12 @@ void DefaultProximityProperties::ValidateOrThrow() const {
 
 void SceneGraphConfig::ValidateOrThrow() const {
   default_proximity_properties.ValidateOrThrow();
+  if (contact_surface_num_threads < 1) {
+    throw std::logic_error(fmt::format(
+        "Invalid scene graph configuration: 'contact_surface_num_threads' ({})"
+        " must be at least 1.",
+        contact_surface_num_threads));
+  }
 }
 
 }  // namespace geometry

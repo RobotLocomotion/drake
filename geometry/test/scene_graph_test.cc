@@ -367,6 +367,31 @@ TEST_F(SceneGraphTest, RegisterUnsupportedDeformableGeometry) {
       ".*don't yet generate deformable meshes.+ Cylinder.*");
 }
 
+// The contact surface thread count in the configuration reaches the geometry
+// state of each newly created context.
+TEST_F(SceneGraphTest, ContactSurfaceNumThreadsConfig) {
+  auto num_threads = [this]() {
+    return SceneGraphTester::GetGeometryState(scene_graph_, *context_)
+        .hydroelastic_parallelism()
+        .num_threads();
+  };
+  CreateDefaultContext();
+  EXPECT_EQ(num_threads(), 1);
+
+  SceneGraphConfig config;
+  config.contact_surface_num_threads = 3;
+  scene_graph_.set_config(config);
+  // An existing context is unaffected; a new one gets the new value.
+  EXPECT_EQ(num_threads(), 1);
+  CreateDefaultContext();
+  EXPECT_EQ(num_threads(), 3);
+
+  // Invalid values are rejected.
+  config.contact_surface_num_threads = 0;
+  DRAKE_EXPECT_THROWS_MESSAGE(scene_graph_.set_config(config),
+                              ".*contact_surface_num_threads.*");
+}
+
 // Test application of defaults during context allocation.
 TEST_F(SceneGraphTest, ApplyConfig) {
   EXPECT_EQ(

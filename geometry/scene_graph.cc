@@ -9,6 +9,7 @@
 
 #include "drake/common/drake_assert.h"
 #include "drake/common/nice_type_name.h"
+#include "drake/common/parallelism.h"
 #include "drake/common/text_logging.h"
 #include "drake/geometry/geometry_instance.h"
 #include "drake/geometry/geometry_state.h"
@@ -147,6 +148,8 @@ class SceneGraph<T>::Hub {
       // Our cache was out-of-date, so we need to refresh it.
       auto result = std::make_unique<GeometryState<T>>(model_);
       result->ApplyProximityDefaults(config_.default_proximity_properties);
+      result->set_hydroelastic_parallelism(
+          Parallelism(config_.contact_surface_num_threads));
       augmented_model_cache_ =
           std::make_unique<const GeometryState<T>>(*result);
       return result;

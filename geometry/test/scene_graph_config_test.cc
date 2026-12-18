@@ -28,6 +28,7 @@ default_proximity_properties:
   hunt_crossley_dissipation: 7.0
   relaxation_time: 8.0
   point_stiffness: 9.0
+contact_surface_num_threads: 4
 )""";
 
 GTEST_TEST(SceneGraphConfigTest, YamlTest) {
@@ -42,12 +43,33 @@ GTEST_TEST(SceneGraphConfigTest, YamlTest) {
   EXPECT_EQ(props.hunt_crossley_dissipation, 7);
   EXPECT_EQ(props.relaxation_time, 8);
   EXPECT_EQ(props.point_stiffness, 9);
+  EXPECT_EQ(config.contact_surface_num_threads, 4);
   EXPECT_EQ("\n" + SaveYamlString(config), kExampleConfig);
 }
 
 GTEST_TEST(SceneGraphConfigTest, ValidDefault) {
   const SceneGraphConfig kDefault;
   EXPECT_NO_THROW(kDefault.ValidateOrThrow());
+}
+
+GTEST_TEST(SceneGraphConfigTest, DefaultNumThreads) {
+  EXPECT_EQ(SceneGraphConfig{}.contact_surface_num_threads, 1);
+}
+
+GTEST_TEST(SceneGraphConfigTest, ValidateNumThreads) {
+  SceneGraphConfig config;
+  config.contact_surface_num_threads = 8;
+  EXPECT_NO_THROW(config.ValidateOrThrow());
+  config.contact_surface_num_threads = 0;
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      config.ValidateOrThrow(),
+      "Invalid scene graph configuration: 'contact_surface_num_threads' \\(0\\)"
+      " must be at least 1.");
+  config.contact_surface_num_threads = -2;
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      config.ValidateOrThrow(),
+      "Invalid scene graph configuration: 'contact_surface_num_threads' "
+      "\\(-2\\) must be at least 1.");
 }
 
 GTEST_TEST(SceneGraphConfigTest, ValidateCompliance) {
