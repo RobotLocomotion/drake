@@ -3,7 +3,10 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
@@ -80,6 +83,100 @@ GTEST_TEST(NloptSolverTest, VacuousConstraintRow) {
   const auto result = solver.Solve(prog);
   EXPECT_TRUE(result.is_success());
   EXPECT_NEAR(result.GetSolution(x)(0) + result.GetSolution(x)(1), 1.0, 1e-6);
+}
+
+// Solves `prog` from `initial_guess` with several gradient-based algorithms,
+// and checks that each one finds `x_expected`.
+void CheckGradientBasedAlgorithms(
+    const MathematicalProgram& prog,
+    const Eigen::Ref<const Eigen::VectorXd>& initial_guess,
+    const Eigen::Ref<const Eigen::VectorXd>& x_expected) {
+  // Pairs of an algorithm and its local algorithm, if it takes one.
+  for (const auto& [algorithm, local_algorithm] :
+       std::vector<std::pair<std::string, std::string>>{
+           {"LD_SLSQP", ""},
+           {"LD_AUGLAG", "LD_SLSQP"},
+           {"LD_AUGLAG_EQ", "LD_SLSQP"}}) {
+    SCOPED_TRACE(fmt::format("{} {}", algorithm, local_algorithm));
+    NloptSolver solver;
+    SolverOptions options;
+    options.SetOption(solver.id(), NloptSolver::AlgorithmName(), algorithm);
+    if (!local_algorithm.empty()) {
+      options.SetOption(solver.id(), NloptSolver::LocalOptimizerAlgorithmName(),
+                        local_algorithm);
+    }
+    MathematicalProgramResult result;
+    ASSERT_NO_THROW(result = solver.Solve(prog, initial_guess, options));
+    EXPECT_TRUE(result.is_success());
+    EXPECT_TRUE(CompareMatrices(result.get_x_val(), x_expected, 1e-3));
+  }
+}
+
+// Regression test: in a constraint that also has a row with two finite bounds,
+// a row with only an upper bound was passed to NLopt a second time, with the
+// wrong sign on its gradient. The gradient-based algorithms then failed.
+GTEST_TEST(NloptSolverTest, TwoSidedAndOneSidedRows) {
+  const double kInf = std::numeric_limits<double>::infinity();
+  // The second row says x(0) <= x(1), as an upper or as a lower bound.
+  for (const bool use_upper : {true, false}) {
+    SCOPED_TRACE(fmt::format("use_upper={}", use_upper));
+    MathematicalProgram prog;
+    auto x = prog.NewContinuousVariables<2>();
+    const Eigen::Vector2d x_target(2, 0);
+    prog.AddQuadraticErrorCost(1.0, x_target, x);
+    Eigen::Matrix2d A;
+    A << 1, 1, (use_upper ? 1 : -1), (use_upper ? -1 : 1);
+    prog.AddLinearConstraint(A, Eigen::Vector2d(-10, use_upper ? -kInf : 0),
+                             Eigen::Vector2d(10, use_upper ? 0 : kInf), x);
+    // Start from the unconstrained minimum, which violates the second row.
+    CheckGradientBasedAlgorithms(prog, x_target, Eigen::Vector2d(1, 1));
+  }
+}
+
+// Like TwoSidedAndOneSidedRows, but for a generic nonlinear constraint.
+GTEST_TEST(NloptSolverTest, TwoSidedAndOneSidedRowsNonlinear) {
+  const double kInf = std::numeric_limits<double>::infinity();
+  MathematicalProgram prog;
+  auto x = prog.NewContinuousVariables<2>();
+  const Eigen::Vector2d x_target(2, 0);
+  prog.AddQuadraticErrorCost(1.0, x_target, x);
+  // For x(0) + x(1) > -1, the second row says x(0) <= x(1).
+  const Vector2<symbolic::Expression> g(x(0) + x(1),
+                                        (x(0) - x(1)) * (x(0) + x(1) + 1));
+  prog.AddConstraint(g, Eigen::Vector2d(-10, -kInf), Eigen::Vector2d(10, 0));
+  ASSERT_EQ(prog.generic_constraints().size(), 1);
+  CheckGradientBasedAlgorithms(prog, x_target, Eigen::Vector2d(1, 1));
+}
+
+// One constraint with every kind of row: two-sided, upper-only, lower-only,
+// vacuous, and equality. Row i bounds y(i), where y = Rx and R is orthogonal.
+// So the y nearest to y_target is found by clamping y_target to the bounds.
+GTEST_TEST(NloptSolverTest, AllKindsOfRows) {
+  const double kInf = std::numeric_limits<double>::infinity();
+  using Vector5d = Eigen::Matrix<double, 5, 1>;
+  Vector5d lb, ub;
+  lb << -1, -kInf, -1, -kInf, 0.5;
+  ub << 1, 1, kInf, kInf, 0.5;
+  const Vector5d v = Vector5d(1, 2, 3, 4, 5).normalized();
+  const Eigen::Matrix<double, 5, 5> R =
+      Eigen::Matrix<double, 5, 5>::Identity() - 2 * v * v.transpose();
+  const std::vector<Vector5d> y_targets{
+      // Violates the upper bound of row 0, row 1, and row 2.
+      Vector5d(3, 3, -3, 3, 3),
+      // Violates the lower bound of row 0.
+      Vector5d(-3, -3, 3, -3, -3),
+      // Violates nothing.
+      Vector5d(0.1, -0.2, 0.3, -0.4, 0.5)};
+  for (const Vector5d& y_target : y_targets) {
+    SCOPED_TRACE(fmt::format("y_target(0)={}", y_target(0)));
+    const Vector5d y_expected = y_target.cwiseMax(lb).cwiseMin(ub);
+    const Vector5d x_target = R.transpose() * y_target;
+    MathematicalProgram prog;
+    auto x = prog.NewContinuousVariables<5>();
+    prog.AddQuadraticErrorCost(1.0, x_target, x);
+    prog.AddLinearConstraint(R, lb, ub, x);
+    CheckGradientBasedAlgorithms(prog, x_target, R.transpose() * y_expected);
+  }
 }
 
 // Constraint x >= 1 whose gradient is NaN for 0.4 < x < 0.6.

@@ -316,6 +316,10 @@ void WrapConstraint(const MathematicalProgram& prog, const Binding<C>& binding,
                                &prog, error_sink);
 
   bool is_pure_inequality = true;
+  // The inequality rows that have a finite upper bound, and those that have a
+  // finite lower bound.  A two-sided row is in both.
+  std::set<size_t> upper_rows;
+  std::set<size_t> lower_rows;
   const Eigen::VectorXd& lower_bound = binding.evaluator()->lower_bound();
   const Eigen::VectorXd& upper_bound = binding.evaluator()->upper_bound();
   DRAKE_ASSERT(lower_bound.size() == upper_bound.size());
@@ -328,9 +332,18 @@ void WrapConstraint(const MathematicalProgram& prog, const Binding<C>& binding,
     if (lower_bound(i) == upper_bound(i)) {
       wrapped_eq.active_constraints.insert(i);
     } else {
-      if ((lower_bound(i) != -std::numeric_limits<double>::infinity()) &&
-          (upper_bound(i) != std::numeric_limits<double>::infinity())) {
+      const bool has_lower =
+          lower_bound(i) != -std::numeric_limits<double>::infinity();
+      const bool has_upper =
+          upper_bound(i) != std::numeric_limits<double>::infinity();
+      if (has_lower && has_upper) {
         is_pure_inequality = false;
+      }
+      if (has_upper) {
+        upper_rows.insert(i);
+      }
+      if (has_lower) {
+        lower_rows.insert(i);
       }
       wrapped_in.active_constraints.insert(i);
     }
@@ -354,12 +367,16 @@ void WrapConstraint(const MathematicalProgram& prog, const Binding<C>& binding,
     } else {
       wrapped_list->back().force_bounds = true;
       wrapped_list->back().force_upper = true;
+      wrapped_list->back().active_constraints = upper_rows;
+      tol.assign(upper_rows.size(), constraint_tol);
       opt->add_inequality_mconstraint(EvaluateVectorConstraint,
                                       &wrapped_list->back(), tol);
 
       wrapped_list->push_back(wrapped_in);
       wrapped_list->back().force_bounds = true;
       wrapped_list->back().force_upper = false;
+      wrapped_list->back().active_constraints = lower_rows;
+      tol.assign(lower_rows.size(), constraint_tol);
       opt->add_inequality_mconstraint(EvaluateVectorConstraint,
                                       &wrapped_list->back(), tol);
     }
@@ -598,8 +615,6 @@ void NloptSolver::DoSolve2(const MathematicalProgram& prog,
 
   std::list<WrappedConstraint> wrapped_vector;
 
-  // TODO(sam.creasey): Missing test coverage for generic constraints
-  // with >1 output.
   for (const auto& c : prog.generic_constraints()) {
     WrapConstraint(prog, c, constraint_tol, &error_sink, &opt, &wrapped_vector);
   }
@@ -620,8 +635,6 @@ void NloptSolver::DoSolve2(const MathematicalProgram& prog,
     WrapConstraint(prog, c, constraint_tol, &error_sink, &opt, &wrapped_vector);
   }
 
-  // TODO(sam.creasey): Missing test coverage for linear constraints
-  // with >1 output.
   for (const auto& c : prog.linear_constraints()) {
     WrapConstraint(prog, c, constraint_tol, &error_sink, &opt, &wrapped_vector);
   }
