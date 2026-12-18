@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -139,7 +140,8 @@ struct ParsingWorkspace {
       systems::DiagramBuilder<double>* builder_in,
       MultibodyPlant<double>* plant_in,
       internal::CollisionFilterGroupResolver* collision_resolver_in,
-      ParserSelector parser_selector_in)
+      ParserSelector parser_selector_in,
+      const std::set<std::string>* reserved_frame_names_in = nullptr)
       : options(options_in),
         package_map(package_map_in),
         diagnostic(diagnostic_in),
@@ -149,7 +151,8 @@ struct ParsingWorkspace {
                         ? plant_in->GetMutableSceneGraphPreFinalize()
                         : nullptr),
         collision_resolver(collision_resolver_in),
-        parser_selector(parser_selector_in) {
+        parser_selector(parser_selector_in),
+        reserved_frame_names(reserved_frame_names_in) {
     DRAKE_DEMAND(plant != nullptr);
     DRAKE_DEMAND(collision_resolver != nullptr);
     DRAKE_DEMAND(parser_selector != nullptr);
@@ -163,6 +166,12 @@ struct ParsingWorkspace {
   geometry::SceneGraph<double>* const scene_graph;
   internal::CollisionFilterGroupResolver* const collision_resolver;
   const ParserSelector parser_selector;
+  // Names that a parser must not give to the frames that it adds for joints,
+  // beyond those in the plant and in the model file being parsed; see
+  // AddImplicitJointFrame(). This matters when a model is merged into a model
+  // instance that has yet to get its own links and frames, as when SDFormat
+  // merge-includes a URDF or MJCF model. May be null, which means none.
+  const std::set<std::string>* const reserved_frame_names;
 };
 
 }  // namespace internal
