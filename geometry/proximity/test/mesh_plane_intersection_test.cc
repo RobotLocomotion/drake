@@ -1316,6 +1316,50 @@ GTEST_TEST(MeshPlaneIntersectionTest, CompliantVolumeRigidHalfSpace) {
   }
 }
 
+/* Regression test for #25440: far from the World origin, the contact surface
+ must match the one for the same configuration at the origin. The World-frame
+ vertex positions are quantized out there, but the pressure, which depends only
+ on S and R's relative pose, must not change. We use the polygon representation:
+ the triangle representation adds centroids whose pressures are computed from
+ the World-frame positions. */
+GTEST_TEST(MeshPlaneIntersectionTest,
+           CompliantVolumeRigidHalfSpaceFarFromOrigin) {
+  const GeometryId id_A = GeometryId::get_new_id();
+  const GeometryId id_B = GeometryId::get_new_id();
+  const VolumeMesh<double> mesh_F = TrivialVolumeMesh(RigidTransformd{});
+  const VolumeMeshFieldLinear<double, double> field_F{
+      vector<double>{0.25, 0.5, 0.75, 1, -1}, &mesh_F};
+  const Bvh<Obb, VolumeMesh<double>> bvh_F(mesh_F);
+
+  // As in CompliantVolumeRigidHalfSpace, the plane's normal is Sx and the plane
+  // cuts both tets about 0.5 along Sx. Ro's offset from So is rounded to a
+  // multiple of 1/16, so that it is exactly representable at p_WSo_far.
+  const RotationMatrixd R_WS{
+      AngleAxisd{M_PI / 3, Vector3d{-1, 1, 1}.normalized()}};
+  const RotationMatrixd R_WR =
+      R_WS * RotationMatrixd{AngleAxisd{M_PI / 2, Vector3d::UnitY()}};
+  const Vector3d p_SoRo_W =
+      (16 * (R_WS * Vector3d(0.5, 0, 0))).array().round().matrix() / 16;
+  const Vector3d p_WSo_far(43153267287168.49, 88179500725778.06,
+                           -33953729409742.08);
+  auto compute = [&](const Vector3d& p_WSo) {
+    return ComputeContactSurfaceFromCompliantVolumeRigidHalfSpace(
+        id_A, field_F, bvh_F, RigidTransformd(R_WS, p_WSo), id_B,
+        RigidTransformd(R_WR, p_WSo + p_SoRo_W),
+        HydroelasticContactRepresentation::kPolygon);
+  };
+  const auto at_origin = compute(Vector3d::Zero());
+  const auto far_away = compute(p_WSo_far);
+  ASSERT_NE(at_origin, nullptr);
+  ASSERT_NE(far_away, nullptr);
+  ASSERT_EQ(far_away->poly_mesh_W().num_vertices(),
+            at_origin->poly_mesh_W().num_vertices());
+  for (int v = 0; v < at_origin->poly_mesh_W().num_vertices(); ++v) {
+    EXPECT_NEAR(far_away->poly_e_MN().EvaluateAtVertex(v),
+                at_origin->poly_e_MN().EvaluateAtVertex(v), 1e-12);
+  }
+}
+
 /* This test fixture enables some limited testing of the autodiff-valued contact
  surface. It computes the intersection between a plane and simple tetrahedral
  mesh (single tet).
