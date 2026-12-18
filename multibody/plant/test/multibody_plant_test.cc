@@ -472,14 +472,6 @@ GTEST_TEST(MultibodyPlantTest, PerInstanceActuatorQueriesPreFinalize) {
   check();
   plant.Finalize();
   check();
-
-  // The actuation vector for instance a skips b0 between a0 and a2.
-  EXPECT_THAT(plant.GetActuatorNames(instance_a),
-              testing::ElementsAre("a0", "a2"));
-  EXPECT_THAT(
-      plant.GetActuatorNames(instance_a, true /* add_model_instance_prefix */),
-      testing::ElementsAre("a_a0", "a_a2"));
-  EXPECT_THAT(plant.GetActuatorNames(instance_b), testing::ElementsAre("b0"));
 }
 
 GTEST_TEST(MultibodyPlantTest, AddMultibodyPlantSceneGraph) {
@@ -6239,6 +6231,13 @@ GTEST_TEST(MultibodyPlantTest, GetNames) {
   plant->WeldFrames(plant->world_frame(),
                     plant->GetFrameByName("iiwa_link_0", iiwa0_instance));
 
+  // Replace iiwa0's last actuator so its inputs are no longer contiguous
+  // in the plant's actuation vector.
+  plant->RemoveJointActuator(
+      plant->GetJointActuatorByName("iiwa_joint_7", iiwa0_instance));
+  plant->AddJointActuator(
+      "wrist_drive", plant->GetJointByName("iiwa_joint_7", iiwa0_instance));
+
   // Throws if called pre-finalize.
   DRAKE_EXPECT_THROWS_MESSAGE(plant->GetPositionNames(),
                               ".*you must call Finalize.* first.");
@@ -6482,7 +6481,7 @@ GTEST_TEST(MultibodyPlantTest, GetNames) {
   EXPECT_THAT(names, testing::ElementsAreArray({"iiwa_joint_1", "iiwa_joint_2",
                                                 "iiwa_joint_3", "iiwa_joint_4",
                                                 "iiwa_joint_5", "iiwa_joint_6",
-                                                "iiwa_joint_7"}));
+                                                "wrist_drive"}));
 
   names = plant->GetActuatorNames(iiwa0_instance,
                                   true /* add_model_instance_prefix */);
@@ -6491,26 +6490,32 @@ GTEST_TEST(MultibodyPlantTest, GetNames) {
                   {"iiwa0::iiwa14_iiwa_joint_1", "iiwa0::iiwa14_iiwa_joint_2",
                    "iiwa0::iiwa14_iiwa_joint_3", "iiwa0::iiwa14_iiwa_joint_4",
                    "iiwa0::iiwa14_iiwa_joint_5", "iiwa0::iiwa14_iiwa_joint_6",
-                   "iiwa0::iiwa14_iiwa_joint_7"}));
+                   "iiwa0::iiwa14_wrist_drive"}));
+
+  names = plant->GetActuatorNames(iiwa1_instance);
+  EXPECT_THAT(names, testing::ElementsAreArray({"iiwa_joint_1", "iiwa_joint_2",
+                                                "iiwa_joint_3", "iiwa_joint_4",
+                                                "iiwa_joint_5", "iiwa_joint_6",
+                                                "iiwa_joint_7"}));
 
   names = plant->GetActuatorNames();
-  EXPECT_THAT(
-      names, testing::ElementsAreArray(
-                 {"iiwa0::iiwa14_iiwa_joint_1", "iiwa0::iiwa14_iiwa_joint_2",
-                  "iiwa0::iiwa14_iiwa_joint_3", "iiwa0::iiwa14_iiwa_joint_4",
-                  "iiwa0::iiwa14_iiwa_joint_5", "iiwa0::iiwa14_iiwa_joint_6",
-                  "iiwa0::iiwa14_iiwa_joint_7", "iiwa1::iiwa14_iiwa_joint_1",
-                  "iiwa1::iiwa14_iiwa_joint_2", "iiwa1::iiwa14_iiwa_joint_3",
-                  "iiwa1::iiwa14_iiwa_joint_4", "iiwa1::iiwa14_iiwa_joint_5",
-                  "iiwa1::iiwa14_iiwa_joint_6", "iiwa1::iiwa14_iiwa_joint_7"}));
+  EXPECT_THAT(names,
+              testing::ElementsAreArray(
+                  {"iiwa0::iiwa14_iiwa_joint_1", "iiwa0::iiwa14_iiwa_joint_2",
+                   "iiwa0::iiwa14_iiwa_joint_3", "iiwa0::iiwa14_iiwa_joint_4",
+                   "iiwa0::iiwa14_iiwa_joint_5", "iiwa0::iiwa14_iiwa_joint_6",
+                   "iiwa1::iiwa14_iiwa_joint_1", "iiwa1::iiwa14_iiwa_joint_2",
+                   "iiwa1::iiwa14_iiwa_joint_3", "iiwa1::iiwa14_iiwa_joint_4",
+                   "iiwa1::iiwa14_iiwa_joint_5", "iiwa1::iiwa14_iiwa_joint_6",
+                   "iiwa1::iiwa14_iiwa_joint_7", "iiwa0::iiwa14_wrist_drive"}));
 
   names = plant->GetActuatorNames(false /* add_model_instance_prefix */);
   EXPECT_THAT(names, testing::ElementsAreArray(
                          {"iiwa_joint_1", "iiwa_joint_2", "iiwa_joint_3",
                           "iiwa_joint_4", "iiwa_joint_5", "iiwa_joint_6",
-                          "iiwa_joint_7", "iiwa_joint_1", "iiwa_joint_2",
-                          "iiwa_joint_3", "iiwa_joint_4", "iiwa_joint_5",
-                          "iiwa_joint_6", "iiwa_joint_7"}));
+                          "iiwa_joint_1", "iiwa_joint_2", "iiwa_joint_3",
+                          "iiwa_joint_4", "iiwa_joint_5", "iiwa_joint_6",
+                          "iiwa_joint_7", "wrist_drive"}));
 }
 
 GTEST_TEST(MultibodyPlantTest, FloatingJointNames) {
