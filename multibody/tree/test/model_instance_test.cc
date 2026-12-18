@@ -1,6 +1,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -166,6 +167,63 @@ GTEST_TEST(ModelInstance, ModelInstanceTest) {
   EXPECT_EQ(tree_ad->num_positions(instance2), 8);
   EXPECT_EQ(tree_ad->num_velocities(instance2), 7);
   EXPECT_EQ(tree_ad->num_actuated_dofs(instance2), 1);
+}
+
+// A model instance's coordinates need not be contiguous in the full q and v.
+// The index maps must account for that and agree with the order used by
+// GetPositionsFromArray() and GetVelocitiesFromArray().
+GTEST_TEST(ModelInstance, IndexMapsForNoncontiguousCoordinates) {
+  internal::MultibodyTree<double> tree;
+  const ModelInstanceIndex instance_a = tree.AddModelInstance("a");
+  const ModelInstanceIndex instance_b = tree.AddModelInstance("b");
+
+  // Two sliders jointed to World, in instances a then b, then a free body in
+  // instance a. The sliders get the first coordinates and the free body
+  // (whose floating joint is added at Finalize()) gets the rest, so b's slider
+  // sits between a's coordinates.
+  const Link<double>& a1 =
+      tree.AddLink("a1", instance_a, SpatialInertia<double>::NaN());
+  const Link<double>& b1 =
+      tree.AddLink("b1", instance_b, SpatialInertia<double>::NaN());
+  tree.AddLink("a2", instance_a, SpatialInertia<double>::NaN());
+  tree.AddJoint<PrismaticJoint>("a1_slider", tree.world_link(), {}, a1, {},
+                                Eigen::Vector3d(0, 0, 1));
+  tree.AddJoint<PrismaticJoint>("b1_slider", tree.world_link(), {}, b1, {},
+                                Eigen::Vector3d(0, 0, 1));
+  tree.Finalize();
+
+  // q = [a1_slider, b1_slider, a2 (7 positions)]
+  // v = [a1_slider, b1_slider, a2 (6 velocities)]
+  EXPECT_EQ(tree.MakePositionIndexMap(instance_a),
+            std::vector<int>({0, -1, 1, 2, 3, 4, 5, 6, 7}));
+  EXPECT_EQ(tree.MakePositionIndexMap(instance_b),
+            std::vector<int>({-1, 0, -1, -1, -1, -1, -1, -1, -1}));
+  EXPECT_EQ(tree.MakeVelocityIndexMap(instance_a),
+            std::vector<int>({0, -1, 1, 2, 3, 4, 5, 6}));
+  EXPECT_EQ(tree.MakeVelocityIndexMap(instance_b),
+            std::vector<int>({-1, 0, -1, -1, -1, -1, -1, -1}));
+
+  // Each map inverts the corresponding gather. Gathering the full vector's
+  // own indices yields, for each instance coordinate, its index in the full
+  // vector.
+  const Eigen::VectorXd q_indices = Eigen::VectorXd::LinSpaced(
+      tree.num_positions(), 0, tree.num_positions() - 1);
+  const Eigen::VectorXd v_indices = Eigen::VectorXd::LinSpaced(
+      tree.num_velocities(), 0, tree.num_velocities() - 1);
+  for (ModelInstanceIndex instance : {instance_a, instance_b}) {
+    const std::vector<int> q_map = tree.MakePositionIndexMap(instance);
+    const Eigen::VectorXd q_instance =
+        tree.GetPositionsFromArray(instance, q_indices);
+    for (int k = 0; k < q_instance.size(); ++k) {
+      EXPECT_EQ(q_map[static_cast<int>(q_instance[k])], k);
+    }
+    const std::vector<int> v_map = tree.MakeVelocityIndexMap(instance);
+    const Eigen::VectorXd v_instance =
+        tree.GetVelocitiesFromArray(instance, v_indices);
+    for (int k = 0; k < v_instance.size(); ++k) {
+      EXPECT_EQ(v_map[static_cast<int>(v_instance[k])], k);
+    }
+  }
 }
 
 GTEST_TEST(ModelInstance, ModelInstanceRenameTest) {
