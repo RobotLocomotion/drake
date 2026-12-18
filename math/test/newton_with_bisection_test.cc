@@ -1,4 +1,4 @@
-#include "drake/multibody/contact_solvers/newton_with_bisection.h"
+#include "drake/math/newton_with_bisection.h"
 
 #include <iostream>
 #include <limits>
@@ -12,8 +12,7 @@
 #include "drake/common/eigen_types.h"
 
 namespace drake {
-namespace multibody {
-namespace contact_solvers {
+namespace math {
 namespace internal {
 namespace {
 
@@ -234,7 +233,7 @@ std::vector<RootFindingTestData> GenerateTestCases() {
 // To see debug information printed out by DoNewtonWithBisectionFallback, run
 // with:
 //   bazel run --config=debug
-//    multibody/contact_solvers:newton_with_bisection_test --
+//    //math:newton_with_bisection_test --
 //    --spdlog_level debug
 struct RootFindingTest : public testing::TestWithParam<RootFindingTestData> {};
 
@@ -268,7 +267,7 @@ TEST_P(RootFindingTest, VerifyExpectedResults) {
 
 // To debug a specific test, you can use Bazel flag --test_filter and
 // --test_output.  For example, you can use the command:
-//   bazel run //multibody/contact_solvers:newton_with_bisection_test
+//   bazel run //math:newton_with_bisection_test
 //   --test_filter=AllCases/RootFindingTest.VerifyExpectedResults/0
 //   --test_output=all
 INSTANTIATE_TEST_SUITE_P(AllCases, RootFindingTest,
@@ -276,6 +275,5 @@ INSTANTIATE_TEST_SUITE_P(AllCases, RootFindingTest,
 
 }  // namespace
 }  // namespace internal
-}  // namespace contact_solvers
-}  // namespace multibody
+}  // namespace math
 }  // namespace drake
