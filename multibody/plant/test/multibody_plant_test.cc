@@ -6506,10 +6506,10 @@ GTEST_TEST(MultibodyPlantTest, GetNames) {
 
   // A model instance's coordinates need not be contiguous in the plant's q
   // and v, nor need its joints be in the order of its coordinates (#25439).
-  // Here instance a's outboard joint a2_pin is added before a1_pin, and b's
-  // pendulum lands between a's coordinates. Instance a also has a removed
-  // joint: a3's pin is removed, so a3 becomes a free body whose coordinates
-  // come after b's.
+  // Here instance a's outboard joint a2_pin is added before a1_pin, and
+  // instance b's only coordinate (for b1_pin) falls between a's coordinates.
+  // Instance a also has a removed joint: a3_pin is removed, so a3 becomes a
+  // free body whose coordinates come after b's.
   {
     MultibodyPlant<double> interleaved(0.0);
     const ModelInstanceIndex a = interleaved.AddModelInstance("a");
