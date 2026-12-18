@@ -2,7 +2,8 @@
 spatial accelerations), and kinetic energy are identical whether links that are
 welded together are modeled with explicit weld joints (unfused) or are fused
 into a single mobilized body (fused Mobod). The tests build two identical models
-that differ only in whether SetFuseWeldedLinks() is enabled. */
+that differ only in whether SetFuseWeldedLinks() is enabled. The last tests
+check that a weld whose reaction force is required is never fused. */
 
 #include <cmath>
 #include <limits>
@@ -20,6 +21,7 @@ that differ only in whether SetFuseWeldedLinks() is enabled. */
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/geometry/scene_graph.h"
 #include "drake/math/rigid_transform.h"
+#include "drake/math/roll_pitch_yaw.h"
 #include "drake/multibody/plant/multibody_plant.h"
 #include "drake/multibody/tree/acceleration_kinematics_cache.h"
 #include "drake/multibody/tree/fixed_offset_frame.h"
@@ -56,6 +58,7 @@ namespace {
 using geometry::FramePoseVector;
 using geometry::SceneGraph;
 using math::RigidTransformd;
+using math::RollPitchYawd;
 using math::RotationMatrixd;
 using systems::Context;
 
@@ -1456,6 +1459,253 @@ GTEST_TEST(FusedTest, FreeBodyMethodsRequireActiveLink) {
             arm, Eigen::Quaternion<symbolic::Expression>::Identity()),
         expected_message);
   }
+}
+
+/* Holds a model for testing welds whose reaction force is required, along with
+its context. */
+struct ReactionTestModel {
+  std::unique_ptr<MultibodyPlant<double>> plant;
+  std::unique_ptr<Context<double>> context;
+  const RevoluteJoint<double>* revolute{};
+  const WeldJoint<double>* weld_W0{};
+  const WeldJoint<double>* weld_12{};
+  const WeldJoint<double>* weld_23{};
+  const WeldJoint<double>* weld_34{};
+  const RigidBody<double>* link4{};
+};
+
+/* Builds the chain
+
+  World =weld_W0=> L0 --revolute--> L1 =weld_12=> L2 =weld_23=> L3 =weld_34=> L4
+
+in which the joint frames are offset from the link frames, every weld but
+weld_34 has a nonzero X_FM, and each link has distinct, offset mass properties.
+If `reaction_forces_required` is true, the reaction forces of weld_W0 and
+weld_23 are required. Then if welded links are fused the mobods are World, {L0},
+{L1 L2}, and {L3 L4}: weld_W0 would otherwise fuse L0 into World, and weld_23
+would otherwise fuse two composites into one. If `reverse_23` is true, weld_23
+names L3 as its parent rather than L2, for the same physical connection. The
+revolute joint is given a nonzero position and velocity, and output ports are
+not sampled, so the reaction forces are available without taking a step. */
+ReactionTestModel MakeReactionTestModel(bool fuse_welded_links,
+                                        bool reaction_forces_required,
+                                        bool reverse_23,
+                                        double time_step = 0.0) {
+  ReactionTestModel m;
+  m.plant = std::make_unique<MultibodyPlant<double>>(time_step);
+  MultibodyPlant<double>& plant = *m.plant;
+  plant.SetFuseWeldedLinks(fuse_welded_links);
+  plant.SetUseSampledOutputPorts(false);
+
+  std::vector<const RigidBody<double>*> links;
+  for (int i = 0; i < 5; ++i) {
+    links.push_back(&plant.AddRigidBody(
+        fmt::format("L{}", i),
+        SpatialInertia<double>::SolidBoxWithMass(1.0 + i, 0.1 + 0.05 * i, 0.2,
+                                                 0.3)
+            .Shift(Vector3<double>(0.1 * i, -0.05, 0.02 * i))));
+  }
+  m.link4 = links[4];
+
+  m.weld_W0 = &plant.AddJoint<WeldJoint>(
+      "weld_W0", plant.world_body(), RigidTransformd(Vector3<double>(0, 0, 1)),
+      *links[0], {},
+      RigidTransformd(RollPitchYawd(0.1, 0.2, 0.3), Vector3<double>::Zero()),
+      reaction_forces_required);
+  m.revolute = &plant.AddJoint<RevoluteJoint>(
+      "revolute", *links[0], RigidTransformd(Vector3<double>(0.1, 0, 0)),
+      *links[1], RigidTransformd(Vector3<double>(0, 0.05, 0)),
+      Vector3<double>::UnitY());
+  m.weld_12 = &plant.AddJoint<WeldJoint>(
+      "weld_12", *links[1], RigidTransformd(Vector3<double>(0.5, 0, 0)),
+      *links[2], {},
+      RigidTransformd(RollPitchYawd(0.3, -0.2, 0.1), Vector3<double>::Zero()));
+  const RigidTransformd X_FM_23(RollPitchYawd(-0.4, 0.5, 0.2),
+                                Vector3<double>(0.1, 0.2, -0.1));
+  const RigidTransformd X_2F(Vector3<double>(0.4, 0.1, 0));
+  const RigidTransformd X_3M(Vector3<double>(-0.05, 0, 0.1));
+  if (!reverse_23) {
+    m.weld_23 =
+        &plant.AddJoint<WeldJoint>("weld_23", *links[2], X_2F, *links[3], X_3M,
+                                   X_FM_23, reaction_forces_required);
+  } else {
+    m.weld_23 =
+        &plant.AddJoint<WeldJoint>("weld_23", *links[3], X_3M, *links[2], X_2F,
+                                   X_FM_23.inverse(), reaction_forces_required);
+  }
+  m.weld_34 = &plant.AddJoint<WeldJoint>(
+      "weld_34", *links[3], RigidTransformd(Vector3<double>(0, 0.3, 0)),
+      *links[4], {}, RigidTransformd());
+  plant.Finalize();
+
+  m.context = plant.CreateDefaultContext();
+  m.revolute->set_angle(m.context.get(), 0.7);
+  m.revolute->set_angular_rate(m.context.get(), -1.3);
+  return m;
+}
+
+// Returns the LinkJointGraph's record of the given joint.
+template <typename T>
+const internal::LinkJointGraph::Joint& GetGraphJoint(
+    const MultibodyPlant<T>& plant, const Joint<T>& joint) {
+  return GetInternalTree(plant).graph().joint_by_index(joint.index());
+}
+
+// Returns true if the given joint is modeled by a mobilizer.
+template <typename T>
+bool IsModeled(const MultibodyPlant<T>& plant, const Joint<T>& joint) {
+  return GetGraphJoint(plant, joint).mobod_index().is_valid();
+}
+
+/* A weld whose reaction force is required tells the graph that it must be
+modeled, and so is not fused. Requiring reaction forces changes nothing if
+welded links aren't fused. */
+GTEST_TEST(ReactionForceRequiredTest, Topology) {
+  for (bool reverse_23 : {false, true}) {
+    SCOPED_TRACE(fmt::format("reverse_23 = {}", reverse_23));
+    for (bool required : {false, true}) {
+      const ReactionTestModel unfused =
+          MakeReactionTestModel(false, required, reverse_23);
+      EXPECT_EQ(GetInternalTree(*unfused.plant).num_mobods(), 6);
+    }
+    EXPECT_EQ(
+        GetInternalTree(*MakeReactionTestModel(true, false, reverse_23).plant)
+            .num_mobods(),
+        2);
+
+    const ReactionTestModel m = MakeReactionTestModel(true, true, reverse_23);
+    EXPECT_EQ(GetInternalTree(*m.plant).num_mobods(), 4);
+    for (const WeldJoint<double>* weld : {m.weld_W0, m.weld_23}) {
+      SCOPED_TRACE(weld->name());
+      EXPECT_TRUE(weld->reaction_force_required());
+      EXPECT_TRUE(GetGraphJoint(*m.plant, *weld).must_be_modeled());
+      EXPECT_TRUE(IsModeled(*m.plant, *weld));
+    }
+    for (const WeldJoint<double>* weld : {m.weld_12, m.weld_34}) {
+      SCOPED_TRACE(weld->name());
+      EXPECT_FALSE(weld->reaction_force_required());
+      EXPECT_FALSE(GetGraphJoint(*m.plant, *weld).must_be_modeled());
+      EXPECT_FALSE(IsModeled(*m.plant, *weld));
+    }
+  }
+}
+
+/* With welded links fused, a weld whose reaction force is required reports the
+same reaction force as it does in an unfused model, while a fused weld reports
+NaN. Requiring reaction forces doesn't change the kinematics. Checked for
+continuous and discrete plants. */
+GTEST_TEST(ReactionForceRequiredTest, ReactionForcesMatchUnfused) {
+  using SpatialForces = std::vector<SpatialForce<double>>;
+  // The reaction forces are tens of newtons.
+  constexpr double kForceTolerance = 1e-10;
+  constexpr double kKinematicsTolerance = 1e-12;
+  for (double time_step : {0.0, 0.01}) {
+    for (bool reverse_23 : {false, true}) {
+      SCOPED_TRACE(fmt::format("time_step = {}, reverse_23 = {}", time_step,
+                               reverse_23));
+      const ReactionTestModel unfused =
+          MakeReactionTestModel(false, false, reverse_23, time_step);
+      const ReactionTestModel fused =
+          MakeReactionTestModel(true, true, reverse_23, time_step);
+      auto eval_reactions = [](const ReactionTestModel& m) {
+        return m.plant->get_reaction_forces_output_port().Eval<SpatialForces>(
+            *m.context);
+      };
+      const SpatialForces& F_unfused = eval_reactions(unfused);
+      const SpatialForces& F_fused = eval_reactions(fused);
+
+      for (const Joint<double>* joint : std::vector<const Joint<double>*>{
+               unfused.weld_W0, unfused.revolute, unfused.weld_23}) {
+        SCOPED_TRACE(joint->name());
+        const int k = joint->ordinal();
+        // CompareMatrices() treats NaN as equal to NaN, so make sure the
+        // reference value is a number. These joints all carry a load.
+        ASSERT_FALSE(F_unfused[k].get_coeffs().hasNaN());
+        EXPECT_GT(F_unfused[k].get_coeffs().norm(), 1.0);
+        EXPECT_TRUE(CompareMatrices(F_fused[k].get_coeffs(),
+                                    F_unfused[k].get_coeffs(),
+                                    kForceTolerance));
+      }
+      for (const WeldJoint<double>* weld : {unfused.weld_12, unfused.weld_34}) {
+        SCOPED_TRACE(weld->name());
+        EXPECT_TRUE(
+            F_fused[weld->ordinal()].get_coeffs().array().isNaN().all());
+      }
+
+      const RigidBody<double>& L4_unfused = *unfused.link4;
+      const RigidBody<double>& L4_fused = *fused.link4;
+      EXPECT_TRUE(
+          L4_fused.EvalPoseInWorld(*fused.context)
+              .IsNearlyEqualTo(L4_unfused.EvalPoseInWorld(*unfused.context),
+                               kKinematicsTolerance));
+      EXPECT_TRUE(CompareMatrices(
+          L4_fused.EvalSpatialVelocityInWorld(*fused.context).get_coeffs(),
+          L4_unfused.EvalSpatialVelocityInWorld(*unfused.context).get_coeffs(),
+          kKinematicsTolerance));
+      EXPECT_TRUE(CompareMatrices(
+          L4_fused.EvalSpatialAccelerationInWorld(*fused.context).get_coeffs(),
+          L4_unfused.EvalSpatialAccelerationInWorld(*unfused.context)
+              .get_coeffs(),
+          1e3 * kKinematicsTolerance));
+    }
+  }
+}
+
+/* The required reaction forces survive scalar conversion, both on the joints
+and in the topology. */
+template <typename T>
+void CheckConvertedReactionTestModel(const MultibodyPlant<T>& converted,
+                                     const ReactionTestModel& m) {
+  EXPECT_EQ(GetInternalTree(converted).num_mobods(), 4);
+  for (const WeldJoint<double>* weld :
+       {m.weld_W0, m.weld_12, m.weld_23, m.weld_34}) {
+    SCOPED_TRACE(weld->name());
+    const WeldJoint<T>& converted_weld =
+        converted.template GetJointByName<WeldJoint>(weld->name());
+    EXPECT_EQ(converted_weld.reaction_force_required(),
+              weld->reaction_force_required());
+    EXPECT_EQ(IsModeled(converted, converted_weld),
+              weld->reaction_force_required());
+  }
+}
+
+GTEST_TEST(ReactionForceRequiredTest, ScalarConversion) {
+  const ReactionTestModel m = MakeReactionTestModel(true, true, false);
+  CheckConvertedReactionTestModel(
+      *systems::System<double>::ToAutoDiffXd(*m.plant), m);
+  CheckConvertedReactionTestModel(
+      *systems::System<double>::ToSymbolic(*m.plant), m);
+}
+
+/* WeldFrames() passes its reaction_force_required argument on to the WeldJoint
+it adds. */
+GTEST_TEST(ReactionForceRequiredTest, WeldFrames) {
+  MultibodyPlant<double> plant(0.0);
+  plant.SetFuseWeldedLinks(true);
+  const SpatialInertia<double> M =
+      SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1);
+  const RigidBody<double>& body_A = plant.AddRigidBody("A", M);
+  const RigidBody<double>& body_B = plant.AddRigidBody("B", M);
+  const RigidBody<double>& body_C = plant.AddRigidBody("C", M);
+  const RigidTransformd X_BC(Vector3<double>(0.0, 0.0, 1.0));
+  const WeldJoint<double>& weld_WA =
+      plant.WeldFrames(plant.world_frame(), body_A.body_frame());
+  const WeldJoint<double>& weld_AB =
+      plant.WeldFrames(body_A.body_frame(), body_B.body_frame(), {}, true);
+  const WeldJoint<double>& weld_BC =
+      plant.WeldFrames(body_B.body_frame(), body_C.body_frame(), X_BC, true);
+  EXPECT_FALSE(weld_WA.reaction_force_required());
+  EXPECT_TRUE(weld_AB.reaction_force_required());
+  EXPECT_TRUE(weld_AB.X_FM().IsExactlyIdentity());
+  EXPECT_TRUE(weld_BC.reaction_force_required());
+  EXPECT_TRUE(weld_BC.X_FM().IsExactlyEqualTo(X_BC));
+
+  // A is fused into World, while B and C each keep their own mobod.
+  plant.Finalize();
+  EXPECT_EQ(GetInternalTree(plant).num_mobods(), 3);
+  EXPECT_FALSE(IsModeled(plant, weld_WA));
+  EXPECT_TRUE(IsModeled(plant, weld_AB));
+  EXPECT_TRUE(IsModeled(plant, weld_BC));
 }
 
 }  // namespace
