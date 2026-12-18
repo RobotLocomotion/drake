@@ -110,11 +110,23 @@ struct FclBackend {
     request->gjk_solver_type = fcl::GJKSolverType::GST_LIBCCD;
   }
 
-  /* Performs narrowphase collision between two objects.  */
+  /* Performs narrowphase collision between two objects. Any contact positions
+   in `result` are measured from a's origin, not the world origin.  */
   static void CollidePair(const Object* a, const Object* b,
                           const CollisionRequest& request,
                           CollisionResult* result) {
-    fcl::collide(a, b, request, *result);
+    // Frame S is W shifted to Ao. For nearby shapes far from Wo, this keeps
+    // FCL's coordinates small (#25411). We edit FCL's transforms directly,
+    // since converting to RigidTransform and back is slow compared to this
+    // query.
+    const Transform& X_WA = a->getTransform();
+    const Transform& X_WB = b->getTransform();
+    Transform X_SA = X_WA;
+    X_SA.translation().setZero();
+    Transform X_SB = X_WB;
+    X_SB.translation() -= X_WA.translation();
+    fcl::collide(a->collisionGeometry().get(), X_SA,
+                 b->collisionGeometry().get(), X_SB, request, *result);
   }
 
   /* Converts a Drake pose into the transform type the library's API consumes.

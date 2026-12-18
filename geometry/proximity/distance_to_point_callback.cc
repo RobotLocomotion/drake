@@ -309,16 +309,18 @@ SignedDistanceToPoint<T> DistanceToPoint<T>::operator()(
     request.distance_tolerance = 1e-6;
     request.gjk_solver_type = fcl::GJKSolverType::GST_LIBCCD;
 
-    // By passing in poses X_WG and X_WQ, the result will likewise be in the
-    // world frame.
-    fcl::DistanceResultd result_W;
+    // Frame S is W shifted to Go. For a query point near G but far from Wo,
+    // this keeps FCL's coordinates small (#25411). By passing in poses X_SG and
+    // X_SQ, the result will likewise be in frame S.
+    const math::RigidTransformd X_SG(X_WG_.rotation());
+    const math::RigidTransformd X_SQ(p_WQ_ - X_WG_.translation());
+    fcl::DistanceResultd result_S;
 
-    fcl::distance(&ellipsoid, X_WG_.GetAsIsometry3(), &sphere_Q,
-                  math::RigidTransformd(p_WQ_).GetAsIsometry3(), request,
-                  result_W);
+    fcl::distance(&ellipsoid, X_SG.GetAsIsometry3(), &sphere_Q,
+                  X_SQ.GetAsIsometry3(), request, result_S);
 
-    const Vector3d& p_WN = result_W.nearest_points[0];
-    const Vector3d p_GN = X_WG_.inverse() * p_WN;
+    const Vector3d& p_SN = result_S.nearest_points[0];
+    const Vector3d p_GN = X_SG.rotation().inverse() * p_SN;
     const Vector3d& radii = ellipsoid.radii;
     // The gradient is always perpendicular to the ellipsoid at the witness
     // point on the ellipsoid surface. Therefore, for the implicit equation of
@@ -341,7 +343,7 @@ SignedDistanceToPoint<T> DistanceToPoint<T>::operator()(
                                 .normalized();
 
     const Vector3d grad_W = X_WG_.rotation() * grad_G;
-    return SignedDistanceToPoint<T>(geometry_id_, p_GN, result_W.min_distance,
+    return SignedDistanceToPoint<T>(geometry_id_, p_GN, result_S.min_distance,
                                     grad_W);
   } else {
     // ScalarSupport<AutoDiffXd> should preclude ever calling this with

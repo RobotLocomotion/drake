@@ -108,6 +108,17 @@ class SceneGraph;
      report no more than 1e-14 error across all supportable geometry pairs
      and scalars. At that point, the table will simply disappear.
 
+ @anchor query_object_distance_from_origin
+ <h2>Geometry far from the World origin</h2>
+
+ The proximity queries are designed for geometry near the World origin. Poses
+ are expressed in the World frame, and floating-point positions lose absolute
+ precision as their magnitude grows. For example, a position 1e6 meters from the
+ origin is rounded to about 1e-10 meters, and one 1e14 meters from the origin to
+ about 1e-2 meters. As a result, the quality of the query results (distances,
+ witness points, normals, penetration depths, etc.) degrades with distance from
+ the origin. There is no hard limit; the error simply grows with distance.
+
  @tparam_default_scalar
 */
 template <typename T>
@@ -229,7 +240,10 @@ class QueryObject {
 
    These methods are affected by collision filtering; element pairs that
    have been filtered will not produce contacts, even if their collision
-   geometry is penetrating.     */
+   geometry is penetrating.
+
+   The quality of the results degrades for geometry far from the World origin;
+   see @ref query_object_distance_from_origin "the class's documentation".  */
   //@{
 
   // Disable formatter to preserve doxygen tables.
@@ -266,7 +280,7 @@ class QueryObject {
    | Convex    |  2e-15ᶜ |   3e-5ᶜ  | 2e-15ᶜ  |  ░░░░░░░  |   ░░░░░░   |   ░░░░░░   |  ░░░░░  |  ░░░░░  |
    | Cylinder  |  1e-3ᶜ  |   4e-5ᶜ  |  1e-3ᶜ  |   2e-3ᶜ   |   ░░░░░░   |   ░░░░░░   |  ░░░░░  |  ░░░░░  |
    | Ellipsoid |  4e-4ᶜ  |   2e-4ᶜ  |  4e-4ᶜ  |   2e-3ᶜ   |    5e-4ᶜ   |   ░░░░░░   |  ░░░░░  |  ░░░░░  |
-   | HalfSpace |  6e-15  |   4e-15  | 3e-15ᶜ  |   4e-15   |   3e-15    |   throwsᵃ  |  ░░░░░  |  ░░░░░  |
+   | HalfSpace |  5e-15  |   4e-15  | 3e-15ᶜ  |   4e-15   |   3e-15    |   throwsᵃ  |  ░░░░░  |  ░░░░░  |
    | Mesh      |    ᵇ    |    ᵇ     |    ᵇ    |     ᵇ     |      ᵇ     |     ᵇ      |    ᵇ    |  ░░░░░  |
    | Sphere    |  4e-15  |   5e-15  |  3e-5ᶜ  |   5e-15   |    2e-4ᶜ   |   3e-15    |    ᵇ    |  5e-15  |
    __*Table 1*__: Worst observed error (in m) for 2mm penetration between
@@ -502,6 +516,9 @@ class QueryObject {
 
    The signed distance function is a continuous function. Its partial
    derivatives are continuous almost everywhere.
+
+   The quality of the results degrades for geometry far from the World origin;
+   see @ref query_object_distance_from_origin "the class's documentation".
   */
   //@{
 
