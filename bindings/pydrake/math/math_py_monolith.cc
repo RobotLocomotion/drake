@@ -692,7 +692,9 @@ void DoScalarIndependentDefinitions(py::module_ m) {
   // Real roots of polynomials.
   m  // BR
       .def("FindQuadraticRealRoots", &FindQuadraticRealRoots, py::arg("a"),
-          py::arg("b"), py::arg("c"), doc.FindQuadraticRealRoots.doc);
+          py::arg("b"), py::arg("c"), doc.FindQuadraticRealRoots.doc)
+      .def("FindCubicRealRoots", &FindCubicRealRoots, py::arg("a"),
+          py::arg("b"), py::arg("c"), py::arg("d"), doc.FindCubicRealRoots.doc);
 
   {
     using Class = NumericalGradientMethod;
