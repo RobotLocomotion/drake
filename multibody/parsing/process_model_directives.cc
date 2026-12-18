@@ -51,7 +51,7 @@ AddModel ApplyDirectiveNamespace(const AddModel& orig,
                                  const std::string& model_namespace) {
   if (model_namespace.empty()) return orig;
   AddModel result = orig;
-  result.name = DmdScopedNameJoin(model_namespace, orig.name).to_string();
+  result.name = ScopedName::Join(model_namespace, orig.name).to_string();
   for (auto& [child_name, pose] : result.default_free_body_pose) {
     if (pose.base_frame) {
       pose.base_frame =
@@ -65,7 +65,7 @@ AddModelInstance ApplyDirectiveNamespace(const AddModelInstance& orig,
                                          const std::string& model_namespace) {
   if (model_namespace.empty()) return orig;
   AddModelInstance result = orig;
-  result.name = DmdScopedNameJoin(model_namespace, orig.name).to_string();
+  result.name = ScopedName::Join(model_namespace, orig.name).to_string();
   return result;
 }
 
@@ -104,10 +104,12 @@ AddCollisionFilterGroup ApplyDirectiveNamespace(
     const AddCollisionFilterGroup& orig, const std::string& model_namespace) {
   if (model_namespace.empty()) return orig;
   AddCollisionFilterGroup result;
+  // The directive introduces this group name, so "world" gets no exception
+  // (see DmdScopedNameJoin()).
   ScopedName orig_name =
-      DmdScopedNameJoin(orig.model_namespace.value_or(""), orig.name);
+      ScopedName::Join(orig.model_namespace.value_or(""), orig.name);
   ScopedName full_name =
-      DmdScopedNameJoin(model_namespace, orig_name.to_string());
+      ScopedName::Join(model_namespace, orig_name.to_string());
   result.name = full_name.get_element();
   if (!full_name.get_namespace().empty()) {
     result.model_namespace = full_name.get_namespace();
@@ -131,7 +133,7 @@ void FlattenModelDirectivesInternal(const ModelDirectives& directives,
       FlattenModelDirectivesInternal(
           LoadModelDirectives(sub_file), package_map, out,
           (sub.model_namespace.has_value()
-               ? DmdScopedNameJoin(model_namespace, *sub.model_namespace)
+               ? ScopedName::Join(model_namespace, *sub.model_namespace)
                      .to_string()
                : model_namespace));
     } else if (directive.add_weld) {

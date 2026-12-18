@@ -1,0 +1,5 @@
+# A model instance whose name is "world" is an ordinary new name, so including
+# this file under a namespace qualifies it.
+directives:
+- add_model_instance:
+    name: world
