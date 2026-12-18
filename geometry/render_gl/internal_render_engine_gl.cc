@@ -1594,9 +1594,9 @@ void RenderEngineGl::ImplementGeometry(const Capsule& capsule,
   const int geometry = CreateGlGeometry(render_mesh);
   AddPrimitiveInstance(geometry, user_data, Vector3d::Ones());
 
-  // Each capsule has its own OpenGL geometry, released with the capsule.
+  // Each capsule has its own OpenGL geometry, deleted with the capsule.
   const auto& data = *static_cast<RegistrationData*>(user_data);
-  owned_geometries_[data.id].push_back(geometry);
+  visuals_.at(data.id).owned_geometries.push_back(geometry);
 }
 
 void RenderEngineGl::ImplementGeometry(const Convex& convex, void* user_data) {
@@ -1669,7 +1669,7 @@ void RenderEngineGl::ImplementMeshesForSource(void* user_data,
       mesh_source.is_path() ? mesh_source.path() : fs::path();
   const RegistrationData& data = *static_cast<RegistrationData*>(user_data);
 
-  for (const auto& gl_mesh : meshes_.at(file_key)) {
+  for (const auto& gl_mesh : meshes_.at(file_key).meshes) {
     // If there is a material associated with the mesh, we will use it.
     // Otherwise, we recreate the fallback material based on user data and
     // defaults.
@@ -1688,10 +1688,13 @@ void RenderEngineGl::ImplementMeshesForSource(void* user_data,
     AddGeometryInstance(gl_mesh.mesh_index, user_data, scale, material);
   }
 
-  // Register use of the cached meshes to support cache eviction.
-  DRAKE_DEMAND(!geometry_mesh_keys_.contains(data.id));
-  ++mesh_key_uses_[file_key];
-  geometry_mesh_keys_.emplace(data.id, file_key);
+  // The geometry uses the cached meshes until it's removed. N.B. If the cache
+  // entry has no meshes (e.g., a glTF file that defines none), this creates the
+  // geometry's Prop without instances, just to record the key.
+  AcquireCachedMeshes(file_key);
+  Prop& prop = visuals_[data.id];
+  DRAKE_DEMAND(prop.mesh_key.empty());
+  prop.mesh_key = file_key;
 }
 
 bool RenderEngineGl::DoRegisterVisual(GeometryId id, const Shape& shape,
@@ -1732,8 +1735,8 @@ bool RenderEngineGl::DoRegisterDeformableVisual(
                           parameters_.default_diffuse};
     AddGeometryInstance(mesh_index, &data, kUnitScale, material);
   }
-  // Each deformable mesh has its own OpenGL geometry, released with it.
-  owned_geometries_.emplace(id, gl_mesh_indices);
+  // Each deformable mesh has its own OpenGL geometry, deleted with it.
+  visuals_[id].owned_geometries = gl_mesh_indices;
   deformable_meshes_.emplace(id, std::move(gl_mesh_indices));
   return true;
 }
@@ -1786,74 +1789,55 @@ void RenderEngineGl::DoUpdateDeformableConfigurations(
 }
 
 bool RenderEngineGl::DoRemoveGeometry(GeometryId id) {
-  // Removing the geometry releases the OpenGL geometries it owns (capsules and
-  // deformable meshes) and the cached meshes it was the last user of; that
-  // requires the context. Bind it before changing anything, so that failing to
-  // bind (e.g., because the context is current on another thread) leaves the
-  // engine unchanged. Like DoRegisterVisual(), it's left bound.
-  auto owned_iter = owned_geometries_.find(id);
-  auto key_iter = geometry_mesh_keys_.find(id);
-  const bool evicts = key_iter != geometry_mesh_keys_.end() &&
-                      mesh_key_uses_.at(key_iter->second) == 1;
-  if (owned_iter != owned_geometries_.end() || evicts) {
+  auto iter = visuals_.find(id);
+  if (iter == visuals_.end()) return false;
+  const Prop& prop = iter->second;
+
+  // Removing the geometry deletes the OpenGL geometries it owns (capsules and
+  // deformable meshes) and evicts the cached meshes it was the last user of;
+  // that requires the context. Bind it before changing anything, so that
+  // failing to bind (e.g., because the context is current on another thread)
+  // leaves the engine unchanged. Like DoRegisterVisual(), it's left bound.
+  const bool evicts =
+      !prop.mesh_key.empty() && meshes_.at(prop.mesh_key).use_count == 1;
+  if (!prop.owned_geometries.empty() || evicts) {
     opengl_context_->MakeCurrent();
   }
 
-  bool removed = false;
   // Clean up the convenience look up table for deformable if the id is
   // associated with a deformable geometry.
   deformable_meshes_.erase(id);
-  // Now remove the instances associated with the id (stored in visuals_).
-  auto iter = visuals_.find(id);
-  if (iter != visuals_.end()) {
-    // Multiple instances may have the same shader. We don't want to attempt
-    // removing the geometry id from the corresponding family redundantly.
-    std::unordered_set<ShaderId> visited_families;
-    // Remove from the shader families to which it belongs!
-    auto maybe_remove_from_family =
-        [this, &visited_families](GeometryId g_id, const auto& shader_data,
-                                  RenderType render_type) {
-          const ShaderId s_id = shader_data[render_type].shader_id();
-          if (visited_families.contains(s_id)) {
-            return;
-          }
-          visited_families.insert(s_id);
-          auto& geometries = shader_families_[render_type].at(s_id);
-          auto num_removed = geometries.erase(g_id);
-          DRAKE_DEMAND(num_removed == 1);
-        };
-    for (const auto& instance : iter->second.instances) {
-      maybe_remove_from_family(id, instance.shader_data, RenderType::kColor);
-      maybe_remove_from_family(id, instance.shader_data, RenderType::kDepth);
-      maybe_remove_from_family(id, instance.shader_data, RenderType::kLabel);
+  // Multiple instances may have the same shader. We don't want to attempt
+  // removing the geometry id from the corresponding family redundantly.
+  std::unordered_set<ShaderId> visited_families;
+  // Remove from the shader families to which it belongs!
+  auto maybe_remove_from_family = [this, &visited_families](
+                                      GeometryId g_id, const auto& shader_data,
+                                      RenderType render_type) {
+    const ShaderId s_id = shader_data[render_type].shader_id();
+    if (visited_families.contains(s_id)) {
+      return;
     }
-    visuals_.erase(iter);
-    removed = true;
+    visited_families.insert(s_id);
+    auto& geometries = shader_families_[render_type].at(s_id);
+    auto num_removed = geometries.erase(g_id);
+    DRAKE_DEMAND(num_removed == 1);
+  };
+  for (const auto& instance : prop.instances) {
+    maybe_remove_from_family(id, instance.shader_data, RenderType::kColor);
+    maybe_remove_from_family(id, instance.shader_data, RenderType::kDepth);
+    maybe_remove_from_family(id, instance.shader_data, RenderType::kLabel);
   }
 
-  if (owned_iter != owned_geometries_.end()) {
-    for (const int index : owned_iter->second) {
-      ReleaseGlGeometry(index);
-    }
-    owned_geometries_.erase(owned_iter);
-    removed = true;
+  // Release what the geometry holds; then nothing refers to it anymore.
+  for (const int index : prop.owned_geometries) {
+    DeleteGlGeometry(index);
   }
-
-  // Drop this geometry's use of its mesh cache entry, evicting the entry if
-  // this was its last user. N.B. A cache entry can be empty (e.g., a glTF file
-  // that defines no meshes); a geometry registered with such a file has no
-  // instances in visuals_ but is still a user of the entry.
-  if (key_iter != geometry_mesh_keys_.end()) {
-    const std::string key = std::move(key_iter->second);
-    geometry_mesh_keys_.erase(key_iter);
-    int& uses = mesh_key_uses_.at(key);
-    DRAKE_DEMAND(uses > 0);
-    if (--uses == 0) {
-      EvictCachedMeshes(key);
-    }
-    removed = true;
+  if (!prop.mesh_key.empty()) {
+    ReleaseCachedMeshes(prop.mesh_key);
   }
-  return removed;
+  visuals_.erase(iter);
+  return true;
 }
 
 unique_ptr<RenderEngine> RenderEngineGl::DoClone() const {
@@ -2310,8 +2294,9 @@ void RenderEngineGl::CacheConvexHullMesh(const Convex& convex,
     DRAKE_DEMAND(mesh_index >= 0);
     // Note: the material is left as std::nullopt, so that the instance of this
     // geometry must define its own material.
-    meshes_[file_key] = vector<RenderGlMesh>{
-        {.mesh_index = mesh_index, .uv_state = render_mesh.uv_state}};
+    meshes_[file_key] = CachedMeshes{
+        .meshes = vector<RenderGlMesh>{
+            {.mesh_index = mesh_index, .uv_state = render_mesh.uv_state}}};
   }
 }
 
@@ -2789,7 +2774,7 @@ class RenderEngineGl::GltfMeshExtractor {
           VertexSpec{.positions = p_attr, .normals = n_attr, .uvs = uv_attr};
       CreateVertexArray(&geometry);
 
-      const int g_index = engine_.AddGlGeometry(geometry, std::move(buffers));
+      const int g_index = engine_.StoreGlGeometry(geometry, std::move(buffers));
 
       result->push_back(
           MakeRenderGlMesh(g_index, mesh_index, prim, model, data));
@@ -3131,7 +3116,7 @@ class RenderEngineGl::GltfMeshExtractor {
   map<int, IndexBuffer> index_buffers_;
 
   /* The engine that stores newly created OpenGlGeometry instances (see
-   RenderEngineGl::AddGlGeometry()). */
+   RenderEngineGl::StoreGlGeometry()). */
   RenderEngineGl& engine_;
 
   /* The texture library for registering embedded textures in the glTF file. */
@@ -3210,7 +3195,7 @@ void RenderEngineGl::CacheFileMeshesMaybe(const MeshSource& mesh_source,
           GltfMeshExtractor(&mesh_source, this, texture_library_.get())
               .ExtractMeshes(*data);
     }
-    meshes_[file_key] = std::move(file_meshes);
+    meshes_[file_key] = CachedMeshes{.meshes = std::move(file_meshes)};
   }
 }
 
@@ -3385,11 +3370,11 @@ int RenderEngineGl::CreateGlGeometry(const RenderMesh& render_mesh,
   // clang-format on
   CreateVertexArray(&geometry);
 
-  return AddGlGeometry(geometry, std::move(buffers));
+  return StoreGlGeometry(geometry, std::move(buffers));
 }
 
-int RenderEngineGl::AddGlGeometry(const OpenGlGeometry& geometry,
-                                  GlGeometryBuffers buffers) {
+int RenderEngineGl::StoreGlGeometry(const OpenGlGeometry& geometry,
+                                    GlGeometryBuffers buffers) {
   geometry.throw_if_undefined(
       "RenderEngineGl: OpenGL geometry has some invalid objects");
   DRAKE_DEMAND(buffers.vertex != nullptr && buffers.index != nullptr);
@@ -3408,7 +3393,7 @@ int RenderEngineGl::AddGlGeometry(const OpenGlGeometry& geometry,
   return index;
 }
 
-void RenderEngineGl::ReleaseGlGeometry(int index) {
+void RenderEngineGl::DeleteGlGeometry(int index) {
   DRAKE_ASSERT(opengl_context_->IsCurrent());
   OpenGlGeometry& geometry = geometries_.at(index);
   DRAKE_DEMAND(geometry.is_defined());
@@ -3418,25 +3403,31 @@ void RenderEngineGl::ReleaseGlGeometry(int index) {
   free_geometry_indices_.push_back(index);
 }
 
-void RenderEngineGl::EvictCachedMeshes(const std::string& key) {
+void RenderEngineGl::AcquireCachedMeshes(const std::string& key) {
+  ++meshes_.at(key).use_count;
+}
+
+void RenderEngineGl::ReleaseCachedMeshes(const std::string& key) {
+  auto iter = meshes_.find(key);
+  DRAKE_DEMAND(iter != meshes_.end());
+  CachedMeshes& entry = iter->second;
+  DRAKE_DEMAND(entry.use_count > 0);
+  if (--entry.use_count > 0) return;
+
   // TODO(ntfshard): Textures registered with texture_library_ for the
   // evicted meshes (in-memory images, including those embedded in glTF files)
   // are not released.
-  auto iter = meshes_.find(key);
-  DRAKE_DEMAND(iter != meshes_.end());
-  DRAKE_DEMAND(mesh_key_uses_.at(key) == 0);
-  for (const RenderGlMesh& mesh : iter->second) {
-    ReleaseGlGeometry(mesh.mesh_index);
+  for (const RenderGlMesh& mesh : entry.meshes) {
+    DeleteGlGeometry(mesh.mesh_index);
   }
   meshes_.erase(iter);
-  mesh_key_uses_.erase(key);
 }
 
 void RenderEngineGl::UpdateVertexArrays() {
   DRAKE_ASSERT(opengl_context_->IsCurrent());
   // Creating the vertex arrays requires the context to be bound.
   for (auto& geometry : geometries_) {
-    // Slots freed by ReleaseGlGeometry() are undefined; skip them.
+    // Slots freed by DeleteGlGeometry() are undefined; skip them.
     if (!geometry.is_defined()) continue;
     CreateVertexArray(&geometry);
   }
