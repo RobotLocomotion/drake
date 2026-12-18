@@ -118,6 +118,24 @@ double InfinityNormRoundedUp(const MatrixXd& A) {
   return result;
 }
 
+/* Scales each row of [A, b] by a power of two so that its largest entry has
+magnitude in [1/2, 1). Rows whose largest magnitude isn't a normal number (zero,
+subnormal, or non-finite) are left alone. Poorly scaled LPs can make solvers
+return wrong solutions. */
+void ScaleRows(MatrixXd* A, VectorXd* b) {
+  for (int i = 0; i < A->rows(); ++i) {
+    const double max_abs =
+        std::max(A->row(i).cwiseAbs().maxCoeff(), std::abs((*b)[i]));
+    if (std::isnormal(max_abs)) {
+      int exponent = 0;
+      std::frexp(max_abs, &exponent);
+      const double scale = std::ldexp(1.0, -exponent);
+      A->row(i) *= scale;
+      (*b)[i] *= scale;
+    }
+  }
+}
+
 /* Returns true if subnormals are neither flushed to zero nor read as zero, as
 the error bounds in CertifyWeights assume. Libraries built with -ffast-math can
 turn these modes on for the whole process. */
@@ -738,12 +756,21 @@ bool VPolytope::DoPointInSet(const Eigen::Ref<const VectorXd>& x,
   // min z
   prog.AddLinearCost(Vector1d(1.0), z);
   // |(v α - x)ᵢ| ≤ z as -z ≤ vᵢ α - xᵢ ≤ z as vᵢ α - z ≤ xᵢ && xᵢ ≤ vᵢ α + z
-  MatrixXd A(n, m + 1);
+  MatrixXd A = MatrixXd::Zero(n, m + 1);
   A.leftCols(m) = vertices_;
+  VectorXd x_lp = x;
+  // With tol = 0, the LP only proposes weights for CertifyPointInConvexHull to
+  // check, so scale its rows. If x is in the set, the optimal α are unchanged.
+  // We can't scale when tol > 0: we compare the unscaled residual ‖v α - x‖∞
+  // to tol, but the scaled LP minimizes a residual weighted by row, whose
+  // minimizer can miss tol even when some α meets it.
+  if (tol == 0) {
+    ScaleRows(&A, &x_lp);
+  }
   A.col(m) = -VectorXd::Ones(n);
-  prog.AddLinearConstraint(A, VectorXd::Constant(n, -inf), x, {alpha, z});
+  prog.AddLinearConstraint(A, VectorXd::Constant(n, -inf), x_lp, {alpha, z});
   A.col(m) = VectorXd::Ones(n);
-  prog.AddLinearConstraint(A, x, VectorXd::Constant(n, inf), {alpha, z});
+  prog.AddLinearConstraint(A, x_lp, VectorXd::Constant(n, inf), {alpha, z});
   // 0 ≤ αᵢ ≤ 1.  The one is redundant, but may be better than inf for some
   // solvers.
   prog.AddBoundingBoxConstraint(0, 1.0, alpha);
