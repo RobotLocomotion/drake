@@ -55,7 +55,8 @@ class PackageMap final {
       std::optional<std::string>* deprecated_message = nullptr) const;
 
   /** Returns a resolved path for `url`. URL schemes are either `file://` for
-  local files or `package://` (or `model://`).
+  local files or `package://` (or `model://`). The path of the URL is
+  percent-encoded: write a space as `%20` and a literal `%` as `%25`.
 
   @throws std::exception if the url cannot be resolved. */
   std::string ResolveUrl(const std::string& url) const;

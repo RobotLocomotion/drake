@@ -1,9 +1,12 @@
 #include "drake/multibody/parsing/parser.h"
 
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include "drake/common/drake_assert.h"
@@ -183,6 +186,127 @@ GTEST_TEST(FileParserTest, UrlTest) {
   DRAKE_EXPECT_THROWS_MESSAGE(
       dut.AddModelsFromUrl("ftp://l33t.w4r3z/acrobotz.sdf"),
       ".*unsupported scheme.*");
+}
+
+// The parser decodes a model URL, so a URL that a URI library made from a path
+// finds that path. A decoy directory literally named "...%20..." also exists,
+// so the test proves the decoded path is the one read.
+GTEST_TEST(FileParserTest, PercentEncodedUrl) {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::path(temp_directory()) / "percent_encoded_url";
+
+  // Each format needs its own way to say "a model with this name".
+  const std::vector<std::pair<std::string, std::string>> formats{
+      {"model.urdf", R"""(<robot name="{}"><link name="base"/></robot>)"""},
+      {"model.sdf",
+       R"""(<sdf version="1.9"><model name="{}"><link name="base"/></model></sdf>)"""},
+      {"model.xml",
+       R"""(<mujoco model="{}"><worldbody><body name="base">
+            <geom type="sphere" size="1"/></body></worldbody></mujoco>)"""},
+  };
+  for (const auto& [file_name, content] : formats) {
+    SCOPED_TRACE(file_name);
+    for (const auto& [dir_name, model_name] :
+         {std::pair{"Robot Cell", "model_in_space_dir"},
+          std::pair{"Robot%20Cell", "model_in_literal_dir"}}) {
+      fs::create_directories(root / dir_name);
+      std::ofstream(root / dir_name / file_name)
+          << fmt::format(fmt::runtime(content), model_name);
+    }
+
+    MultibodyPlant<double> plant(0.0);
+    Parser dut(&plant);
+    const std::string space_url =
+        "file://" + root.string() + "/Robot%20Cell/" + file_name;
+    auto models = dut.AddModelsFromUrl(space_url);
+    ASSERT_EQ(models.size(), 1);
+    EXPECT_EQ(plant.GetModelInstanceName(models.at(0)), "model_in_space_dir");
+
+    // A literal "%" is written "%25".
+    MultibodyPlant<double> literal_plant(0.0);
+    Parser literal_dut(&literal_plant);
+    const std::string literal_url =
+        "file://" + root.string() + "/Robot%2520Cell/" + file_name;
+    models = literal_dut.AddModelsFromUrl(literal_url);
+    ASSERT_EQ(models.size(), 1);
+    EXPECT_EQ(literal_plant.GetModelInstanceName(models.at(0)),
+              "model_in_literal_dir");
+  }
+}
+
+// A mesh URI is decoded like a model URL. The mesh exists only in the directory
+// whose name has a space, so the parse fails unless the URI is decoded.
+GTEST_TEST(FileParserTest, PercentEncodedMeshUri) {
+  namespace fs = std::filesystem;
+  const fs::path mesh_dir =
+      fs::path(temp_directory()) / "percent_encoded_mesh" / "Robot Cell";
+  fs::create_directories(mesh_dir);
+  fs::copy_file(FindResourceOrThrow(
+                    "drake/multibody/parsing/test/box_package/meshes/box.obj"),
+                mesh_dir / "box.obj");
+  const std::string url =
+      "file://" + mesh_dir.parent_path().string() + "/Robot%20Cell/box.obj";
+
+  // The URDF and SDFormat parsers each resolve mesh URIs on their own.
+  const std::vector<std::pair<std::string, std::string>> formats{
+      {"urdf", R"""(<robot name="mesh_robot"><link name="base"><visual>
+                      <geometry><mesh filename="{}"/></geometry>
+                    </visual></link></robot>)"""},
+      {"sdf", R"""(<sdf version="1.9"><model name="mesh_robot">
+                     <link name="base"><visual name="mesh_visual"><geometry>
+                       <mesh><uri>{}</uri></mesh>
+                     </geometry></visual></link></model></sdf>)"""},
+  };
+  for (const auto& [extension, content] : formats) {
+    SCOPED_TRACE(extension);
+    MultibodyPlant<double> plant(0.0);
+    geometry::SceneGraph<double> scene_graph;
+    Parser parser(&plant, &scene_graph);
+    parser.AddModelsFromString(fmt::format(fmt::runtime(content), url),
+                               extension);
+    EXPECT_EQ(scene_graph.model_inspector().num_geometries(), 1);
+  }
+}
+
+// sdformat resolves a file:// <include> URI itself and passes package:// and
+// model:// URIs to Drake's callback, so each scheme needs its own check that
+// the path is decoded.
+GTEST_TEST(FileParserTest, PercentEncodedInclude) {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::path(temp_directory()) / "percent_encoded_include";
+  for (const auto& [dir_name, model_name] :
+       {std::pair{"Robot Cell", "model_in_space_dir"},
+        std::pair{"Robot%20Cell", "model_in_literal_dir"}}) {
+    fs::create_directories(root / dir_name);
+    std::ofstream(root / dir_name / "inner.sdf") << fmt::format(
+        R"""(<sdf version="1.9"><model name="{}"><link name="base"/></model></sdf>)""",
+        model_name);
+  }
+
+  const std::vector<std::pair<std::string, std::string>> scheme_and_prefix{
+      {"file", "file://" + root.string() + "/"},
+      {"package", "package://percent_package/"},
+      {"model", "model://percent_package/"},
+  };
+  for (const auto& [scheme, prefix] : scheme_and_prefix) {
+    SCOPED_TRACE(scheme);
+    for (const auto& [uri_dir, expected_model] :
+         {std::pair{"Robot%20Cell", "model_in_space_dir"},
+          std::pair{"Robot%2520Cell", "model_in_literal_dir"}}) {
+      SCOPED_TRACE(uri_dir);
+      std::ofstream(root / "top.sdf") << fmt::format(
+          R"""(<sdf version="1.9"><model name="top"><include>
+                 <uri>{}{}/inner.sdf</uri></include></model></sdf>)""",
+          prefix, uri_dir);
+
+      MultibodyPlant<double> plant(0.0);
+      Parser dut(&plant);
+      dut.package_map().Add("percent_package", root.string());
+      dut.AddModels((root / "top.sdf").string());
+      EXPECT_TRUE(
+          plant.HasModelInstanceNamed(fmt::format("top::{}", expected_model)));
+    }
+  }
 }
 
 GTEST_TEST(FileParserTest, BasicStringTest) {

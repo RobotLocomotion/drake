@@ -3,12 +3,15 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "drake/common/find_resource.h"
+#include "drake/common/temp_directory.h"
 #include "drake/common/unused.h"
 
 using std::string;
@@ -146,6 +149,66 @@ GTEST_TEST(ResolveUriTest, TestFile) {
   const auto uri = std::string("file://") + absolute_path;
   string path = ResolveGoodUri(uri, package_map, root_dir);
   EXPECT_EQ(path, absolute_path);
+}
+
+// The path of a file:, package: or model: URI is percent-encoded, so "%20"
+// names a space and a literal "%" in a file name must be written "%25".
+GTEST_TEST(ResolveUriTest, PercentEncodedPath) {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::path(temp_directory()) / "percent_encoded_path";
+
+  // Each case is a directory name on disk and the URI path that names it.
+  struct Case {
+    std::string dir_name;
+    std::string uri_dir;
+  };
+  const std::vector<Case> cases{
+      // A space.
+      {"Robot Cell", "Robot%20Cell"},
+      // A space written in lower-case hex, plus a character outside ASCII (the
+      // two UTF-8 bytes of an e-acute).
+      {"caf\xc3\xa9 bar", "caf%c3%A9%20bar"},
+      // A directory whose name literally contains "%20".
+      {"Robot%20Cell", "Robot%2520Cell"},
+      // A "%" that does not start an escape is kept as is.
+      {"50%", "50%"},
+      {"100%zz", "100%zz"},
+      // A NUL cannot be part of a file name, so "%00" is kept as is.
+      {"nul%00byte", "nul%00byte"},
+  };
+  for (const Case& test_case : cases) {
+    fs::create_directories(root / test_case.dir_name);
+    std::ofstream(root / test_case.dir_name / "model.sdf") << "<sdf/>";
+  }
+
+  PackageMap package_map;
+  package_map.Add("percent_package", root.string());
+
+  const std::vector<std::pair<std::string, std::string>> scheme_and_prefix{
+      {"file", "file://" + root.string() + "/"},
+      {"package", "package://percent_package/"},
+      {"model", "model://percent_package/"},
+  };
+  for (const auto& [scheme, prefix] : scheme_and_prefix) {
+    for (const Case& test_case : cases) {
+      SCOPED_TRACE(fmt::format("{} with {}", scheme, test_case.uri_dir));
+      EXPECT_EQ(ResolveGoodUri(prefix + test_case.uri_dir + "/model.sdf",
+                               package_map, "."),
+                (root / test_case.dir_name / "model.sdf").string());
+    }
+  }
+}
+
+// Escapes are not decoded in a plain filename, which is not a URI.
+GTEST_TEST(ResolveUriTest, PercentInPlainFilename) {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::path(temp_directory()) / "percent_plain_filename";
+  fs::create_directories(root / "Robot%20Cell");
+  std::ofstream(root / "Robot%20Cell" / "model.sdf") << "<sdf/>";
+
+  EXPECT_EQ(ResolveGoodUri("Robot%20Cell/model.sdf", PackageMap(),
+                           root.string(), true),
+            (root / "Robot%20Cell" / "model.sdf").string());
 }
 
 // Verifies that ResolveUri() resolves to the proper file using no scheme and

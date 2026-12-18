@@ -61,7 +61,8 @@ struct AddModel {
     a->Visit(DRAKE_NVP(default_free_body_pose));
   }
 
-  /// The `package://` URI of the file to add.
+  /// The `package://` URI of the file to add. Its path is percent-encoded:
+  /// write a space as `%20` and a literal `%` as `%25`.
   std::string file;
   /// The model instance name.
   std::string name;
@@ -203,7 +204,8 @@ struct AddDirectives {
     a->Visit(DRAKE_NVP(model_namespace));
   }
 
-  /// The `package://` URI of the file to add.
+  /// The `package://` URI of the file to add. Its path is percent-encoded:
+  /// write a space as `%20` and a literal `%` as `%25`.
   std::string file;
   /// Namespaces base model instance for processing directive files.
   /// Affects scoping (i.e. the following members):

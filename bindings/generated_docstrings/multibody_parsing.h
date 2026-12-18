@@ -330,7 +330,9 @@ if ``package_name`` is not present in this PackageMap.)""";
           // Source: drake/multibody/parsing/package_map.h
           const char* doc =
 R"""(Returns a resolved path for ``url``. URL schemes are either
-``file://`` for local files or ``package://`` (or ``model://``).
+``file://`` for local files or ``package://`` (or ``model://``). The
+path of the URL is percent-encoded: write a space as ``%20`` and a
+literal ``%`` as ``%25``.
 
 Raises:
     RuntimeError if the url cannot be resolved.)""";
@@ -549,7 +551,8 @@ Raises:
 R"""(Parses the input file named in ``url`` and adds all of its model(s) to
 ``plant``. The allowed URL schemes are either ``file://`` for local
 files or ``package://`` (or ``model://``) to use this Parser's
-``package_map()``.
+``package_map()``. The path of the URL is percent-encoded: write a
+space as ``%20`` and a literal ``%`` as ``%25``.
 
 Parameter ``url``:
     The file to be parsed. The file type will be inferred from the
@@ -798,7 +801,9 @@ with its elements prefixed with a namespace.)""";
           struct /* file */ {
             // Source: drake/multibody/parsing/model_directives.h
             const char* doc =
-R"""(The ``package://`` URI of the file to add.)""";
+R"""(The ``package://`` URI of the file to add. Its path is
+percent-encoded: write a space as ``%20`` and a literal ``%`` as
+``%25``.)""";
           } file;
           // Symbol: drake::multibody::parsing::AddDirectives::model_namespace
           struct /* model_namespace */ {
@@ -939,7 +944,9 @@ previously added model).)""";
           struct /* file */ {
             // Source: drake/multibody/parsing/model_directives.h
             const char* doc =
-R"""(The ``package://`` URI of the file to add.)""";
+R"""(The ``package://`` URI of the file to add. Its path is
+percent-encoded: write a space as ``%20`` and a literal ``%`` as
+``%25``.)""";
           } file;
           // Symbol: drake::multibody::parsing::AddModel::name
           struct /* name */ {
@@ -1214,7 +1221,9 @@ R"""(Converts URIs into filesystem absolute paths.
 
 ModelDirectives refer to their resources by URIs like
 ``package://somepackage/somepath/somefile.sdf``, where somepackage
-refers to the ROS-style package.xml system.)""";
+refers to the ROS-style package.xml system. The path of a URI is
+percent-encoded: write a space as ``%20`` and a literal ``%`` as
+``%25``.)""";
         } ResolveModelDirectiveUri;
       } parsing;
     } multibody;
