@@ -366,25 +366,25 @@ class CallPythonClient:
             # creates a column-major array?
             return np_raw.reshape(arg.cols, arg.rows).T
 
-    def _execute_message(self, msg):
+    def _execute_message(self, message):
         # Executes a message, handling / recording that an error occurred.
         if self._stop_on_error:
             # Do not wrap in a `try` / `catch` to simplify debugging.
-            self._execute_message_impl(msg)
+            self._execute_message_impl(message)
         else:
             try:
-                self._execute_message_impl(msg)
+                self._execute_message_impl(message)
             except Exception:
                 traceback.print_exc(file=sys.stderr)
                 sys.stderr.write("  Continuing (no --stop_on_error)\n")
                 self._had_error = True
 
-    def _execute_message_impl(self, msg):
+    def _execute_message_impl(self, message):
         # Executes relevant portions of a message.
         # Create input arguments.
         inputs = []
         kwargs = None
-        for i, arg in enumerate(msg.rhs):
+        for i, arg in enumerate(message.rhs):
             value = None
             if arg.data_type == lcmt_call_python_data.REMOTE_VARIABLE_REFERENCE:
                 id = np.frombuffer(arg.data, dtype=np.uint64).reshape(1)[0]
@@ -412,7 +412,7 @@ class CallPythonClient:
 
         # Call the function
         # N.B. No security measures to sanitize function name.
-        function_name = msg.function_name
+        function_name = message.function_name
         assert isinstance(function_name, str), type(function_name)
 
         self.scope_locals.update(_tmp_args=inputs, _tmp_kwargs=kwargs or {})
@@ -436,7 +436,7 @@ class CallPythonClient:
             )
         self.scope_locals.update(_tmp_out=out)
         # Update outputs.
-        self._client_vars[msg.lhs] = out
+        self._client_vars[message.lhs] = out
 
     def run(self):
         """Runs the client code.
@@ -467,8 +467,8 @@ class CallPythonClient:
 
         def producer_loop():
             # Read messages from file, and queue them for execution.
-            for msg in self._read_next_message():
-                queue.put(msg)
+            for message in self._read_next_message():
+                queue.put(message)
                 # Check if an error occurred.
                 if self._done:
                     break
@@ -494,9 +494,9 @@ class CallPythonClient:
             while not self._done:
                 # Process messages.
                 while not queue.empty():
-                    msg = queue.get()
+                    message = queue.get()
                     queue.task_done()
-                    self._execute_message(msg)
+                    self._execute_message(message)
                 # Spin busy for a bit, let matplotlib (or whatever) flush its
                 # event queue.
                 pause(0.01)
@@ -518,29 +518,29 @@ class CallPythonClient:
         @param max_count Maximum number of messages to handle.
         @param record Record all messages and return them.
         @param execute Execute the given message upon receiving it.
-        @return (count, msgs) where `count` is how many messages were processed
-        (e.g. 0 if no more messages left).
-        and `msgs` are either the messages themselves for playback.
+        @return (count, messages) where `count` is how many messages were
+        processed (e.g. 0 if no more messages left).
+        and `messages` are either the messages themselves for playback.
         and (b) the messages themselves for playback (if record==True),
         otherwise an empty list.
         """
         assert record or execute, "Not doing anything useful?"
         count = 0
-        msgs = []
-        for msg in self._read_next_message():
+        messages = []
+        for message in self._read_next_message():
             if execute:
-                self._execute_message(msg)
+                self._execute_message(message)
             count += 1
             if record:
-                msgs.append(msg)
+                messages.append(message)
             if max_count is not None and count >= max_count:
                 break
-        return (count, msgs)
+        return (count, messages)
 
-    def execute_messages(self, msgs):
+    def execute_messages(self, messages):
         """Executes a set of recorded messages."""
-        for msg in msgs:
-            self._execute_message(msg)
+        for message in messages:
+            self._execute_message(message)
 
     def _read_next_message(self):
         """Returns incoming messages using a generator."""

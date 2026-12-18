@@ -1186,6 +1186,43 @@ class TestCustom(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertIsNot(a, b)
 
+    def test_cache_entry_stored_on_system_is_collectible(self):
+        """A system that stores its own cache entry must not leak."""
+
+        class SystemStoringEntry(LeafSystem):
+            def __init__(self, use_getter):
+                super().__init__()
+                entry = self.DeclareCacheEntry(
+                    description="test",
+                    value_producer=ValueProducer(
+                        allocate=lambda: Value[object](None),
+                        calc=lambda context, value: None,
+                    ),
+                )
+                if use_getter:
+                    entry = self.get_cache_entry(entry.cache_index())
+                self.entry = entry
+
+        for use_getter in [False, True]:
+            with self.subTest(use_getter=use_getter):
+                system = SystemStoringEntry(use_getter)
+                ref = weakref.ref(system)
+                del system
+                gc.collect()
+                self.assertIsNone(ref())
+
+        # A cache entry that we hold keeps its system alive.
+        system = SystemStoringEntry(use_getter=False)
+        ref = weakref.ref(system)
+        entry = system.entry
+        del system
+        gc.collect()
+        self.assertIsNotNone(ref())
+        entry.cache_index()
+        del entry
+        gc.collect()
+        self.assertIsNone(ref())
+
     def test_context_and_value_object_set_from(self):
         """
         Shows how `Value[object]` behaves in a context, especially in

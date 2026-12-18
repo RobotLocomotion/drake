@@ -169,19 +169,19 @@ void ContactResultsToLcmSystem<T>::CalcLcmContactOutput(
   message.point_pair_contact_info.resize(message.num_point_pair_contacts);
 
   for (int i = 0; i < contact_results.num_point_pair_contacts(); ++i) {
-    lcmt_point_pair_contact_info_for_viz& info_msg =
+    lcmt_point_pair_contact_info_for_viz& info_message =
         message.point_pair_contact_info[i];
-    info_msg.timestamp = message.timestamp;
+    info_message.timestamp = message.timestamp;
 
     const PointPairContactInfo<T>& contact_info =
         contact_results.point_pair_contact_info(i);
 
-    info_msg.body1_name = body_names_.at(contact_info.bodyA_index());
-    info_msg.body2_name = body_names_.at(contact_info.bodyB_index());
+    info_message.body1_name = body_names_.at(contact_info.bodyA_index());
+    info_message.body2_name = body_names_.at(contact_info.bodyB_index());
 
-    assign_double(info_msg.contact_point, contact_info.contact_point());
-    assign_double(info_msg.contact_force, contact_info.contact_force());
-    assign_double(info_msg.normal, contact_info.point_pair().nhat_BA_W);
+    assign_double(info_message.contact_point, contact_info.contact_point());
+    assign_double(info_message.contact_force, contact_info.contact_force());
+    assign_double(info_message.normal, contact_info.point_pair().nhat_BA_W);
   }
 
   message.num_hydroelastic_contacts =

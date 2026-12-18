@@ -42,6 +42,15 @@ same rules as for SDFormat; see @ref sdf_joint_dry_friction. A `free` joint adds
 no Joint to the MultibodyPlant, so a non-zero `frictionloss` on it is ignored,
 and a warning reports that fact.
 
+@subsection mjcf_inertial Invalid inertial properties
+
+The `//body/inertial` tag follows the same rules as URDF for physically invalid
+mass properties; see @ref urdf_optional_inertial. Drake warns and substitutes
+plausible mass properties: a solid sphere of 1 kg with the density of water,
+centered at the inertial frame's origin. With strict parsing, the warning is an
+error. A `mass` of zero together with zero inertia is valid, and means the body
+is massless.
+
 @subsection mjcf_camera MuJoCo camera support
 
 The MuJoCo camera element is supported (with any unsupported attributes
@@ -1003,8 +1012,10 @@ drake::multibody::LinearSpringDamper() as the `damping` parameter.
 Constructs a drake::geometry::Capsule of the given radius (meters) and length
 (meters), and adds it to either the visual or collision geometry of the model.
 
-SDFormat note: `drake:capsule` is proposed for deprecation; see
-[issue #14387](https://github.com/RobotLocomotion/drake/issues/14837).
+SDFormat note: `drake:capsule` is deprecated, and will be removed from Drake on
+or after 2027-04-01. Use the standard `//geometry/capsule` instead, which has
+the same `radius` and `length`. See
+[issue #14837](https://github.com/RobotLocomotion/drake/issues/14837).
 
 URDF note: Drake supports both `drake:capsule`, and a non-standard
 (non-prefixed) `capsule` tag with the same syntax and semantics.
@@ -1235,6 +1246,11 @@ Constructs a drake::geometry::Ellipsoid with the given half-axis length
 parameters `a`, `b`, and `c` (all in units of meters), and adds it to either
 the visual or collision geometry of the model.
 
+SDFormat note: `drake:ellipsoid` is deprecated, and will be removed from Drake
+on or after 2027-04-01. Use the standard `//geometry/ellipsoid` instead, giving
+the half-axis lengths `a`, `b`, and `c` as its `radii`: `<radii>a b c</radii>`.
+See [issue #14837](https://github.com/RobotLocomotion/drake/issues/14837).
+
 @subsection tag_drake_gear_ratio drake:gear_ratio
 
 - SDFormat path: `//model/joint/drake:gear_ratio`
@@ -1452,8 +1468,18 @@ In both formats, the drake:joint element is used as a substitute for standard
 joint elements, to allow support for non-standard joint types. The overall
 semantics are the same as for a standard joint.
 
-In SDFormat, the supported `type` values are `curvilinear` and `planar`. The element must
-contain nested `drake:parent`, `drake:child`, and `drake:damping` elements.
+In SDFormat, the supported `type` values are `curvilinear`, `floating` and
+`planar`. The element must contain nested `drake:parent` and `drake:child`
+elements. The `drake:damping` element is:
+- required for `planar`,
+- optional for `curvilinear` (the default is zero), and
+- not allowed for `floating`, which is a
+  drake::multibody::QuaternionFloatingJoint with zero damping.
+
+A `floating` joint starts with its child frame coincident with its parent frame.
+The `<pose>` of the child link is not used for this, because a link only gets
+its `<pose>` as a default pose when no joint connects it to a parent.
+
 For now, a `drake:joint` always has independent frames, so it may contain a
 `drake:independent_frames` element but doesn't need one (see
 @ref tag_drake_independent_frames).
@@ -1643,6 +1669,9 @@ and the leader joints have one degree of freedom; if either has more (e.g., a
 universal joint), the mimic element is ignored with a warning. It is an error
 for the element to name an axis that its joint does not have (e.g., an `axis2`
 on a revolute joint, or any axis of a weld joint).
+
+A mimic element, official or custom, on a `//world/joint` is an error, because
+world joints must be fixed and so have no degree of freedom to couple.
 
 @subsection tag_drake_mu_dynamic drake:mu_dynamic
 

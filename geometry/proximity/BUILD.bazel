@@ -179,6 +179,18 @@ drake_cc_library(
 )
 
 drake_cc_library(
+    name = "collision_backend",
+    hdrs = ["collision_backend.h"],
+    internal = True,
+    visibility = [
+        "//geometry:__pkg__",
+    ],
+    deps = [
+        ":fcl_backend",
+    ],
+)
+
+drake_cc_library(
     name = "collision_filter",
     srcs = ["collision_filter.cc"],
     hdrs = ["collision_filter.h"],
@@ -200,11 +212,12 @@ drake_cc_library(
     ],
     deps = [
         ":collision_filter",
-        ":fcl_backend",
         ":proximity_utilities",
         "//common:drake_export",
         "//geometry:geometry_ids",
-        "@fcl_internal//:fcl",
+    ],
+    implementation_deps = [
+        ":collision_backend",
     ],
 )
 
@@ -381,6 +394,7 @@ drake_cc_library(
     deps = [
         "//common:drake_export",
         "//common:essential",
+        "//math:geometric_transform",
         "@fcl_internal//:fcl",
     ],
 )
@@ -416,11 +430,12 @@ drake_cc_library(
     ],
     deps = [
         ":collision_filter",
-        ":fcl_backend",
         ":proximity_utilities",
         "//common:drake_export",
         "//common:sorted_pair",
-        "@fcl_internal//:fcl",
+    ],
+    implementation_deps = [
+        ":collision_backend",
     ],
 )
 
@@ -1094,6 +1109,22 @@ drake_cc_googletest(
     ],
 )
 
+drake_cc_library(
+    name = "backend_utilities",
+    testonly = 1,
+    srcs = ["test/backend_utilities.cc"],
+    hdrs = ["test/backend_utilities.h"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fcl_backend",
+        ":polygon_surface_mesh",
+        ":proximity_utilities",
+        "//geometry:geometry_ids",
+        "//geometry:shape_specification",
+        "//math:geometric_transform",
+    ],
+)
+
 drake_cc_googletest(
     name = "boxes_overlap_test",
     deps = [
@@ -1177,7 +1208,6 @@ drake_cc_library(
         "//geometry:utilities",
         "//geometry/proximity:proximity_utilities",
         "//math:geometric_transform",
-        "@fcl_internal//:fcl",
         "@googletest//:gtest_for_library",
     ],
 )
@@ -1298,9 +1328,9 @@ drake_cc_googletest(
 drake_cc_googletest(
     name = "distance_to_point_callback_test",
     deps = [
+        ":backend_utilities",
         ":distance_to_point_callback",
         ":fcl_backend",
-        ":fcl_utilities",
         "//common/test_utilities",
         "//geometry:shape_specification",
         "//geometry:utilities",
@@ -1329,8 +1359,9 @@ drake_cc_googletest(
 drake_cc_googletest(
     name = "distance_to_shape_callback_test",
     deps = [
+        ":backend_utilities",
         ":distance_to_shape_callback",
-        ":fcl_utilities",
+        ":fcl_backend",
         ":proximity_utilities",
         "//common/test_utilities",
         "//geometry:shape_specification",
@@ -1343,6 +1374,7 @@ drake_cc_googletest(
     deps = [
         ":characterization_utilities",
         ":distance_to_shape_callback",
+        ":fcl_backend",
         "//math:geometric_transform",
     ],
 )
@@ -1354,23 +1386,6 @@ drake_cc_googletest(
         "//common:essential",
         "//common/test_utilities",
         "//math:geometric_transform",
-    ],
-)
-
-drake_cc_library(
-    name = "fcl_utilities",
-    testonly = 1,
-    srcs = ["test/fcl_utilities.cc"],
-    hdrs = ["test/fcl_utilities.h"],
-    visibility = ["//visibility:private"],
-    deps = [
-        ":fcl_backend",
-        ":polygon_surface_mesh",
-        ":proximity_utilities",
-        "//geometry:geometry_ids",
-        "//geometry:shape_specification",
-        "//math:geometric_transform",
-        "@fcl_internal//:fcl",
     ],
 )
 
@@ -1757,8 +1772,8 @@ drake_cc_googletest(
         "//geometry:test_obj_files",
     ],
     deps = [
+        ":backend_utilities",
         ":fcl_backend",
-        ":fcl_utilities",
         ":penetration_as_point_pair_callback",
         "//common:find_resource",
         "//common/test_utilities:eigen_matrix_compare",
@@ -1772,6 +1787,7 @@ drake_cc_googletest(
     name = "penetration_as_point_pair_characterize_test",
     deps = [
         ":characterization_utilities",
+        ":fcl_backend",
         ":penetration_as_point_pair_callback",
         "//math:geometric_transform",
     ],

@@ -1,6 +1,9 @@
 #include "drake/geometry/proximity/fcl_backend.h"
 
+#include <iterator>
 #include <map>
+#include <memory>
+#include <vector>
 
 #include <fcl/fcl.h>
 #include <fmt/format.h>
@@ -41,6 +44,31 @@ GTEST_TEST(FclBackendTest, NodeTypeName) {
     }
   }
   EXPECT_EQ(supported_count, ssize(supported));
+}
+
+// MakeConvex() derives FCL's polygon count from Drake's flat face encoding.
+// Mixed polygon sizes confirm the walk honors each face's own count.
+GTEST_TEST(FclBackendTest, MakeConvex) {
+  // A square pyramid: one quad base and four triangular sides.
+  auto vertices = std::make_shared<std::vector<Vector3<double>>>(
+      std::vector<Vector3<double>>{
+          {-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}, {0, 0, 1}});
+  // clang-format off
+  const std::vector<int> face_data{
+      4, 0, 3, 2, 1,
+      3, 0, 1, 4,
+      3, 1, 2, 4,
+      3, 2, 3, 4,
+      3, 3, 0, 4};
+  // clang-format on
+  auto faces =
+      std::make_shared<FclBackend::FaceData>(FclBackend::MakeFaces(face_data));
+  const std::shared_ptr<FclBackend::Convex> convex =
+      FclBackend::MakeConvex(vertices, faces);
+  ASSERT_NE(convex, nullptr);
+  EXPECT_EQ(convex->getFaceCount(), 5);
+  EXPECT_EQ(std::ssize(convex->getVertices()), 5);
+  EXPECT_EQ(convex->getFaces(), face_data);
 }
 
 }  // namespace

@@ -15,6 +15,19 @@ GTEST_TEST(DrakeThrowTest, BasicTest) {
   EXPECT_THROW(DRAKE_THROW_UNLESS(false), std::runtime_error);
 }
 
+// A prior implementation of DRAKE_THROW_UNLESS re-used the same assertion_error
+// subclass of std::runtime_error that DRAKE_DEMAND throws when running inside
+// pydrake. Given the overlapping implementations of DEMAND and THROW in our cc
+// file, we'll specifically guard against that behavior returning accidentally.
+GTEST_TEST(DrakeThrowTest, NotAssertionError) {
+  try {
+    DRAKE_THROW_UNLESS(false);
+    GTEST_FAIL();
+  } catch (const std::runtime_error& e) {
+    EXPECT_EQ(typeid(e), typeid(std::runtime_error));
+  }
+}
+
 // The test tests two things:
 //
 //   1. Regression guaranteeing that four value expressions are supported.

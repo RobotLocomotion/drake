@@ -18,7 +18,7 @@
         <sphere radius="0.25"/>
       </geometry>
       <material name="textured">
-        <texture filename="empty.png"/>
+        <texture filename="package://drake/multibody/parsing/test/urdf_parser_test/empty.png"/>
       </material>
       <drake:accepting_renderer name="renderer1"/>
     </visual>
@@ -27,7 +27,7 @@
         <sphere radius="0.25"/>
       </geometry>
       <material name="textured">
-        <texture filename="empty.png"/>
+        <texture filename="package://drake/multibody/parsing/test/urdf_parser_test/empty.png"/>
       </material>
       <drake:accepting_renderer name="renderer1"/>
       <drake:accepting_renderer name="renderer2"/>

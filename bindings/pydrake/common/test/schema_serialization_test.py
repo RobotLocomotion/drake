@@ -184,6 +184,20 @@ class TestTransformSerialization(BaseTest):
         assert_allclose(x.rotation.value.axis.max, [4, 5, 6])
         self._check_yaml_semantic_equality(yaml_dump_typed(x), data)
 
+    def test_merge_into_defaults(self):
+        # Like C++, a rotation whose tag matches the default's merges into it.
+        defaults = mut.Transform()
+        defaults.rotation = mut.Rotation.AngleAxis(
+            angle_deg=5.0, axis=[1.0, 0.0, 0.0]
+        )
+        x = yaml_load_typed(
+            schema=mut.Transform,
+            data="rotation: !AngleAxis { angle_deg: 10 }",
+            defaults=defaults,
+        )
+        self.assertEqual(x.rotation.value.angle_deg, 10)
+        assert_allclose(x.rotation.value.axis, [1.0, 0.0, 0.0])
+
 
 @dc.dataclass
 class HasUnchanged:

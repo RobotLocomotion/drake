@@ -70,6 +70,12 @@ ResolveUriResult ResolveUri(const DiagnosticPolicy& diagnostic,
     }
     // Strictly speaking a URI should not just be a bare filename, but we allow
     // this for backward compatibility and user convenience.
+    diagnostic.Warning(fmt::format(
+        "URI '{}' is a filename, not a URI. Accepting filenames (resolved "
+        "relative to the parsed file) is a Drake extension that other tools "
+        "may not support; consider using a 'package://' or 'file://' URI "
+        "instead.",
+        uri));
     const string& filename = uri;
     if (fs::path(filename).is_absolute()) {
       result = filename;

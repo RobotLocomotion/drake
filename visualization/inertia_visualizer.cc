@@ -21,8 +21,18 @@ using systems::Context;
 using systems::DiagramBuilder;
 
 template <typename T>
+InertiaVisualizer<T>::InertiaVisualizer()
+    : systems::LeafSystem<T>(systems::SystemTypeTag<InertiaVisualizer>{}) {
+  this->DeclareAbstractInputPort("plant_geometry_pose",
+                                 Value<FramePoseVector<T>>());
+  this->DeclareAbstractOutputPort("geometry_pose",
+                                  &InertiaVisualizer<T>::CalcFramePoseOutput);
+}
+
+template <typename T>
 InertiaVisualizer<T>::InertiaVisualizer(
-    const multibody::MultibodyPlant<T>& plant, SceneGraph<T>* scene_graph) {
+    const multibody::MultibodyPlant<T>& plant, SceneGraph<T>* scene_graph)
+    : InertiaVisualizer<T>() {
   DRAKE_THROW_UNLESS(scene_graph != nullptr);
   source_id_ = scene_graph->RegisterSource("inertia_visualizer");
 
@@ -48,7 +58,7 @@ InertiaVisualizer<T>::InertiaVisualizer(
     }
 
     // Add a Bcm geometry frame.
-    Item item;
+    internal::InertiaVisualizerItem item;
     item.body = i;
     item.Bo_frame = *Bo_frame;
     item.Bcm_frame = scene_graph->RegisterFrame(
@@ -83,17 +93,15 @@ InertiaVisualizer<T>::InertiaVisualizer(
   // Update the geometry information to reflect the initial inertia values
   // from the plant.
   UpdateItems(plant, *plant.CreateDefaultContext(), scene_graph);
-
-  this->DeclareAbstractInputPort("plant_geometry_pose",
-                                 Value<FramePoseVector<T>>());
-  this->DeclareAbstractOutputPort("geometry_pose",
-                                  &InertiaVisualizer<T>::CalcFramePoseOutput);
 }
 
 template <typename T>
 template <typename U>
 InertiaVisualizer<T>::InertiaVisualizer(const InertiaVisualizer<U>& other)
-    : source_id_{other.source_id_}, items_{other.items_} {}
+    : InertiaVisualizer<T>() {
+  source_id_ = other.source_id_;
+  items_ = other.items_;
+}
 
 template <typename T>
 const InertiaVisualizer<T>& InertiaVisualizer<T>::AddToBuilder(

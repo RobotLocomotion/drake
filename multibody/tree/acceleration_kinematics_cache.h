@@ -15,36 +15,28 @@ namespace drake {
 namespace multibody {
 namespace internal {
 
-// This class is one of the cache entries in the Context. It holds the
-// kinematics results of computations that depend not only on the generalized
-// positions and generalized velocities, but also on the time derivatives of
-// the generalized coordinates.
-// Acceleration kinematics results include:
-// - Spatial acceleration `A_WB` for each body B in the model as measured and
-//   expressed in the world frame W.
-// - Generalized accelerations `vdot` for the entire model.
-//
-// @tparam_default_scalar
+/* This class is one of the cache entries in the Context. It holds the
+kinematics results of computations that depend not only on the generalized
+positions q and velocities v of the system, but also on accelerations.
+
+- A_WB:   Spatial acceleration of mobod B in W for every Mobod. Frame B is
+          the same as frame L₀ of a mobod's active link.
+- A_WL:   Spatial acceleration of link L in W for every link. Indexed by
+          LinkOrdinal. Same as A_WB if L is the active link of mobod B.
+- vdot:   The system generalized accelerations, that is, the time derivative
+          dv/dt of the system generalized velocities v.
+
+@tparam_default_scalar */
 template <typename T>
 class AccelerationKinematicsCache {
  public:
   DRAKE_DEFAULT_COPY_AND_MOVE_AND_ASSIGN(AccelerationKinematicsCache);
 
   // Constructs an acceleration kinematics cache entry for the given
-  // SpanningForest.
-  // In Release builds specific entries are left uninitialized resulting in a
-  // zero cost operation. However in Debug builds those entries are set to NaN
-  // so that operations using this uninitialized cache entry fail fast, easing
-  // bug detection.
-  explicit AccelerationKinematicsCache(const internal::SpanningForest& forest) {
-    Allocate(forest);
-    DRAKE_ASSERT_VOID(InitializeToNaN());
-    // Sets defaults: drake::multibody::world_mobod_index() defines the unique
-    // index to the world body and is defined in multibody_tree_indexes.h.
-    // World's acceleration is always zero.
-    A_WB_pool_[world_mobod_index()].SetZero();
-    vdot_.setZero();
-  }
+  // SpanningForest. All quantities are initialized to NaN except for the
+  // accelerations of anchored Mobods and Links (World and everything welded to
+  // it, directly or indirectly), which are set to zero and never change.
+  explicit AccelerationKinematicsCache(const SpanningForest& forest);
 
   // For the body B associated with mobilized body `mobod_index`, returns A_WB,
   // body B's spatial acceleration in the world frame W.
@@ -78,6 +70,20 @@ class AccelerationKinematicsCache {
     return A_WB_pool_;
   }
 
+  // Returns A_WL, the spatial acceleration of link L in the world frame W,
+  // expressed in W (for point Lo, the link frame's origin). This is the same
+  // as A_WB if L is the active link of its mobod B.
+  const SpatialAcceleration<T>& get_A_WL(LinkOrdinal ordinal) const {
+    DRAKE_ASSERT(0 <= ordinal && ordinal < get_num_links());
+    return A_WL_pool_[ordinal];
+  }
+
+  // Sets A_WL for the link with the given ordinal.
+  void SetA_WL(LinkOrdinal ordinal, const SpatialAcceleration<T>& A_WL) {
+    DRAKE_DEMAND(0 <= ordinal && ordinal < get_num_links());
+    A_WL_pool_[ordinal] = A_WL;
+  }
+
   // Returns a constant reference to the generalized accelerations `vdot` for
   // the entire model.
   const VectorX<T>& get_vdot() const { return vdot_; }
@@ -85,35 +91,20 @@ class AccelerationKinematicsCache {
   // Mutable version of get_vdot().
   VectorX<T>& get_mutable_vdot() { return vdot_; }
 
+  // Sets every field to zero, including vdot.
+  void SetToZero();
+
  private:
-  // Pools store entries in the same order as the mobilized bodies (BodyNodes)
-  // in the multibody forest, i.e. in DFT (Depth-First Traversal) order.
-  // Therefore clients of this class will access entries by MobodIndex, see
-  // `get_A_WB()` for instance.
+  int get_num_mobods() const { return std::ssize(A_WB_pool_); }
+  int get_num_links() const { return std::ssize(A_WL_pool_); }
 
-  // Return the number of mobilized bodies in this multibody tree cache.
-  int get_num_mobods() const { return static_cast<int>(A_WB_pool_.size()); }
+  // Allocates resources for this acceleration kinematics cache. Initializes
+  // everything to NaN.
+  void Allocate(const SpanningForest& forest);
 
-  // Allocates resources for this acceleration kinematics cache.
-  void Allocate(const internal::SpanningForest& forest) {
-    const int num_mobods = forest.num_mobods();
-    A_WB_pool_.resize(num_mobods);
-    const int num_velocities = forest.num_velocities();
-    vdot_.resize(num_velocities);
-  }
-
-  // Initializes all pools to have NaN values to ease bug detection when entries
-  // are accidentally left uninitialized.
-  void InitializeToNaN() {
-    for (MobodIndex mobod_index(0); mobod_index < get_num_mobods();
-         ++mobod_index) {
-      A_WB_pool_[mobod_index].SetNaN();
-    }
-  }
-
-  // Number of body nodes in the corresponding MultibodyTree.
   std::vector<SpatialAcceleration<T>> A_WB_pool_;  // Indexed by MobodIndex.
-  VectorX<T> vdot_;
+  std::vector<SpatialAcceleration<T>> A_WL_pool_;  // Indexed by LinkOrdinal.
+  VectorX<T> vdot_;                                // 0..nv-1
 };
 
 }  // namespace internal

@@ -360,6 +360,34 @@ GTEST_TEST(ProcessModelDirectivesTest, CollisionFilterGroupSmokeTest) {
   EXPECT_EQ(parser->GetCollisionFilterGroups(), expected_report);
 }
 
+// A group's own model_namespace combines with the namespace of the
+// add_directives that includes it. Flattening gives the same result.
+GTEST_TEST(ProcessModelDirectivesTest, CollisionFilterGroupNamespaceInInclude) {
+  PackageMap package_map;
+  add_test_package(&package_map);
+  const ModelDirectives directives = LoadModelDirectives(FindResourceOrThrow(
+      std::string(kTestDir) + "/include_flattened_group_namespace.dmd.yaml"));
+  ModelDirectives flat_directives;
+  FlattenModelDirectives(directives, package_map, &flat_directives);
+  const ModelDirectives& flattened = flat_directives;
+
+  CollisionFilterGroups expected_report;
+  expected_report.AddGroup("outer::inner::scoped::inner_group",
+                           {"outer::inner::scoped::base"});
+  expected_report.AddGroup("outer::inner::scoped::composite_group",
+                           {"outer::inner::scoped::base"});
+  expected_report.AddExclusionPair({"outer::inner::scoped::composite_group",
+                                    "outer::inner::scoped::inner_group"});
+
+  for (const ModelDirectives* d : {&directives, &flattened}) {
+    MultibodyPlant<double> plant(0.0);
+    geometry::SceneGraph<double> scene_graph;
+    std::unique_ptr<Parser> parser = make_parser(&plant, &scene_graph);
+    ProcessModelDirectives(*d, parser.get());
+    EXPECT_EQ(parser->GetCollisionFilterGroups(), expected_report);
+  }
+}
+
 // Test collision filter groups in ModelDirectives.
 GTEST_TEST(ProcessModelDirectivesTest, CollisionFilterGroupNoSceneGraph) {
   ModelDirectives directives = LoadModelDirectives(FindResourceOrThrow(
@@ -646,6 +674,45 @@ GTEST_TEST(ProcessModelDirectivesTest, FlattenCollisionGroups) {
   // should work because the test dmd.yaml file contains collision filter
   // groups that reference one another by scoped name.  For testing against
   // collision filtering, see CollisionFilterGroupSmokeTest.
+}
+
+GTEST_TEST(ProcessModelDirectivesTest, FlattenFreeBodyPose) {
+  // A table in the outer scope would silently give the part the wrong pose
+  // if flattening left the reference to the inner table unqualified.
+  const ModelDirectives directives = LoadModelDirectivesFromString(R"(
+directives:
+  - add_model:
+      name: table
+      file: package://process_model_directives_test/simple_model.sdf
+      default_free_body_pose:
+        base:
+          translation: [5, 0, 0]
+  - add_model_instance:
+      name: cell
+  - add_directives:
+      file: package://process_model_directives_test/scoped_free_body_pose.dmd.yaml
+      model_namespace: cell
+)");
+  MultibodyPlant<double> plant(0.0);
+  auto parser = make_parser(&plant);
+  ModelDirectives flat;
+  FlattenModelDirectives(directives, parser->package_map(), &flat);
+  ProcessModelDirectives(flat, parser.get());
+  plant.Finalize();
+  const auto context = plant.CreateDefaultContext();
+  const auto& part =
+      plant.GetBodyByName("base", plant.GetModelInstanceByName("cell::part"));
+  const auto& X_WP = plant.EvalBodyPoseInWorld(*context, part);
+  EXPECT_TRUE(CompareMatrices(
+      X_WP.GetAsMatrix34(),
+      RigidTransformd(Vector3d(2.25, 0.0, 0.0)).GetAsMatrix34(), 1e-14));
+  // A pose without a base_frame stays relative to the world.
+  const auto& untethered_part = plant.GetBodyByName(
+      "base", plant.GetModelInstanceByName("cell::untethered_part"));
+  const auto& X_WU = plant.EvalBodyPoseInWorld(*context, untethered_part);
+  EXPECT_TRUE(CompareMatrices(
+      X_WU.GetAsMatrix34(),
+      RigidTransformd(Vector3d(4.0, 0.0, 0.0)).GetAsMatrix34(), 1e-14));
 }
 
 GTEST_TEST(ProcessModelDirectivesTest, FlattenWithWorld) {

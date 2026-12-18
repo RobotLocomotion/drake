@@ -18,7 +18,7 @@ class TestAnalysisYamlTag(unittest.TestCase):
         # even if pydrake.multibody.cenic is never imported.
         self.assertNotIn("pydrake.multibody.cenic", sys.modules)
         config = yaml_load_typed(
-            schema=SimulatorConfig,
+            defaults=SimulatorConfig(),
             data="""
 integration_scheme: cenic
 integrator_params: !CenicIntegratorParameters

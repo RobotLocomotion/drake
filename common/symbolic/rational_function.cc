@@ -51,24 +51,24 @@ void RationalFunction::CheckIndeterminates() const {
   const Variables vars2{intersect(numerator_.decision_variables(),
                                   denominator_.indeterminates())};
   if (!vars1.empty() || !vars2.empty()) {
-    std::string err_msg{
+    std::string err_message{
         fmt::format("RationalFunction {} is invalid.\n", *this)};
     if (!vars1.empty()) {
-      err_msg.append(fmt::format(
+      err_message.append(fmt::format(
           "The following variable(s) are used as indeterminates in the "
           "numerator and decision variables in the denominator at the same "
           "time:\n{}.\n",
           vars1));
     }
     if (!vars2.empty()) {
-      err_msg.append(
+      err_message.append(
           fmt::format("The following variable(s) "
                       "are used as decision variables in the numerator and "
                       "indeterminates variables in the denominator at the same "
                       "time:\n{}.\n",
                       vars2));
     }
-    throw std::logic_error(err_msg);
+    throw std::logic_error(err_message);
   }
 }
 

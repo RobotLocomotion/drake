@@ -757,7 +757,9 @@ tag_drake_member in XML model formats.)""";
             const char* doc =
 R"""(Optional model namespace. Allows ``name`` to be reused between models
 and lets you use the scoped name in
-``ignored_collision_filter_groups``.)""";
+``ignored_collision_filter_groups``. When this group is included by an
+``add_directives`` directive, this namespace is relative to that
+directive's AddDirectives∷model_namespace, not absolute.)""";
           } model_namespace;
           // Symbol: drake::multibody::parsing::AddCollisionFilterGroup::name
           struct /* name */ {
@@ -804,10 +806,13 @@ R"""(The ``package://`` URI of the file to add.)""";
             const char* doc =
 R"""(Namespaces base model instance for processing directive files. Affects
 scoping (i.e. the following members): - AddModel∷name -
-AddModelInstance∷name - AddFrame∷name - AddWeld∷parent - AddWeld∷child
-- AddFrame∷X_PF∷base_frame - AddCollisionFilterGroup∷name -
+AddModel∷default_free_body_pose[*].base_frame - AddModelInstance∷name
+- AddFrame∷name - AddWeld∷parent - AddWeld∷child -
+AddFrame∷X_PF∷base_frame - AddCollisionFilterGroup∷name -
+AddCollisionFilterGroup∷model_namespace -
 AddCollisionFilterGroup∷members -
-AddCollisionFilterGroup∷ignored_colllision_filter_groups -
+AddCollisionFilterGroup∷member_groups -
+AddCollisionFilterGroup∷ignored_collision_filter_groups -
 AddDirectives∷model_namespace See ``README.md`` for example references
 and namespacing.)""";
           } model_namespace;
@@ -889,7 +894,9 @@ However, the schema∷Transform associated with that named body/frame
 can define a ``base_frame`` referring to any frame that has been added
 prior to or including this declaration. The named frame must *always*
 be a scoped name, even if its part of the model added by this
-directive.
+directive. Within a file included by an AddDirectives with a
+model_namespace, a non-world ``base_frame`` is relative to that
+namespace.
 
 Warning:
     there are two important implications for the named frame if the

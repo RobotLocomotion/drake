@@ -59,7 +59,14 @@ class SapDriverTest {
 struct TestConfig {
   // This is a gtest test suffix; no underscores or spaces.
   std::string description;
+  // If true, body A is the world body itself (rather than a body welded to
+  // it) and bodyA_anchored is ignored.
+  bool bodyA_is_world{};
   bool bodyA_anchored{};
+  // If true, body B is the world body itself (rather than a body welded to
+  // it) and bodyB_anchored is ignored.
+  bool bodyB_is_world{};
+  bool bodyB_anchored{};
 };
 
 // This provides the suffix for each test parameter: the test config
@@ -75,10 +82,9 @@ constexpr double theta = 0.01 * M_PI;
 // weld constraint connecting point P on body A and point Q on body B.
 class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
  public:
-  // Makes the model described in the fixture's documentation.
-  // @param[in] anchor_bodyA If true, body A will be anchored to the world.
-  // Otherwise body A has 6 DOFs as body B does.
-  void MakeModel(bool anchor_bodyA) {
+  // Makes the model described in the fixture's documentation, configured as
+  // described by `config`.
+  void MakeModel(const TestConfig& config) {
     plant_.set_discrete_contact_approximation(
         DiscreteContactApproximation::kSap);
 
@@ -89,10 +95,21 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
     const SpatialInertia<double> M_BBcm =
         SpatialInertia<double>::SolidSphereWithMass(mass, radius);
 
-    bodyA_ = &plant_.AddRigidBody("A", M_BBcm);
-    bodyB_ = &plant_.AddRigidBody("B", M_BBcm);
-    if (anchor_bodyA) {
-      plant_.WeldFrames(plant_.world_frame(), bodyA_->body_frame());
+    if (config.bodyA_is_world) {
+      bodyA_ = &plant_.world_body();
+    } else {
+      bodyA_ = &plant_.AddRigidBody("A", M_BBcm);
+      if (config.bodyA_anchored) {
+        plant_.WeldFrames(plant_.world_frame(), bodyA_->body_frame());
+      }
+    }
+    if (config.bodyB_is_world) {
+      bodyB_ = &plant_.world_body();
+    } else {
+      bodyB_ = &plant_.AddRigidBody("B", M_BBcm);
+      if (config.bodyB_anchored) {
+        plant_.WeldFrames(plant_.world_frame(), bodyB_->body_frame());
+      }
     }
 
     plant_.AddWeldConstraint(*bodyA_, X_AP_, *bodyB_, X_BQ_);
@@ -137,22 +154,35 @@ class TwoBodiesTest : public ::testing::TestWithParam<TestConfig> {
 TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   const TestConfig& config = GetParam();
 
-  MakeModel(config.bodyA_anchored);
+  MakeModel(config);
 
-  const int expected_num_velocities = config.bodyA_anchored ? 6 : 12;
-  EXPECT_EQ(plant_.num_velocities(), expected_num_velocities);
+  // Body A has no DOFs if it is anchored to the world or is the world.
+  const bool bodyA_has_dofs = !config.bodyA_is_world && !config.bodyA_anchored;
+  const bool bodyB_has_dofs = !config.bodyB_is_world && !config.bodyB_anchored;
+  EXPECT_EQ(plant_.num_velocities(), 6 * (bodyA_has_dofs + bodyB_has_dofs));
+
+  // A constraint between two bodies that are World or welded to it is
+  // rejected (in either order).
+  if (!bodyA_has_dofs && !bodyB_has_dofs) {
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        SapDriverTest::EvalContactProblemCache(sap_driver(), *context_),
+        ".*both are welded to the world.*");
+    return;
+  }
 
   // Place Bo at known offset from Ao; this does *not* satisfy the
   // constraint. We'll observe a non-zero value when evaluating the constraint
   // function.
   // Moreover, rotate both bodies A and B an arbitrary non-identity amount.
-  if (!config.bodyA_anchored) {
+  if (bodyA_has_dofs) {
     plant_.SetFloatingBaseBodyPoseInWorldFrame(
         context_.get(), *bodyA_,
         RigidTransformd(kRotationOffset_, Vector3d::Zero()));
   }
-  plant_.SetFloatingBaseBodyPoseInWorldFrame(
-      context_.get(), *bodyB_, RigidTransformd(kRotationOffset_, kOffset_));
+  if (bodyB_has_dofs) {
+    plant_.SetFloatingBaseBodyPoseInWorldFrame(
+        context_.get(), *bodyB_, RigidTransformd(kRotationOffset_, kOffset_));
+  }
   const ContactProblemCache<double>& problem_cache =
       SapDriverTest::EvalContactProblemCache(sap_driver(), *context_);
   const SapContactProblem<double>& problem = *problem_cache.sap_problem;
@@ -167,11 +197,15 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
   // Verify it is a SapWeldConstraint as expected.
   ASSERT_NE(constraint, nullptr);
 
-  // One clique if body A is anchored, two if not.
-  const int expected_num_cliques = config.bodyA_anchored ? 1 : 2;
+  // One clique if either body has no DOFs, two otherwise.
+  const int expected_num_cliques = bodyA_has_dofs && bodyB_has_dofs ? 2 : 1;
   EXPECT_EQ(constraint->num_cliques(), expected_num_cliques);
   if (expected_num_cliques == 1) {
-    EXPECT_EQ(constraint->first_clique(), 1);  // i.e., bodyB's tree
+    // The tree of the body with DOFs. Trees are numbered in the order their
+    // bodies were added (A, then B). An anchored body forms a tree with no
+    // DOFs, while the world body is in no tree.
+    EXPECT_EQ(constraint->first_clique(),
+              bodyB_has_dofs && !config.bodyA_is_world ? 1 : 0);
     EXPECT_THROW(constraint->second_clique(), std::exception);
   } else {
     EXPECT_EQ(constraint->first_clique(), 0);
@@ -249,11 +283,14 @@ TEST_P(TwoBodiesTest, ConfirmConstraintProperties) {
                      -p_BBm_W(1),  p_BBm_W(0),           0).finished();
   // clang-format on
   if (expected_num_cliques == 1) {
+    // The single clique is body B's tree if B has DOFs, otherwise body A's.
     const MatrixXd& J = constraint->first_clique_jacobian().MakeDenseMatrix();
     // clang-format off
-      const MatrixXd J_expected =
+      const MatrixXd J_expected = bodyB_has_dofs ?
         (MatrixXd(6, 6) <<         I3, Matrix3d::Zero(),
-                            -p_BBm_Wx,               I3).finished();
+                            -p_BBm_Wx,               I3).finished() :
+        -(MatrixXd(6, 6) <<        I3, Matrix3d::Zero(),
+                            -p_AAm_Wx,               I3).finished();
     // clang-format on
     EXPECT_TRUE(
         CompareMatrices(J, J_expected, 8 * kEps, MatrixCompareType::relative));
@@ -282,6 +319,14 @@ std::vector<TestConfig> MakeTestCases() {
   return std::vector<TestConfig>{
       {.description = "SingleClique", .bodyA_anchored = true},
       {.description = "TwoCliques", .bodyA_anchored = false},
+      {.description = "WorldBodyA", .bodyA_is_world = true},
+      {.description = "WorldBodyB", .bodyB_is_world = true},
+      {.description = "WorldAndAnchoredBody",
+       .bodyA_is_world = true,
+       .bodyB_anchored = true},
+      {.description = "AnchoredBodyAndWorld",
+       .bodyA_anchored = true,
+       .bodyB_is_world = true},
   };
 }
 

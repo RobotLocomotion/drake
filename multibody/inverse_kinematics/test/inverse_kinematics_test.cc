@@ -330,6 +330,29 @@ TEST_F(TwoFreeBodiesTest, OrientationConstraint) {
   EXPECT_LE(angle, angle_bound + 1E-6);
 }
 
+TEST_F(TwoFreeBodiesTest, OrientationVectorConstraint) {
+  const double angle_tolerance = 0.01;
+
+  const math::RotationMatrix<double> R_AbarA(Eigen::AngleAxisd(
+      0.1 * M_PI, Eigen::Vector3d(0.2, 0.4, 1.2).normalized()));
+  const math::RotationMatrix<double> R_BbarB(Eigen::AngleAxisd(
+      0.2 * M_PI, Eigen::Vector3d(1.2, 2.1, -0.2).normalized()));
+
+  ik_.AddOrientationVectorConstraint(body1_frame_, R_AbarA, body2_frame_,
+                                     R_BbarB, angle_tolerance);
+
+  const auto result = Solve(ik_.prog());
+  EXPECT_TRUE(result.is_success());
+  RetrieveSolution(result);
+  const math::RotationMatrix<double> R_AbarBbar(
+      body1_quaternion_sol_.inverse() * body2_quaternion_sol_);
+  const math::RotationMatrix<double> R_AB =
+      R_AbarA.transpose() * R_AbarBbar * R_BbarB;
+  const Eigen::AngleAxisd angle_axis = R_AB.ToAngleAxis();
+  const Eigen::Vector3d a_AB = angle_axis.angle() * angle_axis.axis();
+  EXPECT_LE(a_AB.cwiseAbs().maxCoeff(), angle_tolerance + 1E-6);
+}
+
 TEST_F(TwoFreeBodiesTest, OrientationCost) {
   const math::RotationMatrix<double> R_AbarA(
       math::RollPitchYaw<double>(1, 2, 3));

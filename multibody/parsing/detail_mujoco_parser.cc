@@ -668,30 +668,46 @@ class MujocoParser {
   };
 
   SpatialInertia<double> ParseInertial(XMLElement* node) {
-    // We use F to denote the "inertial frame" in the MujoCo documentation.  B
-    // is the body frame.
+    // Parse the pose first, so that its errors are reported even when the mass
+    // is missing.
     RigidTransformd X_BF = ParseTransform(node);
+
     double mass;
     if (!ParseScalarAttribute(node, "mass", &mass)) {
       Error(*node, "The inertial tag must include the mass attribute.");
       return SpatialInertia<double>::NaN();
     }
 
-    // We interpret the MuJoCo XML documentation as saying that if a
-    // diaginertia is provided, it is I_BFo_F.  If a full inertia is provided,
-    // then it must be I_BFo_B (since the inertia is always diagonal in F).
-    RotationalInertia<double> I_BFo_B;
+    // For body B MuJoCo defines a body-fixed inertia frame F with Fo ≜ Bcm
+    // (Bcm is not necessarily coincident with Bo).
+    // MuJoCo provides two specifications for Body B's inertia tensor:
+    //
+    //   1. "diaginertia": the principal moments about Fo and expressed in frame
+    //      F in conjunction with X_BF. Effectively, I_BFo_F.
+    //   2. "fullinertia": Moments *and* products of inertia about Fo expressed
+    //      in F, with R_BF ≜ I. Effectively, I_BFo_B.
+    //
+    // This function simply maps the XML elements to the components of the
+    // inertia tensor I_BFo_F for ParseSpatialInertia() to do the actual work.
+    // (The potentially invalid inertia is validated there, which reports
+    // problems through the diagnostic policy.)
+
+    // The inertia values, about Fo and expressed in F. These are plain numbers
+    // and not yet a SpatialInertia, which ParseSpatialInertia() will build.
+    InertiaInputs inertia_BF_F;
 
     Vector3d diag;
     if (ParseVectorAttribute(node, "diaginertia", &diag)) {
-      I_BFo_B = RotationalInertia<double>(diag[0], diag[1], diag[2])
-                    .ReExpress(X_BF.rotation());
+      inertia_BF_F = {diag[0], diag[1], diag[2], 0.0, 0.0, 0.0};
     } else {
       // fullinertia is required if diaginertia is not specified.
       Vector6d full;
       if (ParseVectorAttribute(node, "fullinertia", &full)) {
-        I_BFo_B = RotationalInertia<double>(full[0], full[1], full[2], full[3],
-                                            full[4], full[5]);
+        inertia_BF_F = {full[0], full[1], full[2], full[3], full[4], full[5]};
+        // MuJoCo would throw if R_BF ≠ I. We simply clear the orientation,
+        // treating it as if it were I. This is not the only instance where
+        // Drake accepts an MJCF file that MuJoCo would reject.
+        X_BF = RigidTransformd(X_BF.translation());
       } else {
         Error(*node,
               "The inertial tag must include either the diaginertia or "
@@ -700,10 +716,8 @@ class MujocoParser {
       }
     }
 
-    SpatialInertia<double> M_BBo_B =
-        SpatialInertia<double>::MakeFromCentralInertia(mass, X_BF.translation(),
-                                                       I_BFo_B);
-    return M_BBo_B;
+    return ParseSpatialInertia(diagnostic_.MakePolicyForNode(node), X_BF, mass,
+                               inertia_BF_F);
   }
 
   struct MujocoGeometry {

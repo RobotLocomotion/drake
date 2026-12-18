@@ -3,6 +3,7 @@
 /* clang-format on */
 
 #include <algorithm>
+#include <cfenv>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -168,6 +169,19 @@ class SymbolicExpressionTest : public ::testing::Test {
 
 TEST_F(SymbolicExpressionTest, Dummy) {
   EXPECT_TRUE(is_nan(dummy_value<Expression>::get()));
+}
+
+// NumPy reports a raised floating-point "invalid" flag as a RuntimeWarning, so
+// symbolic arithmetic must leave the (sticky) flag clear.
+TEST_F(SymbolicExpressionTest, ArithmeticDoesNotRaiseFloatingPointInvalid) {
+  std::feclearexcept(FE_ALL_EXCEPT);
+  Expression result = x_ + 1.0;
+  result = result * y_;
+  result = result - x_;
+  result = result / y_;
+  result += z_;
+  result *= 2.0;
+  EXPECT_EQ(std::fetestexcept(FE_INVALID), 0);
 }
 
 TEST_F(SymbolicExpressionTest, AssignCopyFromConstant) {

@@ -12,8 +12,8 @@ _DEFINES = [
     "'NLOHMANN_JSON_NAMESPACE_BEGIN=namespace nlohmann { inline namespace drake_vendor __attribute__((visibility(\"hidden\"))) {'",
 ]
 
-# N.B. Unlike most of our externals, using cc_static_hidden_library is not
-# necessary here because the nlohmann_json library (1) is header-only, and
+# N.B. Unlike most of our externals, using cc_transitioned_external_library is
+# not necessary here because the nlohmann_json library (1) is header-only, and
 # (2) doesn't `deps = ...` on any other Bazel modules.
 
 cc_library(

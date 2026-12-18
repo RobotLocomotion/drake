@@ -52,6 +52,12 @@ AddModel ApplyDirectiveNamespace(const AddModel& orig,
   if (model_namespace.empty()) return orig;
   AddModel result = orig;
   result.name = DmdScopedNameJoin(model_namespace, orig.name).to_string();
+  for (auto& [child_name, pose] : result.default_free_body_pose) {
+    if (pose.base_frame) {
+      pose.base_frame =
+          DmdScopedNameJoin(model_namespace, *pose.base_frame).to_string();
+    }
+  }
   return result;
 }
 
@@ -108,6 +114,7 @@ AddCollisionFilterGroup ApplyDirectiveNamespace(
   }
   // These will also have the `.model_namespace` applied.
   result.members = orig.members;
+  result.member_groups = orig.member_groups;
   result.ignored_collision_filter_groups = orig.ignored_collision_filter_groups;
   return result;
 }

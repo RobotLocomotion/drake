@@ -10,6 +10,17 @@
 
 namespace drake {
 namespace visualization {
+namespace internal {
+/* Each piece of visualization geometry has an item to track its associated
+indices and BoBcm transform. */
+struct InertiaVisualizerItem {
+  multibody::BodyIndex body;
+  geometry::FrameId Bo_frame;
+  geometry::FrameId Bcm_frame;
+  geometry::GeometryId geometry;
+  math::RigidTransform<double> X_BBcm;
+};
+}  // namespace internal
 
 /** InertiaVisualizer provides illustration geometry to reflect the equivalent
 inertia of all bodies in a MultibodyPlant that are not welded to the world.
@@ -63,15 +74,8 @@ class InertiaVisualizer final : public systems::LeafSystem<T> {
   template <typename>
   friend class InertiaVisualizer;
 
-  /* Each piece of visualization geometry has an Item to track its associated
-  indices and BoBcm transform. */
-  struct Item {
-    multibody::BodyIndex body;
-    geometry::FrameId Bo_frame;
-    geometry::FrameId Bcm_frame;
-    geometry::GeometryId geometry;
-    math::RigidTransform<double> X_BBcm;
-  };
+  /* Base constructor shared by both public overloads. */
+  InertiaVisualizer();
 
   /* Updates `this->items_` to match the inertia values in the given context. */
   void UpdateItems(const multibody::MultibodyPlant<T>& plant,
@@ -83,7 +87,7 @@ class InertiaVisualizer final : public systems::LeafSystem<T> {
                            geometry::FramePoseVector<T>* poses) const;
 
   geometry::SourceId source_id_;
-  std::vector<Item> items_;
+  std::vector<internal::InertiaVisualizerItem> items_;
 };
 
 namespace internal {

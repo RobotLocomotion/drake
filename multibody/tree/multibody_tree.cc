@@ -854,8 +854,6 @@ void MultibodyTree<T>::CreateJointImplementations() {
 
     AddMobilizer(std::move(owned_mobilizer));  // ownership->tree
     DRAKE_DEMAND(mobilizer->index() == mobod.index());
-    // Record the joint to mobilizer map.
-    joint_to_mobilizer_[joint_index] = mobilizer->index();
   }
 }
 
@@ -2058,17 +2056,17 @@ void MultibodyTree<T>::CalcDynamicBiasForces(
 }
 
 template <typename T>
-void MultibodyTree<T>::CalcSpatialAccelerationsFromVdot(
+void MultibodyTree<T>::CalcMobodSpatialAccelerationsFromVdot(
     const systems::Context<T>& context, const PositionKinematicsCache<T>&,
     const VelocityKinematicsCache<T>&, const VectorX<T>& known_vdot,
     std::vector<SpatialAcceleration<T>>* A_WB_array) const {
   const bool ignore_velocities = false;
-  CalcSpatialAccelerationsFromVdot(context, known_vdot, ignore_velocities,
-                                   &*A_WB_array);
+  CalcMobodSpatialAccelerationsFromVdot(context, known_vdot, ignore_velocities,
+                                        &*A_WB_array);
 }
 
 template <typename T>
-void MultibodyTree<T>::CalcSpatialAccelerationsFromVdot(
+void MultibodyTree<T>::CalcMobodSpatialAccelerationsFromVdot(
     const systems::Context<T>& context, const VectorX<T>& known_vdot,
     bool ignore_velocities,
     std::vector<SpatialAcceleration<T>>* A_WB_array) const {
@@ -2111,9 +2109,36 @@ void MultibodyTree<T>::CalcAccelerationKinematicsCache(
   DRAKE_DEMAND(ac != nullptr);
   DRAKE_DEMAND(known_vdot.size() == forest().num_velocities());
 
-  std::vector<SpatialAcceleration<T>>& A_WB_array = ac->get_mutable_A_WB_pool();
+  // known_vdot may already be the vdot in `ac`; then there's nothing to copy.
+  if (&known_vdot != &ac->get_vdot()) ac->get_mutable_vdot() = known_vdot;
+  CalcMobodSpatialAccelerationsFromVdot(context, pc, vc, known_vdot,
+                                        &ac->get_mutable_A_WB_pool());
+  CalcLinkSpatialAccelerations(pc, vc, ac);
+}
 
-  CalcSpatialAccelerationsFromVdot(context, pc, vc, known_vdot, &A_WB_array);
+template <typename T>
+void MultibodyTree<T>::CalcLinkSpatialAccelerations(
+    const PositionKinematicsCache<T>& pc, const VelocityKinematicsCache<T>& vc,
+    AccelerationKinematicsCache<T>* ac) const {
+  DRAKE_DEMAND(ac != nullptr);
+
+  for (MobodIndex mobod_index{1}; mobod_index < num_mobods(); ++mobod_index) {
+    const SpanningForest::Mobod& mobod_B = forest().mobods(mobod_index);
+    // Anchored Mobods (World and everything welded to it) and their Links have
+    // zero accelerations, set when the cache was constructed.
+    if (mobod_B.is_anchored()) continue;
+    const std::vector<LinkOrdinal>& followers =
+        mobod_B.follower_link_ordinals();
+    const SpatialAcceleration<T>& A_WB = ac->get_A_WB(mobod_index);
+    // The active link L₀ is always the first follower and L₀=B.
+    ac->SetA_WL(followers[0], A_WB);
+    const Vector3<T>& w_WB_W = vc.get_V_WB(mobod_index).rotational();
+    for (size_t i = 1; i < followers.size(); ++i) {
+      const LinkOrdinal link_ordinal = followers[i];
+      const Vector3<T>& p_BoLo_W = pc.get_p_BoLo_W(link_ordinal);
+      ac->SetA_WL(link_ordinal, A_WB.Shift(p_BoLo_W, w_WB_W));  // 33 flops
+    }
+  }
 }
 
 template <typename T>
@@ -2169,8 +2194,8 @@ void MultibodyTree<T>::CalcInverseDynamics(
 
   // Compute body spatial accelerations given the generalized accelerations are
   // known.
-  CalcSpatialAccelerationsFromVdot(context, known_vdot, ignore_velocities,
-                                   &*A_WB_array);
+  CalcMobodSpatialAccelerationsFromVdot(context, known_vdot, ignore_velocities,
+                                        &*A_WB_array);
 
   const FrameBodyPoseCache<T>& frame_body_pose_cache =
       EvalFrameBodyPoses(context);
@@ -3201,7 +3226,7 @@ MultibodyTree<T>::EvalLinkSpatialAccelerationInWorld(
     const systems::Context<T>& context, const Link<T>& link_L) const {
   DRAKE_MBT_THROW_IF_NOT_FINALIZED();
   link_L.HasThisParentTreeOrThrow(this);
-  return EvalAccelerationKinematics(context).get_A_WB(link_L.mobod_index());
+  return EvalAccelerationKinematics(context).get_A_WL(link_L.ordinal());
 }
 
 template <typename T>
@@ -3269,14 +3294,11 @@ void MultibodyTree<T>::CalcAcrossNodeJacobianWrtVExpressedInWorld(
 template <typename T>
 void MultibodyTree<T>::CalcAllBodyBiasSpatialAccelerationsInWorld(
     const systems::Context<T>& context, JacobianWrtVariable with_respect_to,
-    std::vector<SpatialAcceleration<T>>* AsBias_WB_all) const {
+    AccelerationKinematicsCache<T>* AsBias_all) const {
   // TODO(mitiguy) Allow with_respect_to be JacobianWrtVariable::kQDot.
   // TODO(mitiguy) Per issue #13560, cache bias acceleration computation.
   DRAKE_THROW_UNLESS(with_respect_to == JacobianWrtVariable::kV);
-
-  // Ensure AsBias_WB_all is a not nullptr and is properly sized.
-  DRAKE_THROW_UNLESS(AsBias_WB_all != nullptr);
-  DRAKE_THROW_UNLESS(static_cast<int>(AsBias_WB_all->size()) == num_links());
+  DRAKE_THROW_UNLESS(AsBias_all != nullptr);
 
   // To calculate a generic body A's spatial acceleration bias in world W,
   // note that body A's spatial velocity in world W is
@@ -3290,10 +3312,10 @@ void MultibodyTree<T>::CalcAllBodyBiasSpatialAccelerationsInWorld(
   // One way to calculate A𝑠Bias_WA is to evaluate A_WA with 𝑠̇ = 0.  Hence,
   // set 𝑠̇ = 0 to calculate all bodies' spatial acceleration biases in world
   // W.
-  const PositionKinematicsCache<T>& pc = EvalPositionKinematics(context);
-  const VelocityKinematicsCache<T>& vc = EvalVelocityKinematics(context);
-  const VectorX<T> vdot = VectorX<T>::Zero(num_velocities());
-  CalcSpatialAccelerationsFromVdot(context, pc, vc, vdot, AsBias_WB_all);
+  AsBias_all->get_mutable_vdot().setZero();
+  CalcAccelerationKinematicsCache(context, EvalPositionKinematics(context),
+                                  EvalVelocityKinematics(context),
+                                  AsBias_all->get_vdot(), AsBias_all);
 }
 
 template <typename T>
@@ -3308,21 +3330,21 @@ SpatialAcceleration<T> MultibodyTree<T>::CalcBiasSpatialAcceleration(
   // W.
   // TODO(Mitiguy) Inefficient use of heap. Per issue #13560, implement
   // caching.
-  std::vector<SpatialAcceleration<T>> AsBias_WB_all(num_links());
+  AccelerationKinematicsCache<T> AsBias_all(forest());
   CalcAllBodyBiasSpatialAccelerationsInWorld(context, with_respect_to,
-                                             &AsBias_WB_all);
+                                             &AsBias_all);
 
   // Frame_B is regarded as fixed/welded to a body, herein named body_B.
-  // Extract body_B's spatial acceleration bias in W from AsBias_WB_all.
+  // Extract body_B's spatial acceleration bias in W from AsBias_all.
   const RigidBody<T>& body_B = frame_B.body();
-  const SpatialAcceleration<T> AsBias_WBodyB_W =
-      AsBias_WB_all[body_B.mobod_index()];
+  const SpatialAcceleration<T>& AsBias_WBodyB_W =
+      AsBias_all.get_A_WL(body_B.ordinal());
 
   // Frame_A is regarded as fixed/welded to a body herein named body_A.
-  // Extract body_A's spatial acceleration bias in W from AsBias_WB_all.
+  // Extract body_A's spatial acceleration bias in W from AsBias_all.
   const RigidBody<T>& body_A = frame_A.body();
-  const SpatialAcceleration<T> AsBias_WBodyA_W =
-      AsBias_WB_all[body_A.mobod_index()];
+  const SpatialAcceleration<T>& AsBias_WBodyA_W =
+      AsBias_all.get_A_WL(body_A.ordinal());
 
   // Calculate Bp's spatial acceleration bias in body_A, expressed in frame_E.
   return CalcSpatialAccelerationHelper(context, frame_B, p_BoBp_B, body_A,
@@ -3386,8 +3408,8 @@ SpatialAcceleration<T> MultibodyTree<T>::CalcSpatialAccelerationHelper(
   // Shift spatial acceleration from body_B's origin to point Fp of frame_F.
   const PositionKinematicsCache<T>& pc = EvalPositionKinematics(context);
   const VelocityKinematicsCache<T>& vc = EvalVelocityKinematics(context);
-  const SpatialAcceleration<T> A_WFp_W =
-      ShiftSpatialAccelerationInWorld(frame_F, p_FoFp_F, A_WB_W, pc, vc);
+  const SpatialAcceleration<T> A_WFp_W = ShiftSpatialAccelerationInWorld(
+      context, frame_F, p_FoFp_F, A_WB_W, pc, vc);
 
   // Calculations are simpler if body_A (the "measured-in" frame) is the world
   // frame W.  Otherwise, extra calculations are needed.
@@ -3410,8 +3432,8 @@ SpatialAcceleration<T> MultibodyTree<T>::CalcSpatialAccelerationHelper(
     // Reminder: p_AoAp is an "instantaneous" position vector, so
     // differentation of p_AoAp or a_WAp may produce a result different than
     // you might expect.
-    const SpatialAcceleration<T> A_WAp_W =
-        ShiftSpatialAccelerationInWorld(frame_A, p_AoAp_A, A_WA_W, pc, vc);
+    const SpatialAcceleration<T> A_WAp_W = ShiftSpatialAccelerationInWorld(
+        context, frame_A, p_AoAp_A, A_WA_W, pc, vc);
 
     // Implement part of the formula from equations (5) and (6) above.
     // TODO(Mitiguy) Investigate whether it is more accurate and/or efficient
@@ -3464,7 +3486,8 @@ SpatialAcceleration<T> MultibodyTree<T>::CalcSpatialAccelerationHelper(
 
 template <typename T>
 SpatialAcceleration<T> MultibodyTree<T>::ShiftSpatialAccelerationInWorld(
-    const Frame<T>& frame_B, const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
+    const systems::Context<T>& context, const Frame<T>& frame_B,
+    const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
     const SpatialAcceleration<T>& A_WA_W, const PositionKinematicsCache<T>& pc,
     const VelocityKinematicsCache<T>& vc) const {
   // frame_B is fixed/welded to body_A.
@@ -3476,17 +3499,17 @@ SpatialAcceleration<T> MultibodyTree<T>::ShiftSpatialAccelerationInWorld(
     p_AoBp_A = p_BoBp_B;
   } else {
     // Form the position from Ao (body_A's origin) to Bp, expressed in body_A.
-    const RigidTransform<T> X_AB = frame_B.GetFixedPoseInBodyFrame();
+    const RigidTransform<T>& X_AB = frame_B.EvalPoseInBodyFrame(context);
     p_AoBp_A = X_AB * p_BoBp_B;
   }
 
   // Form the position vector from Ao to Bp, expressed in the world frame W.
-  const RotationMatrix<T>& R_WA = pc.get_R_WB(body_A.mobod_index());
+  const RotationMatrix<T>& R_WA = pc.get_X_WL(body_A.ordinal()).rotation();
   const Vector3<T> p_AoBp_W = R_WA * p_AoBp_A;
 
   // Shift spatial acceleration from body_A to frame_Bp.
   // Note: Since frame_B is assumed to be fixed to body_A, w_WB = w_WA.
-  const Vector3<T>& w_WA_W = vc.get_V_WB(body_A.mobod_index()).rotational();
+  const Vector3<T>& w_WA_W = vc.get_V_WL(body_A.ordinal()).rotational();
   SpatialAcceleration<T> A_WBp_W = A_WA_W.Shift(p_AoBp_W, w_WA_W);
   return A_WBp_W;
 }
@@ -3603,10 +3626,15 @@ void MultibodyTree<T>::CalcHessianSpatialVelocity(
     const systems::Context<T>& context,
     const JacobianWrtVariable with_respect_to, const Frame<T>& frame_B,
     const Eigen::Ref<const Vector3<T>>& p_BP, const Frame<T>& frame_A,
-    const Frame<T>& frame_E, std::vector<Matrix6X<T>>* Hs_V_ABp_E) const {
+    const Frame<T>& frame_E, std::vector<Matrix6X<T>>* Hs_V_ABp_E,
+    EigenPtr<MatrixX<T>> Js_V_ABp_E) const {
   DRAKE_THROW_UNLESS(Hs_V_ABp_E != nullptr);
   const bool is_wrt_qdot = (with_respect_to == JacobianWrtVariable::kQDot);
   const int n = is_wrt_qdot ? num_positions() : num_velocities();
+  if (Js_V_ABp_E != nullptr) {
+    DRAKE_THROW_UNLESS(Js_V_ABp_E->rows() == 6);
+    DRAKE_THROW_UNLESS(Js_V_ABp_E->cols() == n);
+  }
 
   // Paths from World (level 0) to the bodies of B, A and E. Only mobilities on
   // these paths have nonzero slices, and J𝑠_V_ABp has nonzero columns only
@@ -3735,6 +3763,14 @@ void MultibodyTree<T>::CalcHessianSpatialVelocity(
       }
     }
   };
+
+  // J𝑠_V_ABp_E = J𝑠_V_WBp_E − J𝑠_V_WAp_E; columns on both paths cancel.
+  if (Js_V_ABp_E != nullptr) {
+    Js_V_ABp_E->setZero();
+    for_each_column([&](const int j, const double sign) {
+      Js_V_ABp_E->col(j) = sign * Js_V_WP_E.col(j);
+    });
+  }
 
   // Accumulates sign ⋅ Dₘ(J.col(j)) into slice m, column j, for the
   // mobilities m of the node at level_m on `path` and the columns j of that
@@ -4732,6 +4768,7 @@ void MultibodyTree<T>::CalcArticulatedBodyAccelerations(
   const PositionKinematicsCache<T>& pc = EvalPositionKinematics(context);
   const std::vector<Vector6<T>>& H_PB_W_cache =
       EvalAcrossNodeJacobianWrtVExpressedInWorld(context);
+  const VelocityKinematicsCache<T>& vc = EvalVelocityKinematics(context);
   const std::vector<SpatialAcceleration<T>>& Ab_WB_cache =
       EvalSpatialAccelerationBiasCache(context);
 
@@ -4750,6 +4787,8 @@ void MultibodyTree<T>::CalcArticulatedBodyAccelerations(
           context, pc, abic, aba_force_cache, H_PB_W, Ab_WB, ac);
     }
   }
+
+  CalcLinkSpatialAccelerations(pc, vc, ac);
 }
 
 template <typename T>
@@ -5080,10 +5119,6 @@ std::unique_ptr<MultibodyTree<ToScalar>> MultibodyTree<T>::CloneToScalar()
   }
 
   tree_clone->num_actuated_dofs_ = this->num_actuated_dofs_;
-
-  // We can safely make a deep copy here since the original multibody tree is
-  // required to be finalized.
-  tree_clone->joint_to_mobilizer_ = this->joint_to_mobilizer_;
   tree_clone->discrete_state_index_ = this->discrete_state_index_;
 
   // All other internals templated on T are created with the following call to

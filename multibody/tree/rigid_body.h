@@ -797,8 +797,6 @@ class RigidBody : public MultibodyElement<T> {
   /// methods must be in sync with context.
   ///@{
 
-  // TODO(sherm1) Convert these to Link acceleration from Mobod.
-
   /// (Internal use only) Returns A_WL, this link L's SpatialAcceleration
   /// in the world frame W.
   /// @param[in] ac acceleration kinematics cache.
@@ -806,7 +804,7 @@ class RigidBody : public MultibodyElement<T> {
   /// frame W, expressed in W (for point Lo, the link frame's origin).
   const SpatialAcceleration<T>& get_spatial_acceleration_in_world(
       const internal::AccelerationKinematicsCache<T>& ac) const {
-    return ac.get_A_WB(this->mobod_index());
+    return ac.get_A_WL(this->ordinal());
   }
 
   /// (Internal use only) Extract this link L's angular acceleration in world,

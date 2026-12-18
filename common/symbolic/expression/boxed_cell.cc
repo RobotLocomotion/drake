@@ -35,21 +35,34 @@ void BoxedCell::SetSharedCell(const ExpressionCell* cell) noexcept {
 
   // Convert the `cell` pointer to a bit pattern.
   // https://en.cppreference.com/w/cpp/language/reinterpret_cast (case 2)
-  uintptr_t bit_buffer = reinterpret_cast<uintptr_t>(cell);
+  const std::uint64_t pointer = reinterpret_cast<std::uintptr_t>(cell);
 
-  // Compute (and check) the tag.
-  const uint16_t tag = static_cast<uint16_t>(cell->get_kind());
-  // It must have the NaN bits set.
-  DRAKE_ASSERT((tag & 0x7FF0) == 0x7FF0);
-  // It must NOT have a zero in the low nibble. Otherwise, we could confuse
-  // the tag with +Infinity (0x7FF0...) or -Infinity (0x8FF0...).
-  DRAKE_ASSERT((tag & 0x000F) != 0);
+  // The pointer must be 8-byte aligned, and must fit within 48 bits, so that
+  // `pointer >> 3` fits within the 45 bits we have available.
+  DRAKE_ASSERT((pointer & ((std::uint64_t{1} << kPointerShift) - 1)) == 0);
+  DRAKE_ASSERT((pointer >> (kTagShift + kPointerShift)) == 0);
 
-  // Set the upper 16 bits of the point to the tag (i.e., the kind). They
-  // must have already been zero (due the limit of 48-bit addressable physical
-  // address space on our supported platforms).
-  DRAKE_ASSERT((bit_buffer & (0xFFFFull << 48)) == 0);
-  bit_buffer |= static_cast<uintptr_t>(tag) << 48;
+  // A tagged cell must be a quiet NaN, so every non-Constant kind must fit in
+  // the tag and keep the sign, exponent and quiet bits set. The kinds from Var
+  // on are consecutive, so checking the first and last covers all of them. If
+  // you add a kind after UninterpretedFunction, check it here instead.
+  constexpr std::uint32_t kFirstBoxedTag =
+      static_cast<std::uint32_t>(ExpressionKind::Var);
+  constexpr std::uint32_t kLastBoxedTag =
+      static_cast<std::uint32_t>(ExpressionKind::UninterpretedFunction);
+  static_assert(static_cast<std::uint32_t>(ExpressionKind::Constant) <
+                kFirstBoxedTag);
+  static_assert(kFirstBoxedTag <= kLastBoxedTag);
+  static_assert((kFirstBoxedTag & kNanTagBits) == kNanTagBits);
+  static_assert((kLastBoxedTag & kNanTagBits) == kNanTagBits);
+  static_assert((kLastBoxedTag >> kTagBits) == 0);
+
+  const ExpressionKind kind = cell->get_kind();
+  const std::uint64_t tag = static_cast<std::uint64_t>(kind);
+  DRAKE_ASSERT(kind >= ExpressionKind::Var);
+
+  const std::uint64_t bit_buffer =
+      (tag << kTagShift) | (pointer >> kPointerShift);
 
   // Bit-cast it into a double.
   static_assert(sizeof(value_) == sizeof(bit_buffer));

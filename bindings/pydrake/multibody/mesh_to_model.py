@@ -58,24 +58,13 @@ Properties of the resulting SDFormat file:
 **Packages**:
 
     If the mesh is used in a <visual> or <collision> element (see above) the
-    mesh must be referenced via some url. The default mesh url is a simple
-    relative path assuming the SDFormat file and mesh files are in the same
-    directory. There are two alternatives: create/use a package at the mesh
-    file location or specify a package.
+    mesh must be referenced via some url. By default, the tool creates/uses a
+    package at the mesh file location. There are two alternatives: specify a
+    package, or reference the mesh by a plain relative path.
 
-        Default behavior:
+        Default behavior (same as --package=auto):
 
-            When calling::
-
-                mesh_to_model path/to/my_models/mesh.obj
-
-            the resulting mesh's <uri> element will look like::
-
-                <uri>mesh.obj</uri>
-
-            This uri resolution is not SDFormat standard but is acceptable as a
-            Drake parser extension. It is your responsibility to place the mesh
-            in the same folder as the sdf.
+            See "Create/use package at mesh file location" below.
 
         Specify package:
 
@@ -97,10 +86,11 @@ Properties of the resulting SDFormat file:
 
             When calling::
 
-                mesh_to_model --package=auto path/to/my_models/mesh.obj
+                mesh_to_model path/to/my_models/mesh.obj
 
-            the program will look for the existence of
-            path/to/my_models/package.xml. If it doesn't exist, it will be
+            (or, equivalently, with --package=auto), the program will look for
+            the existence of path/to/my_models/package.xml. If it doesn't
+            exist, it will be
             created. The resulting mesh's <uri> element will look like::
 
                 <uri>package://my_models/mesh.obj</uri>
@@ -110,6 +100,24 @@ Properties of the resulting SDFormat file:
             http://wiki.ros.org/Manifest#catkin.2Fpackage.xml.Required_Tags).
             Any error in reading or writing the file will cause the program to
             fail.
+
+            Note that a parser can resolve the resulting URI only once the
+            package is known to it (e.g., via its PackageMap's
+            AddPackageXml()).
+
+        Plain relative path:
+
+            When calling::
+
+                mesh_to_model --package=none path/to/my_models/mesh.obj
+
+            the resulting mesh's <uri> element will look like::
+
+                <uri>mesh.obj</uri>
+
+            This uri resolution is not SDFormat standard but is accepted as a
+            Drake parser extension, which warns when it is used. It is your
+            responsibility to place the mesh in the same folder as the sdf.
 """
 
 import argparse
@@ -217,12 +225,12 @@ def _main():
         metavar="ENCODING",
         help=(
             "Specify the package semantics used in the resulting SDFormat "
-            "file. Options are: 'none' (default): the mesh will be "
-            "referenced using a relative path in the same directory, "
-            "'auto': current directory is treated as a package root and "
-            "package.xml will be added if not already present), or "
-            "[path to a package.xml file]: the mesh will be referenced as "
-            "being in the root of that package)."
+            "file. Options are: 'auto' (default): the mesh's directory is "
+            "treated as a package root and package.xml will be added if not "
+            "already present, 'none': the mesh will be referenced using a "
+            "relative path in the same directory (which Drake parsers warn "
+            "about), or [path to a package.xml file]: the mesh will be "
+            "referenced as being in the root of that package."
         ),
     )
 

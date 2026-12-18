@@ -35,9 +35,11 @@ class TemplateSystem(TemplateClass):
     Any class that is added must:
 
     * Not define ``__init__``, as this will be overridden.
-    * Define ``_construct(self, <args>, converter=None, <kwargs>)`` and
-      ``_construct_copy(self, other, converter=None)`` instead. ``converter``
-      must be present as an argument to ensure that it propagates properly.
+    * Define ``_construct(self, <args>, *, converter, <kwargs>)`` and
+      ``_construct_copy(self, other, *, converter)`` instead. ``converter``
+      must be accepted as a keyword argument to ensure that it propagates
+      properly. Declaring it keyword-only and required, as shown, is the
+      recommended style; the signature is not otherwise checked.
 
     If any of these constraints are violated, then an error will be thrown
     at the time of the first class instantiation.
@@ -49,11 +51,11 @@ class TemplateSystem(TemplateClass):
             def MySystem_(T):
 
                 class Impl(LeafSystem_[T]):
-                    def _construct(self, value, converter=None):
+                    def _construct(self, value, *, converter):
                         LeafSystem_[T].__init__(self, converter=converter)
                         self.value = value
 
-                    def _construct_copy(self, other, converter=None):
+                    def _construct_copy(self, other, *, converter):
                         Impl._construct(self, other.value, converter=converter)
 
                 return Impl
@@ -69,9 +71,8 @@ class TemplateSystem(TemplateClass):
     * If you are delegating construction to a parent Python class for both
       constructors, use the parent class's ``__init__`` method, not its
       ``_construct`` or ``_construct_copy`` methods.
-    * ``converter`` should always be non-None, as guaranteed by the
-      overriding ``__init__``. We use ``converter=None`` to imply it should be
-      positional, since Python2 does not have keyword-only arguments.
+    * ``converter`` is always non-None, as guaranteed by the overriding
+      ``__init__``, which passes it as a keyword argument.
     """
 
     # TODO(eric.cousineau): Figure out if there is a way to avoid needing to

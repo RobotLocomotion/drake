@@ -30,6 +30,7 @@
 #include "drake/math/autodiff.h"
 #include "drake/math/autodiff_gradient.h"
 #include "drake/math/rigid_transform.h"
+#include "drake/math/roll_pitch_yaw.h"
 #include "drake/math/rotation_matrix.h"
 
 namespace drake {
@@ -1343,6 +1344,87 @@ TEST_F(ProximityEngineTests, ComputeSignedDistancePairwiseClosestPoints) {
   const auto& derivs = result.distance.derivatives();
   ASSERT_EQ(derivs.size(), 3);
   EXPECT_FALSE(derivs.isZero());
+}
+
+// Touching shapes far from the World origin are recognized as touching despite
+// the rounding noise in FCL's World-frame distance (#25199). In each case
+// below, shape B is rotated so that its lowest point touches the interior of
+// box A's top (+Az) face, and we sweep several rotations of B, since rounding
+// only spoils some of them.
+//  - Box-box: the gradient nhat_BA_W is computed for touching boxes, and is
+//    -Az.
+//  - Box-capsule: the gradient is not computed for this touching pair, so
+//    nhat_BA_W is NaN, as for touching pairs near the origin.
+TEST_F(ProximityEngineTests, TouchingShapesFarFromOriginGradient) {
+  const Box box_A(2.0, 3.0, 1.0);
+  const Box box_B(0.4, 0.5, 0.6);
+  const Capsule capsule_B(0.2, 0.6);
+  const GeometryId id_A = AddDynamic(box_A);
+  const GeometryId id_box_B = AddDynamic(box_B);
+  const GeometryId id_capsule_B = AddDynamic(capsule_B);
+  const math::RotationMatrixd R_WA =
+      math::RotationMatrixd::MakeFromOneVector(Vector3d(1, 2, 3), 2);
+  // Far from the origin, and also at it (for the box-box case only; for the
+  // box-capsule case near the origin, see the other tests of
+  // ComputeSignedDistancePairwiseClosestPoints).
+  for (const double offset : {0.0, 1e3, 1e4}) {
+    for (int i = 0; i < 10; ++i) {
+      const math::RotationMatrixd R_AB(
+          math::RollPitchYawd(0.3 + 0.7 * i, 0.2 + 0.5 * i, 0.1 + 0.9 * i));
+      const Vector3d Bz_A = R_AB.matrix().row(2).transpose();
+      // The height of each shape B's lowest point above its origin, in frame A.
+      double box_min_z = std::numeric_limits<double>::infinity();
+      for (const double x : {-1.0, 1.0}) {
+        for (const double y : {-1.0, 1.0}) {
+          for (const double z : {-1.0, 1.0}) {
+            const Vector3d p_BV =
+                0.5 * Vector3d(x * box_B.width(), y * box_B.depth(),
+                               z * box_B.height());
+            box_min_z = std::min(box_min_z, Bz_A.dot(p_BV));
+          }
+        }
+      }
+      const double capsule_min_z =
+          -0.5 * capsule_B.length() * std::abs(Bz_A.z()) - capsule_B.radius();
+      const math::RigidTransformd X_WA(R_WA, Vector3d(offset, offset, 0));
+      X_WGs_[id_A] = X_WA;
+      // Place each shape B on box A's top face; keep the one we're not testing
+      // out of the way.
+      const math::RigidTransformd X_WFar(Vector3d(offset, offset, 100));
+      for (const bool test_box : {true, false}) {
+        if (!test_box && offset == 0) {
+          continue;
+        }
+        const double min_z = test_box ? box_min_z : capsule_min_z;
+        const math::RigidTransformd X_WB =
+            X_WA * math::RigidTransformd(
+                       R_AB, Vector3d(0.1, -0.2, 0.5 * box_A.height() - min_z));
+        const GeometryId id_B = test_box ? id_box_B : id_capsule_B;
+        X_WGs_[id_box_B] = test_box ? X_WB : X_WFar;
+        X_WGs_[id_capsule_B] = test_box ? X_WFar : X_WB;
+        engine_.UpdateWorldPoses(X_WGs_);
+
+        const std::vector<SignedDistancePair<double>> results =
+            engine_.ComputeSignedDistancePairwiseClosestPoints(X_WGs_, 0.1);
+        ASSERT_EQ(results.size(), 1);
+        const SignedDistancePair<double>& result = results[0];
+        ASSERT_TRUE((result.id_A == id_A && result.id_B == id_B) ||
+                    (result.id_A == id_B && result.id_B == id_A));
+        if (test_box) {
+          // nhat_BA_W points out of the result's geometry B, into its
+          // geometry A.
+          const Vector3d expected_nhat_BA_W =
+              (result.id_A == id_A ? -1.0 : 1.0) * R_WA.col(2);
+          EXPECT_TRUE(
+              CompareMatrices(result.nhat_BA_W, expected_nhat_BA_W, 1e-10))
+              << fmt::format("box-box, offset = {}, i = {}", offset, i);
+        } else {
+          EXPECT_TRUE(result.nhat_BA_W.array().isNaN().all())
+              << fmt::format("box-capsule, offset = {}, i = {}", offset, i);
+        }
+      }
+    }
+  }
 }
 
 /* ComputeSignedDistancePairClosestPoints() responsibilities:

@@ -2664,12 +2664,12 @@ TEST_F(GeometryStateTest, TestCollisionCandidates) {
         if (candidates != expected) {
           result = ::testing::AssertionFailure();
           auto print_difference = [&result](const auto& set1, const auto& set2,
-                                            const char* msg) {
+                                            const char* message) {
             set<pair<GeometryId, GeometryId>> diff;
             std::set_difference(set1.begin(), set1.end(), set2.begin(),
                                 set2.end(), std::inserter(diff, diff.begin()));
             if (!diff.empty()) {
-              result << "\n    " << msg;
+              result << "\n    " << message;
               for (const auto& p : diff) {
                 result << fmt::format(" ({}, {})", p.first, p.second);
               }

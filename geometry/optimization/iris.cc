@@ -229,13 +229,14 @@ void MakeGuessFeasible(const HPolyhedron& P, Eigen::VectorXd* guess) {
 }
 
 bool CheckTerminate(const IrisOptions& options, const HPolyhedron& P,
-                    const std::string& error_msg, const std::string& info_msg,
+                    const std::string& error_message,
+                    const std::string& info_message,
                     const bool is_initial_region) {
   if (options.termination_func && options.termination_func(P)) {
     if (is_initial_region) {
-      throw std::runtime_error(error_msg);
+      throw std::runtime_error(error_message);
     }
-    log()->info(info_msg);
+    log()->info(info_message);
     return true;
   }
   return false;
@@ -530,18 +531,18 @@ HPolyhedron IrisNp(const MultibodyPlant<double>& plant,
   int num_points_drawn = 0;
   bool do_debugging_visualization = options.meshcat && nq <= 3;
 
-  const std::string seed_point_error_msg =
+  const std::string seed_point_error_message =
       "IrisNp: require_sample_point_is_contained is true but "
       "the seed point exited the initial region. Does the provided "
       "options.starting_ellipse not contain the seed point?";
-  const std::string seed_point_msg =
+  const std::string seed_point_message =
       "IrisNp: terminating iterations because the seed point "
       "is no longer in the region.";
-  const std::string termination_error_msg =
+  const std::string termination_error_message =
       "IrisNp: the termination function returned false on "
       "the computation of the initial region. Are the provided "
       "options.starting_ellipse and options.termination_func compatible?";
-  const std::string termination_msg =
+  const std::string termination_message =
       "IrisNp: terminating iterations because "
       "options.termination_func returned false.";
 
@@ -577,16 +578,16 @@ HPolyhedron IrisNp(const MultibodyPlant<double>& plant,
                 A.row(num_constraints - 1) * seed <= b(num_constraints - 1);
             if (!seed_point_requirement) {
               if (iteration == 0) {
-                throw std::runtime_error(seed_point_error_msg);
+                throw std::runtime_error(seed_point_error_message);
               }
-              log()->info(seed_point_msg);
+              log()->info(seed_point_message);
               return P;
             }
           }
           if (CheckTerminate(options,
                              HPolyhedron(A.topRows(num_constraints),
                                          b.head(num_constraints)),
-                             termination_error_msg, termination_msg,
+                             termination_error_message, termination_message,
                              iteration == 0)) {
             return P;
           }
@@ -663,14 +664,14 @@ HPolyhedron IrisNp(const MultibodyPlant<double>& plant,
                 A.row(num_constraints - 1) * seed <= b(num_constraints - 1);
             if (!seed_point_requirement) {
               if (iteration == 0) {
-                throw std::runtime_error(seed_point_error_msg);
+                throw std::runtime_error(seed_point_error_message);
               }
-              log()->info(seed_point_msg);
+              log()->info(seed_point_message);
               return P;
             }
           }
-          if (CheckTerminate(options, P_candidate, termination_error_msg,
-                             termination_msg, iteration == 0)) {
+          if (CheckTerminate(options, P_candidate, termination_error_message,
+                             termination_message, iteration == 0)) {
             return P;
           }
           prog.UpdatePolytope(A.topRows(num_constraints),
@@ -750,14 +751,15 @@ HPolyhedron IrisNp(const MultibodyPlant<double>& plant,
                       b(num_constraints - 1);
                   if (!seed_point_requirement) {
                     if (iteration == 0) {
-                      throw std::runtime_error(seed_point_error_msg);
+                      throw std::runtime_error(seed_point_error_message);
                     }
-                    log()->info(seed_point_msg);
+                    log()->info(seed_point_message);
                     return P;
                   }
                 }
-                if (CheckTerminate(options, P_candidate, termination_error_msg,
-                                   termination_msg, iteration == 0)) {
+                if (CheckTerminate(options, P_candidate,
+                                   termination_error_message,
+                                   termination_message, iteration == 0)) {
                   return P;
                 }
                 counter_example_prog->UpdatePolytope(A.topRows(num_constraints),

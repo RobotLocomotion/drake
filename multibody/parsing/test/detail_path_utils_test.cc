@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -20,17 +21,33 @@ namespace {
 using drake::internal::DiagnosticDetail;
 using drake::internal::DiagnosticPolicy;
 
-// This wraps the "ResolveUri()" device under test to throw for bad URIs.
+// This wraps the "ResolveUri()" device under test to throw for bad URIs. If
+// `expect_filename_warning` is true, then the URI is a plain filename and
+// we expect (only) the warning that filenames are a Drake extension.
 std::string ResolveGoodUri(const std::string& uri,
                            const PackageMap& package_map,
-                           const std::string& root_dir) {
+                           const std::string& root_dir,
+                           bool expect_filename_warning = false) {
   DiagnosticPolicy diagnostic;
   // Don't let warnings leak into spdlog; tests should always specifically
   // handle any warnings that appear.
-  diagnostic.SetActionForWarnings(&DiagnosticPolicy::ErrorDefaultAction);
+  std::vector<DiagnosticDetail> warnings;
+  diagnostic.SetActionForWarnings([&warnings](const DiagnosticDetail& detail) {
+    warnings.push_back(detail);
+  });
   const ResolveUriResult result =
       ResolveUri(diagnostic, uri, package_map, root_dir);
   EXPECT_TRUE(result.exists);
+  if (expect_filename_warning) {
+    EXPECT_EQ(warnings.size(), 1);
+    if (!warnings.empty()) {
+      EXPECT_THAT(warnings[0].message,
+                  ::testing::MatchesRegex(
+                      ".*is a filename, not a URI.*Drake extension.*"));
+    }
+  } else {
+    EXPECT_THAT(warnings, ::testing::IsEmpty());
+  }
   return result.full_path.string();
 }
 
@@ -62,13 +79,17 @@ std::string ResolveMissingUri(const std::string& uri,
   diagnostic.SetActionForErrors([&error](const DiagnosticDetail& detail) {
     error = detail;
   });
-  // Don't let warnings leak into spdlog; tests should always specifically
-  // handle any warnings that appear.
-  diagnostic.SetActionForWarnings(&DiagnosticPolicy::ErrorDefaultAction);
+  // Don't let warnings leak into spdlog; the only warning we expect is the
+  // one for plain filenames.
+  std::vector<DiagnosticDetail> warnings;
+  diagnostic.SetActionForWarnings([&warnings](const DiagnosticDetail& detail) {
+    warnings.push_back(detail);
+  });
   const ResolveUriResult result =
       ResolveUri(diagnostic, uri, package_map, root_dir);
   EXPECT_FALSE(result.exists);
   EXPECT_THAT(error.message, ::testing::MatchesRegex(".*does not exist.*"));
+  EXPECT_EQ(warnings.size(), 1);
   return result.full_path.string();
 }
 
@@ -90,16 +111,16 @@ GTEST_TEST(ResolveUriUncheckedTest, NormalizedPath) {
       std::filesystem::path(target_file).parent_path().string();
 
   // Case: Simple concatenation would produce /fake/root/./file.txt.
-  EXPECT_EQ(ResolveGoodUri("./test_model.sdf", package_map, root_dir),
+  EXPECT_EQ(ResolveGoodUri("./test_model.sdf", package_map, root_dir, true),
             target_file);
 
   // Case: Moving up one directory.
   const std::string fake_root = root_dir + "/fake";
-  EXPECT_EQ(ResolveGoodUri("../test_model.sdf", package_map, fake_root),
+  EXPECT_EQ(ResolveGoodUri("../test_model.sdf", package_map, fake_root, true),
             target_file);
 
   // Case: Redundant directory dividers.
-  EXPECT_EQ(ResolveGoodUri(".//test_model.sdf", package_map, root_dir),
+  EXPECT_EQ(ResolveGoodUri(".//test_model.sdf", package_map, root_dir, true),
             target_file);
 
   // Case: Well-formed URL, but pointing to non-existent file.
@@ -141,7 +162,7 @@ GTEST_TEST(ResolveUriTest, TestAbsolutePath) {
   // Set the root directory.
   const std::string root_dir = "/";
 
-  string path = ResolveGoodUri(absolute_path, package_map, root_dir);
+  string path = ResolveGoodUri(absolute_path, package_map, root_dir, true);
   EXPECT_EQ(path, absolute_path);
 }
 
@@ -158,7 +179,7 @@ GTEST_TEST(ResolveUriTest, TestRelativePath) {
   // Set the root directory.
   const std::string root_dir = "multibody/parsing/test/";
 
-  ResolveGoodUri(relative_path, package_map, root_dir);
+  ResolveGoodUri(relative_path, package_map, root_dir, true);
 }
 
 // Verifies that ResolveUri() does not resolve relative paths when root_dir is

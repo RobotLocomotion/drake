@@ -102,9 +102,9 @@ bool IsAffine(const Eigen::Ref<const MatrixX<Expression>>& m) {
 
 namespace {
 void ThrowError(const string& type, const string& expression,
-                const string& additional_msg) {
+                const string& additional_message) {
   throw runtime_error("While decomposing an expression, we detected a " + type +
-                      " expression: " + expression + additional_msg + ".");
+                      " expression: " + expression + additional_message + ".");
 }
 
 // A helper function to implement DecomposeLinearExpressions and

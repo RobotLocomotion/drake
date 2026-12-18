@@ -1052,18 +1052,23 @@ FrameId GeometryState<T>::RegisterFrame(SourceId source_id, FrameId parent_id,
              "to the indicated source id " +
              to_string(source_id) + ".";
     });
-    frames_[parent_id].add_child(frame_id);
-  } else {
-    // The parent is the world frame; register it as a root frame.
-    source_root_frame_map_[source_id].insert(frame_id);
   }
   FrameNameSet& f_name_set = source_frame_name_map_[source_id];
-  const auto& [iterator, was_inserted] = f_name_set.insert(frame.name());
-  if (!was_inserted) {
+  if (f_name_set.contains(frame.name())) {
     throw std::logic_error(
         fmt::format("Registering frame for source '{}'"
                     " with a duplicate name '{}'",
                     source_names_[source_id], frame.name()));
+  }
+
+  // Validation is complete. Only now do we modify the state, so that a
+  // rejected registration leaves it unchanged.
+  f_name_set.insert(frame.name());
+  if (parent_id != InternalFrame::world_frame_id()) {
+    frames_[parent_id].add_child(frame_id);
+  } else {
+    // The parent is the world frame; register it as a root frame.
+    source_root_frame_map_[source_id].insert(frame_id);
   }
 
   DRAKE_ASSERT(kinematics_data_.X_PFs.size() == frame_index_to_id_map_.size());
@@ -1091,16 +1096,17 @@ void GeometryState<T>::RenameFrame(FrameId frame_id, const std::string& name) {
 
   SourceId source_id = frame.source_id();
 
-  // Edit source_frame_name_map_.
+  // Edit source_frame_name_map_. Check for a duplicate before erasing the old
+  // name, so that a rejected rename leaves the name index unchanged.
   FrameNameSet& f_name_set = source_frame_name_map_.at(source_id);
-  f_name_set.erase(old_name);
-  const auto& [iterator, was_inserted] = f_name_set.insert(std::string(name));
-  if (!was_inserted) {
+  if (f_name_set.contains(name)) {
     throw std::logic_error(
         fmt::format("Renaming frame from '{}'"
                     " to an already existing name '{}'",
                     old_name, name));
   }
+  f_name_set.erase(old_name);
+  f_name_set.insert(name);
 
   // Edit internal frame object.
   frame.set_name(name);
@@ -1116,11 +1122,12 @@ GeometryId GeometryState<T>::RegisterGeometry(
                            to_string(source_id) + ".");
   }
   const GeometryId geometry_id = geometry->id();
-  ValidateRegistrationAndSetTopology(source_id, frame_id, geometry_id);
+  ValidateRegistration(source_id, frame_id, *geometry);
 
   // pose() is always RigidTransform<double>. To account for
   // GeometryState<AutoDiff>, we need to cast it to the common type T.
-  const InternalFrame& frame = frames_[frame_id];
+  InternalFrame& frame = frames_[frame_id];
+  frame.add_child(geometry_id);
   kinematics_data_.X_WGs[geometry_id] =
       kinematics_data_.X_WFs[frame.index()] * geometry->pose().cast<T>();
   geometries_.emplace(
@@ -1149,10 +1156,12 @@ GeometryId GeometryState<T>::RegisterDeformableGeometry(
                            to_string(geometry_id) + " to a non-world frame");
   }
 
-  ValidateRegistrationAndSetTopology(source_id, frame_id, geometry_id);
-  source_deformable_geometry_id_map_[source_id].insert(geometry_id);
+  ValidateRegistration(source_id, frame_id, *geometry);
 
-  const InternalFrame& frame = frames_[frame_id];
+  // Constructing the internal geometry builds its reference mesh, which can
+  // throw (e.g., for shapes without deformable support); do it before
+  // modifying the state.
+  InternalFrame& frame = frames_[frame_id];
   InternalGeometry internal_geometry(
       source_id, geometry->release_shape(), frame_id, frame.is_anchored(),
       geometry_id, geometry->name(), geometry->pose(), resolution_hint);
@@ -1166,6 +1175,8 @@ GeometryId GeometryState<T>::RegisterDeformableGeometry(
     q_WG.template segment<3>(3 * v) =
         X_WG * Vector3<T>(reference_mesh->vertex(v));
   }
+  frame.add_child(geometry_id);
+  source_deformable_geometry_id_map_[source_id].insert(geometry_id);
   kinematics_data_.q_WGs[geometry_id] = std::move(q_WG);
   geometries_.emplace(geometry_id, std::move(internal_geometry));
 
@@ -1791,8 +1802,10 @@ void GeometryState<T>::ValidateFrameIds(
 }
 
 template <typename T>
-void GeometryState<T>::ValidateRegistrationAndSetTopology(
-    SourceId source_id, FrameId frame_id, GeometryId geometry_id) {
+void GeometryState<T>::ValidateRegistration(
+    SourceId source_id, FrameId frame_id,
+    const GeometryInstance& geometry) const {
+  const GeometryId geometry_id = geometry.id();
   if (geometries_.contains(geometry_id)) {
     throw std::logic_error(
         "Registering geometry with an id that has already been registered: " +
@@ -1809,8 +1822,8 @@ void GeometryState<T>::ValidateRegistrationAndSetTopology(
     frame_source_id = self_source_;
   }
 
-  FrameIdSet& set =
-      GetMutableValueOrThrow(frame_source_id, &source_frame_id_map_);
+  const FrameIdSet& set =
+      GetValueOrThrow(frame_source_id, source_frame_id_map_);
 
   FindOrThrow(frame_id, set, [frame_id, frame_source_id]() {
     return "Referenced frame " + to_string(frame_id) + " for source " +
@@ -1818,11 +1831,17 @@ void GeometryState<T>::ValidateRegistrationAndSetTopology(
            ", but the frame doesn't belong to the source.";
   });
 
-  // Configure topology.
-  // NOTE: Names are not validated here -- there are no roles. The names are
-  // validated when roles are assigned.
-  InternalFrame& frame = frames_[frame_id];
-  frame.add_child(geometry_id);
+  // The roles defined on the instance are assigned after registration; their
+  // names must be unique among the frame's geometries with the same role.
+  if (geometry.illustration_properties() != nullptr) {
+    ThrowIfNameExistsInRole(frame_id, Role::kIllustration, geometry.name());
+  }
+  if (geometry.proximity_properties() != nullptr) {
+    ThrowIfNameExistsInRole(frame_id, Role::kProximity, geometry.name());
+  }
+  if (geometry.perception_properties() != nullptr) {
+    ThrowIfNameExistsInRole(frame_id, Role::kPerception, geometry.name());
+  }
 }
 
 template <typename T>

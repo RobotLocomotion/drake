@@ -33,11 +33,13 @@
 // #include "drake/multibody/inverse_kinematics/minimum_distance_upper_bound_constraint.h"
 // #include "drake/multibody/inverse_kinematics/orientation_constraint.h"
 // #include "drake/multibody/inverse_kinematics/orientation_cost.h"
+// #include "drake/multibody/inverse_kinematics/orientation_vector_constraint.h"
 // #include "drake/multibody/inverse_kinematics/point_to_line_distance_constraint.h"
 // #include "drake/multibody/inverse_kinematics/point_to_point_distance_constraint.h"
 // #include "drake/multibody/inverse_kinematics/polyhedron_constraint.h"
 // #include "drake/multibody/inverse_kinematics/position_constraint.h"
 // #include "drake/multibody/inverse_kinematics/position_cost.h"
+// #include "drake/multibody/inverse_kinematics/satisfy_multibody_plant_constraints.h"
 // #include "drake/multibody/inverse_kinematics/unit_quaternion_constraint.h"
 
 // Symbol: pydrake_doc_multibody_inverse_kinematics
@@ -50,24 +52,54 @@ constexpr struct /* pydrake_doc_multibody_inverse_kinematics */ {
       struct /* AddMultibodyPlantConstraints */ {
         // Source: drake/multibody/inverse_kinematics/add_multibody_plant_constraints.h
         const char* doc =
-R"""(For all kinematic constraints associated with ``plant`` adds a
+R"""(For all kinematic constraints associated with ``plant``, adds a
 corresponding solver∷Constraint to ``prog``, using decision variables
 ``q`` to represent the generalized positions of the plant.
 
 Adds joint limits constraints, unit quaternion constraints, and
 constraints for any locked joints (via Joint∷Lock()). Note that you
-must pass a valid ``plant_context`` to use joint locking.
+must pass a valid ``plant_context`` to use joint locking. A locked
+joint is held at its position in ``plant_context``, even if that is
+outside its limits, except that a quaternion is held at its normalized
+value. This also sets the initial guess in ``prog`` for the positions
+of each locked joint, and for each quaternion (to the normalized
+quaternion in ``plant_context``, or to the identity if there is no
+``plant_context`` or that quaternion is zero).
 
-Adds constraints for coupler, distance, ball, and weld constraints.
-For a distance constraint with infinite stiffness, it is implemented
-here as a hard kinematic constraint (i.e., d(q) == d₀), instead of a
-soft "spring" force; if the distance constraint has a finite
-stiffness, then no kinematic constraint is imposed based on the
-distance constraint.
+Adds constraints for coupler, distance, ball, weld, and tendon
+constraints. For a distance or tendon constraint with infinite
+stiffness, it is implemented here as a hard kinematic constraint; if
+the constraint has a finite stiffness, then no kinematic constraint is
+imposed based on it. A constraint that is inactive in
+``plant_context`` (see MultibodyPlant∷SetConstraintActiveStatus()) is
+not imposed. Without a ``plant_context``, every constraint counts as
+active, but ball, weld, and distance constraints can't be imposed at
+all.
+
+Weld and ball constraints are imposed within a small tolerance rather
+than exactly. Translations are kept to ±`position_tolerance` meters
+and orientation angles kept to ±`angle_tolerance` radians. If
+``angle_tolerance`` is not given, it is the same number as
+``position_tolerance`` (you can think of that as treating 1 meter as
+the characteristic length of the model, as is reasonable for robots.)
+The default tolerance is smaller than the default feasibility
+tolerances of IPOPT, NLopt, and SNOPT, so the constraints are still
+met as well as those solvers promise, though a solver may meet an
+exact equality more precisely. Zero tolerances impose these
+constraints exactly. Distance constraints are always imposed exactly.
+
+To move the positions in a context to the nearest configuration that
+satisfies all of these constraints, for example to assemble a model
+with kinematic loops before simulating it, you can use
+SatisfyMultibodyPlantConstraints(), which sets up and solves that
+program for you.
 
 See also:
     AddUnitQuaternionConstraintOnPlant() for the unit quaternion
     constraints.
+
+See also:
+    SatisfyMultibodyPlantConstraints() to assemble a plant.
 
 Precondition:
     plant.is_finalized() == true.
@@ -81,8 +113,12 @@ Raises:
 
 Raises:
     RuntimeError if ``plant_context`` is nullptr and one of the
-    MultibodyPlant constraints requires it. (unit quaternion
-    constraints and coupler constraints do not).)""";
+    MultibodyPlant constraints requires it. (unit quaternion, coupler,
+    and tendon constraints do not).
+
+Raises:
+    RuntimeError if ``position_tolerance`` or ``angle_tolerance`` is
+    negative or NaN.)""";
       } AddMultibodyPlantConstraints;
       // Symbol: drake::multibody::AddUnitQuaternionConstraintOnPlant
       struct /* AddUnitQuaternionConstraintOnPlant */ {
@@ -1877,7 +1913,7 @@ R"""(The support region {p : A p ≤ b} in F's xy plane (in meters). Its
 ambient dimension must be 2, and A must be finite with no zero rows.
 To construct it from the vertices of a support polygon, use
 ``HPolyhedron(VPolytope(vertices))``. A region with no rows adds no
-constraint. (In Python, yaml_dump_typed does not support this field.))""";
+constraint.)""";
             } support_region;
             auto Serialize__fields() const {
               return std::array{
@@ -2812,7 +2848,11 @@ variables include the generalized position of the robot.
 
 To perform IK on a subset of the plant, use the constructor overload
 that takes a ``plant_context`` and use ``Joint∷Lock`` on the joints in
-that Context that should be fixed during IK.)""";
+that Context that should be fixed during IK.
+
+The constructor imposes the plant's own constraints (such as welds and
+joint limits) using AddMultibodyPlantConstraints(), with its default
+tolerances.)""";
         // Symbol: drake::multibody::InverseKinematics::AddAngleBetweenVectorsConstraint
         struct /* AddAngleBetweenVectorsConstraint */ {
           // Source: drake/multibody/inverse_kinematics/inverse_kinematics.h
@@ -3081,7 +3121,11 @@ Parameter ``R_BbarB``:
 Parameter ``theta_bound``:
     The bound on the angle difference between frame A's orientation
     and frame B's orientation. It is denoted as θ_bound in the
-    documentation. ``theta_bound`` is in radians.)""";
+    documentation. ``theta_bound`` is in radians.
+
+See also:
+    AddOrientationVectorConstraint(), which converges better when
+    θ_bound is zero or small.)""";
         } AddOrientationConstraint;
         // Symbol: drake::multibody::InverseKinematics::AddOrientationCost
         struct /* AddOrientationCost */ {
@@ -3108,6 +3152,32 @@ Parameter ``R_BbarB``:
 Parameter ``c``:
     A scalar cost weight.)""";
         } AddOrientationCost;
+        // Symbol: drake::multibody::InverseKinematics::AddOrientationVectorConstraint
+        struct /* AddOrientationVectorConstraint */ {
+          // Source: drake/multibody/inverse_kinematics/inverse_kinematics.h
+          const char* doc =
+R"""(Constrains each component of the Euler vector a_AB = θ⋅k̂ of R_AB, the
+orientation of frame B relative to frame A, to lie within
+±`angle_tolerance`. See OrientationVectorConstraint for details.
+
+Parameter ``frameAbar``:
+    frame A_bar, the frame A is fixed to frame A_bar.
+
+Parameter ``R_AbarA``:
+    The orientation of frame A measured in frame A_bar.
+
+Parameter ``frameBbar``:
+    frame B_bar, the frame B is fixed to frame B_bar.
+
+Parameter ``R_BbarB``:
+    The orientation of frame B measured in frame B_bar.
+
+Parameter ``angle_tolerance``:
+    The bound on the magnitude of each component of a_AB, in radians.
+
+Raises:
+    RuntimeError if ``angle_tolerance`` is negative or NaN.)""";
+        } AddOrientationVectorConstraint;
         // Symbol: drake::multibody::InverseKinematics::AddPointToLineDistanceConstraint
         struct /* AddPointToLineDistanceConstraint */ {
           // Source: drake/multibody/inverse_kinematics/inverse_kinematics.h
@@ -3730,7 +3800,17 @@ users want frame A and frame B to align perfectly, they can set
 θ_bound = 0. Mathematically, this constraint is imposed as trace(R_AB)
 ≥ 2cos(θ_bound) + 1 (1) To derive (1), using Rodrigues formula R_AB =
 I + sinθ â + (1-cosθ)â² where trace(R_AB) = 2cos(θ) + 1 ≥
-2cos(θ_bound) + 1)""";
+2cos(θ_bound) + 1
+
+Note:
+    When θ_bound is zero this single equation has a zero gradient
+    where it is satisfied, and when θ_bound is small its gradient
+    there is small, which can make it hard for a solver to satisfy.
+    OrientationVectorConstraint takes the same arguments but imposes
+    three equations, and may be a better choice in that case.
+
+See also:
+    OrientationVectorConstraint for a more stable alternative.)""";
         // Symbol: drake::multibody::OrientationConstraint::OrientationConstraint
         struct /* ctor */ {
           // Source: drake/multibody/inverse_kinematics/orientation_constraint.h
@@ -3835,6 +3915,92 @@ version (using MultibodyPlant<double> and Context<double>). Except the
 gradient of the cost is computed from autodiff.)""";
         } ctor;
       } OrientationCost;
+      // Symbol: drake::multibody::OrientationVectorConstraint
+      struct /* OrientationVectorConstraint */ {
+        // Source: drake/multibody/inverse_kinematics/orientation_vector_constraint.h
+        const char* doc =
+R"""(Constrains the orientation of a frame B relative to a frame A through
+its Euler vector a_AB = θ⋅k̂. It imposes three equations,
+
+−angle_tolerance ≤ a_AB(i) ≤ angle_tolerance, i = 0, 1, 2.
+
+a_AB, also called the axis-angle vector, represents R_AB, a rotation
+by an angle θ ∈ [0, π] about a unit axis k̂, as a single vector. a_AB
+has the same components whether it is expressed in A or in B. Because
+‖a_AB‖ = θ, a zero ``angle_tolerance`` requires A and B to have the
+same orientation. A nonzero one bounds each component separately,
+which allows θ up to √3⋅angle_tolerance.
+
+This constraint takes the same constructor arguments as
+OrientationConstraint, except for the tolerance.
+OrientationConstraint's single equation can make solvers converge
+poorly when A and B must have the same or nearly the same orientation.
+These three equations converge much better, even from far away.
+
+Together with a PositionConstraint that puts B's origin at A's origin,
+this constraint imposes a weld between frames A and B with the same
+equations that MultibodyPlant uses to simulate a weld constraint (see
+MultibodyPlant∷AddWeldConstraint()). With a nonzero tolerance the rows
+are inequalities rather than equalities, which some solvers handle
+better when the equations are redundant. Note that a 3D weld
+constraint used to close a planar (2D) kinematic loop will always have
+some redundant constraints.
+
+The constraint is evaluated on the vector x = q.)""";
+        // Symbol: drake::multibody::OrientationVectorConstraint::OrientationVectorConstraint
+        struct /* ctor */ {
+          // Source: drake/multibody/inverse_kinematics/orientation_vector_constraint.h
+          const char* doc_double =
+R"""(Constructs an OrientationVectorConstraint object. The frame A is fixed
+to a frame A̅, with orientation ``R_AbarA`` measured in frame A̅. The
+frame B is fixed to a frame B̅, with orientation ``R_BbarB`` measured
+in frame B̅. We constrain each component of the Euler vector of R_AB
+to be within ±`angle_tolerance`.
+
+Parameter ``plant``:
+    The MultibodyPlant on which the constraint is imposed. ``plant``
+    should be alive during the lifetime of this constraint.
+
+Parameter ``frameAbar``:
+    The frame A̅ in the model to which frame A is fixed.
+
+Parameter ``R_AbarA``:
+    The orientation of frame A measured in frame A̅.
+
+Parameter ``frameBbar``:
+    The frame B̅ in the model to which frame B is fixed.
+
+Parameter ``R_BbarB``:
+    The orientation of frame B measured in frame B̅.
+
+Parameter ``angle_tolerance``:
+    The bound on the magnitude of each component of a_AB, in radians.
+
+Parameter ``plant_context``:
+    The Context that has been allocated for this ``plant``. We will
+    update the context when evaluating the constraint.
+    ``plant_context`` should be alive during the lifetime of this
+    constraint.
+
+Raises:
+    RuntimeError if ``plant`` is nullptr.
+
+Raises:
+    RuntimeError if ``frameAbar`` or ``frameBbar`` does not belong to
+    ``plant``.
+
+Raises:
+    RuntimeError if ``angle_tolerance`` is negative or NaN.
+
+Raises:
+    RuntimeError if ``plant_context`` is nullptr.)""";
+          // Source: drake/multibody/inverse_kinematics/orientation_vector_constraint.h
+          const char* doc_autodiff =
+R"""(Overloaded constructor. Same as the constructor with the double
+version (using MultibodyPlant<double> and Context<double>), except
+that the gradient of the constraint is computed from autodiff.)""";
+        } ctor;
+      } OrientationVectorConstraint;
       // Symbol: drake::multibody::PointToLineDistanceConstraint
       struct /* PointToLineDistanceConstraint */ {
         // Source: drake/multibody/inverse_kinematics/point_to_line_distance_constraint.h
@@ -4181,6 +4347,90 @@ version (using MultibodyPlant<double> and Context<double>). Except the
 gradient of the cost is computed from autodiff.)""";
         } ctor;
       } PositionCost;
+      // Symbol: drake::multibody::SatisfyMultibodyPlantConstraints
+      struct /* SatisfyMultibodyPlantConstraints */ {
+        // Source: drake/multibody/inverse_kinematics/satisfy_multibody_plant_constraints.h
+        const char* doc =
+R"""(Performs "assembly" by finding joint coordinates that satisfy every
+kinematic constraint that AddMultibodyPlantConstraints() imposes. That
+includes the weld constraints that MultibodyPlant∷Finalize() adds to
+close kinematic loops, so a model can be defined unassembled and then
+assembled this way before it is simulated.
+
+We look for the nearest feasible configuration from the starting
+configuration in the given ``plant_context``. ("Nearest" is in a
+least-squares sense over the joint coordinates q.) There are two
+adjustments: an unlocked joint that is outside its position limits
+counts as starting at the limit it violates, and each quaternion is
+normalized (or replaced by the identity if it is zero). Locked joints
+are held as AddMultibodyPlantConstraints() describes.
+
+The search is local. A mechanism with kinematic loops can usually be
+assembled in more than one way. From a far-away start, the solver may
+find one that isn't the nearest. Which one it finds can then depend on
+the solver, and different builds of Drake may have different default
+solvers. To get the same assembly in every build of Drake, specify
+``solver``. A solver reports success once it meets the constraints to
+within its own feasibility tolerance, which you can change with
+``solver_options``. Weld and ball constraints are imposed to within
+the default tolerances of AddMultibodyPlantConstraints(), 1e-8 meters
+and 1e-8 radians. Those are smaller than the default feasibility
+tolerances of the solvers that can impose them, so with those solvers'
+default settings, it is their tolerance that decides how closely these
+constraints are met.
+
+If the solver fails, ``plant_context`` is left holding the
+configuration at which the solver stopped, when possible (see
+``plant_context`` below). Visualizing that configuration can help you
+debug a model that won't assemble, because it often shows which
+constraints couldn't be satisfied; typically some of them conflict
+with each other, or with a locked joint or a joint limit. You may find
+it helpful to perform a difficult assembly in stages, first with some
+joints locked or constraints disabled.
+
+Parameter ``plant``:
+    The plant to be assembled.
+
+Parameter ``plant_context``:
+    On entry, the starting configuration, along with which joints are
+    locked and which constraints are active. On return, it holds the
+    assembled configuration on success. On failure, it holds either
+    the configuration at which the solver stopped (when the solver
+    reports a usable one; see
+    solvers∷MathematicalProgramResult∷GetSolution()) or the starting
+    configuration.
+
+Parameter ``solver``:
+    The solver to use. If null, Drake chooses one, as solvers∷Solve()
+    does.
+
+Parameter ``solver_options``:
+    Options for the solver, or null to use its defaults.
+
+Returns:
+    The solver's result.
+
+Raises:
+    RuntimeError if ``plant`` is not finalized.
+
+Raises:
+    RuntimeError if ``plant_context`` is null or is not a context for
+    ``plant``.
+
+Raises:
+    RuntimeError if ``plant`` has constraints that
+    AddMultibodyPlantConstraints() does not support.
+
+Raises:
+    RuntimeError if ``solver`` is unavailable or cannot solve this
+    kind of program.
+
+See also:
+    AddMultibodyPlantConstraints(), Joint∷Lock()
+
+See also:
+    MultibodyPlant∷SetConstraintActiveStatus())""";
+      } SatisfyMultibodyPlantConstraints;
       // Symbol: drake::multibody::SelectDataForCollisionConstraintFunction
       struct /* SelectDataForCollisionConstraintFunction */ {
         // Source: drake/multibody/inverse_kinematics/differential_inverse_kinematics_system.h

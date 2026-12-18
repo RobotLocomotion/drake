@@ -1,0 +1,21 @@
+directives:
+  - add_model:
+      name: table
+      file: package://process_model_directives_test/simple_model.sdf
+      default_free_body_pose:
+        base:
+          base_frame: world
+          translation: [2, 0, 0]
+  - add_model:
+      name: part
+      file: package://process_model_directives_test/simple_model.sdf
+      default_free_body_pose:
+        base:
+          base_frame: table::base
+          translation: [0.25, 0, 0]
+  - add_model:
+      name: untethered_part
+      file: package://process_model_directives_test/simple_model.sdf
+      default_free_body_pose:
+        base:
+          translation: [4, 0, 0]

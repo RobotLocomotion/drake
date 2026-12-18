@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import types
 import typing
+import warnings
 
 import numpy as np
 import yaml
@@ -270,8 +271,50 @@ _LoadYamlOptions = collections.namedtuple(
         "allow_yaml_with_no_schema",
         "allow_schema_with_no_yaml",
         "retain_map_defaults",
+        # Remove with deprecation 2027-04-01.
+        "warning_allow_schema_with_no_yaml",
+        "warning_retain_map_defaults",
     ],
 )
+
+
+# Remove with deprecation 2027-04-01.
+@functools.cache
+def _drake_deprecation_warning_type():
+    try:
+        # Warn using DrakeDeprecationWarning if available.
+        from pydrake.common.deprecation import DrakeDeprecationWarning
+        return DrakeDeprecationWarning
+    except ImportError:
+        # Some downstream code of Drake imports yaml.py not surrounded by the
+        # rest of pydrake; we allow quiet degredation in that case.
+        return DeprecationWarning
+
+
+# Remove with deprecation 2027-04-01.
+def _warn_allow_schema_with_no_yaml():
+    warnings.warn(
+        "yaml_load_typed will no longer default allow_schema_with_no_yaml to "
+        "True after 2027-04-01. To load partial YAML, change schema=MySchema "
+        "to defaults=MySchema(). (Alternatively, pass specific option flags "
+        "directly to yaml_load_typed instead of using the default options.)",
+        category=_drake_deprecation_warning_type(),
+        # We need the [:-1] to work around cpython#126209 on Python < 3.14.
+        skip_file_prefixes=(__file__[:-1],),
+    )
+
+
+# Remove with deprecation 2027-04-01.
+def _warn_retain_map_defaults():
+    warnings.warn(
+        "yaml_load_typed will no longer default retain_map_defaults to "
+        "True after 2027-04-01. To load partial YAML, change schema=MySchema "
+        "to defaults=MySchema(). (Alternatively, pass specific option flags "
+        "directly to yaml_load_typed instead of using the default options.)",
+        category=_drake_deprecation_warning_type(),
+        # We need the [:-1] to work around cpython#126209 on Python < 3.14.
+        skip_file_prefixes=(__file__[:-1],),
+    )
 
 
 def _enumerate_field_types(schema):
@@ -375,7 +418,10 @@ def _convert_yaml_primitive_to_schema_type(*, yaml_value, value_schema):
             return int(yaml_value)
     # Allow parsing strings to numbers using Python's number parsers.
     if yaml_value_type is str and value_schema in (float, int):
-        return value_schema(yaml_value)
+        try:
+            return value_schema(yaml_value)
+        except ValueError:
+            return None
     # Allow parsing strings to bools iff they are in YAML 1.2 canonical form.
     if yaml_value_type is str and value_schema is bool:
         if yaml_value == "true":
@@ -452,6 +498,11 @@ def _merge_yaml_dict_item_into_target(
     # what was there.
     if generic_base in (list, typing.List):
         (value_type,) = generic_args
+        if not isinstance(yaml_value, list):
+            raise RuntimeError(
+                f"Expected a sequence for '{name}' but instead got yaml data"
+                f" of type {type(yaml_value)}"
+            )
         new_value = []
         for sub_yaml_value in yaml_value:
             sub_target = {
@@ -480,9 +531,20 @@ def _merge_yaml_dict_item_into_target(
         # This requirement matches what we have in C++. Allowing sequences
         # or maps as keys would mean we're no longer JSON-compatible.
         assert key_type is str
+        if not isinstance(yaml_value, collections.abc.Mapping):
+            raise RuntimeError(
+                f"Expected a mapping for '{name}' but instead got yaml data"
+                f" of type {type(yaml_value)}"
+            )
         if options.retain_map_defaults:
             old_value = getter()
             new_value = copy.deepcopy(old_value)
+            if old_value and options.warning_retain_map_defaults:
+                # This warning could end up being a false positive in case the
+                # yaml ended up overwriting every defaulted key. However, a
+                # non-empty dict default is not a common use case, so we won't
+                # bother trying to fine-tune the deprecation warning.
+                _warn_retain_map_defaults()
         else:
             new_value = dict()
         for sub_key, sub_yaml_value in yaml_value.items():
@@ -513,9 +575,9 @@ def _merge_yaml_dict_item_into_target(
                 setter(yaml_value)
                 return
             # Check if the scalar can be converted to the default type (i.e.,
-            # the first type in the Union) when no type tag has been given. If
-            # the default type is a primitive, we must be careful to use the
-            # safe conversion routine.
+            # the first type in the Union) when no type tag has been given,
+            # using the same scalar-promotion rules that we used earlier in this
+            # method (when handling primitives that were not part of a Union).
             default_type = generic_args[0]
             default_typed_value = None
             if default_type in list(_PRIMITIVE_YAML_TYPES):
@@ -523,11 +585,8 @@ def _merge_yaml_dict_item_into_target(
                     yaml_value=yaml_value,
                     value_schema=default_type,
                 )
-            else:
-                try:
-                    default_typed_value = default_type(yaml_value)
-                except Exception:
-                    pass
+            elif default_type == Path and yaml_value_type == str:
+                default_typed_value = Path(yaml_value)
             if default_typed_value is not None:
                 setter(default_typed_value)
                 return
@@ -594,6 +653,11 @@ def _merge_yaml_dict_item_into_target(
 
     # If the value_schema is neither primitive nor generic, then we'll assume
     # it's a directly-nested subclass.
+    if not isinstance(yaml_value, collections.abc.Mapping):
+        raise RuntimeError(
+            f"Expected a mapping for '{name}' but instead got yaml data"
+            f" of type {type(yaml_value)}"
+        )
     old_value = getter()
     new_value = copy.deepcopy(old_value)
     _merge_yaml_dict_into_target(
@@ -605,14 +669,40 @@ def _merge_yaml_dict_item_into_target(
     setter(new_value)
 
 
+class _StagedFields(dict):
+    """The new field values within a `_merge_yaml_dict_into_target`. A missing
+    name reads the field's old value from the `target`. Calling `apply()`
+    writes back all contained fields into the original `target`.
+    """
+
+    def __init__(self, target):
+        super().__init__()
+        self._target = target
+
+    def __missing__(self, name):
+        return _yaml_dump_get_attribute(obj=self._target, name=name)
+
+    def apply(self):
+        if hasattr(self._target, "_yaml_load_set_fields"):
+            self._target._yaml_load_set_fields(dict(self))
+        else:
+            for name, value in self.items():
+                setattr(self._target, name, value)
+
+
 def _merge_yaml_dict_into_target(*, options, yaml_dict, target, target_schema):
     """Merges the given yaml_dict into the given target (of given type).
     The target must be an instance of some dataclass or pybind11 class.
     The yaml_dict must be typed like the result of calling yaml_load (i.e.,
     raw strings, dictionaries, lists, etc.).
+
+    If the target has a _yaml_load_set_fields(fields) method, the new values
+    of only the fields that the yaml_dict sets are passed to it in one call,
+    instead of being set one by one.
     """
     assert isinstance(yaml_dict, collections.abc.Mapping), yaml_dict
     assert target is not None
+    staged_fields = _StagedFields(target)
     static_field_map = _enumerate_field_types(target_schema)
     schema_names = list(static_field_map.keys())
     schema_optionals = {
@@ -635,6 +725,8 @@ def _merge_yaml_dict_into_target(*, options, yaml_dict, target, target_schema):
         raise RuntimeError(
             f"The fields {missing_yaml_names} were missing in the yaml data"
         )
+    elif missing_yaml_names and options.warning_allow_schema_with_no_yaml:
+        _warn_allow_schema_with_no_yaml()
     for name, sub_schema in static_field_map.items():
         if name in yaml_dict:
             sub_value = yaml_dict[name]
@@ -644,6 +736,9 @@ def _merge_yaml_dict_into_target(*, options, yaml_dict, target, target_schema):
             # the existing value unchanged. Otherwise, we need to affirmatively
             # to set the target to the None value.
             if options.allow_schema_with_no_yaml:
+                if options.warning_allow_schema_with_no_yaml:
+                    if getattr(target, name, None) is not None:
+                        _warn_allow_schema_with_no_yaml()
                 continue
             sub_value = None
         else:
@@ -655,9 +750,10 @@ def _merge_yaml_dict_into_target(*, options, yaml_dict, target, target_schema):
             options=options,
             name=name,
             yaml_value=sub_value,
-            target=target,
+            target=staged_fields,
             value_schema=sub_schema,
         )
+    staged_fields.apply()
 
 
 def yaml_load_typed(
@@ -667,9 +763,9 @@ def yaml_load_typed(
     filename=None,
     child_name=None,
     defaults=None,
-    allow_yaml_with_no_schema=False,
-    allow_schema_with_no_yaml=True,
-    retain_map_defaults=True,
+    allow_yaml_with_no_schema=None,
+    allow_schema_with_no_yaml=None,
+    retain_map_defaults=None,
 ):
     """Loads either a ``data`` str or a ``filename`` against the given
     ``schema`` type and returns an instance of that type.
@@ -697,16 +793,23 @@ def yaml_load_typed(
             pairs that are specified by the schema being parsed into. In other
             words, the schema argument provides only an incomplete schema for
             the YAML data. This allows for parsing only a subset of the YAML
-            data.
+            data. When not provided defaults to ``False``.
         allow_schema_with_no_yaml: Allows the schema to provide more key-value
             pairs than are present in the YAML data. In other words, objects
             can have default values that are left intact unless the YAML data
-            provides a value.
+            provides a value. When not provided currently defaults to ``True``,
+            but see below.
         retain_map_defaults: If set to true, when parsing a Mapping the loader
            will merge the YAML data into the destination, instead of replacing
            the dict contents entirely. In other words, a Mapping field in a
            schema can have default values that are left intact unless the YAML
-           data provides a value *for that specific key*.
+           data provides a value *for that specific key*. When not provided
+           currently defaults to ``True``, but see below.
+
+    Currently ``allow_schema_with_no_yaml`` and ``retain_map_defaults`` default
+    to ``True``, but after 2027-04-01 they will change to ``defaults is not
+    None`` to match C++ behavior. Callers who intend to load partial YAML should
+    pass ``defaults=MySchema()`` not ``schema=MySchema``.
     """
 
     # Infer the schema when possible.
@@ -717,11 +820,29 @@ def yaml_load_typed(
             )
         schema = type(defaults)
 
-    # Choose the allow/retain setting in case none were provided.
+    # Manage the default options when not provided.
+    if allow_yaml_with_no_schema is None:
+        allow_yaml_with_no_schema = False
+    # For the remaining two arguments, on 2027-04-01 the meaning of `None` will
+    # change from `True` to `defaults is not None`, but for now we default to
+    # `True` for backwards compatibility (with deprecation warnings during
+    # loading if the user is relying on the deprecated behavior).
+    warning_allow_schema_with_no_yaml = False
+    if allow_schema_with_no_yaml is None:
+        allow_schema_with_no_yaml = True
+        if defaults is None:
+            warning_allow_schema_with_no_yaml = True
+    warning_retain_map_defaults = False
+    if retain_map_defaults is None:
+        retain_map_defaults = True
+        if defaults is None:
+            warning_retain_map_defaults = True
     options = _LoadYamlOptions(
         allow_yaml_with_no_schema=allow_yaml_with_no_schema,
         allow_schema_with_no_yaml=allow_schema_with_no_yaml,
         retain_map_defaults=retain_map_defaults,
+        warning_allow_schema_with_no_yaml=warning_allow_schema_with_no_yaml,
+        warning_retain_map_defaults=warning_retain_map_defaults,
     )
 
     # Create the result object.

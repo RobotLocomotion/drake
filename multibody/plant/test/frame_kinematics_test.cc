@@ -14,6 +14,7 @@
 #include "drake/multibody/plant/test/kuka_iiwa_model_tests.h"
 #include "drake/multibody/test_utilities/add_fixed_objects_to_plant.h"
 #include "drake/multibody/test_utilities/spatial_derivative.h"
+#include "drake/multibody/tree/fixed_offset_frame.h"
 #include "drake/multibody/tree/frame.h"
 #include "drake/multibody/tree/rigid_body.h"
 
@@ -650,6 +651,51 @@ TEST_F(KukaIiwaModelTests, FramesCalcRelativeSpatialAcceleration) {
       a_L3_L3H_W.dot(u_L3oHo_W) +
       1.0 / distance * (v_L3_L3H_W_magSquared - separation_speed_squared);
   EXPECT_NEAR(separation_acceleration1, separation_acceleration2, kTolerance);
+}
+
+// Frame kinematics use the frame's pose in the context, not its default pose.
+GTEST_TEST(MultibodyPlantTest, FixedOffsetFramePoseInContext) {
+  MultibodyPlant<double> plant(0.0);
+  const RigidBody<double>& body = plant.AddRigidBody(
+      "body", SpatialInertia<double>::SolidBoxWithMass(1.0, 0.1, 0.2, 0.3));
+  const RigidTransformd X_BF(Vector3<double>(1.0, 0.0, 0.0));
+  const RigidTransformd X_BG(math::RollPitchYawd(0.3, -0.2, 0.1),
+                             Vector3<double>(0.2, 0.5, -0.4));
+  const auto& frame_F = plant.AddFrame(
+      std::make_unique<FixedOffsetFrame<double>>("F", body.body_frame(), X_BF));
+  const auto& frame_G = plant.AddFrame(
+      std::make_unique<FixedOffsetFrame<double>>("G", body.body_frame(), X_BG));
+  plant.Finalize();
+  std::unique_ptr<Context<double>> context = plant.CreateDefaultContext();
+  plant.SetFreeBodyPose(context.get(), body,
+                        RigidTransformd(math::RollPitchYawd(0.4, 0.5, -0.6),
+                                        Vector3<double>(0.1, 0.2, 0.3)));
+  plant.SetFreeBodySpatialVelocity(
+      context.get(), body,
+      SpatialVelocity<double>(Vector3<double>(1.0, -2.0, 3.0),
+                              Vector3<double>(0.4, 0.5, 0.6)));
+
+  // Move F onto G in the context, so F's kinematics must now match G's.
+  frame_F.SetPoseInParentFrame(context.get(), X_BG);
+  EXPECT_TRUE(CompareMatrices(
+      frame_F.CalcSpatialVelocityInWorld(*context).get_coeffs(),
+      frame_G.CalcSpatialVelocityInWorld(*context).get_coeffs(), kTolerance));
+  EXPECT_TRUE(CompareMatrices(
+      frame_F.CalcSpatialAccelerationInWorld(*context).get_coeffs(),
+      frame_G.CalcSpatialAccelerationInWorld(*context).get_coeffs(),
+      kTolerance));
+  const Frame<double>& frame_W = plant.world_frame();
+  const Vector3<double> p(0.1, 0.2, 0.3);
+  EXPECT_TRUE(CompareMatrices(
+      plant
+          .CalcBiasSpatialAcceleration(*context, JacobianWrtVariable::kV,
+                                       frame_F, p, frame_W, frame_W)
+          .get_coeffs(),
+      plant
+          .CalcBiasSpatialAcceleration(*context, JacobianWrtVariable::kV,
+                                       frame_G, p, frame_W, frame_W)
+          .get_coeffs(),
+      kTolerance));
 }
 
 GTEST_TEST(MultibodyPlantTest, FixedWorldKinematics) {

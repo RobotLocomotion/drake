@@ -1487,6 +1487,29 @@ class TestPlant(unittest.TestCase):
             )
             self.assert_sane(Hs_V_ABp_E)
             self.assertEqual(Hs_V_ABp_E.shape, (nw, 6, nw))
+            Hs_V_ABp_E_with_J, Js_V_ABp_E = plant.CalcHessianSpatialVelocity(
+                context=context,
+                with_respect_to=wrt,
+                frame_B=plant.GetFrameByName("lower_link"),
+                p_BoBp_B=np.zeros(3),
+                frame_A=base_frame,
+                frame_E=world_frame,
+                return_jacobian=True,
+            )
+            numpy_compare.assert_equal(Hs_V_ABp_E_with_J, Hs_V_ABp_E)
+            Js_V_ABp_E_expected = plant.CalcJacobianSpatialVelocity(
+                context=context,
+                with_respect_to=wrt,
+                frame_B=plant.GetFrameByName("lower_link"),
+                p_BoBp_B=np.zeros(3),
+                frame_A=base_frame,
+                frame_E=world_frame,
+            )
+            numpy_compare.assert_float_allclose(
+                Js_V_ABp_E,
+                numpy_compare.to_float(Js_V_ABp_E_expected),
+                atol=1e-14,
+            )
             Js_w_AB_E = plant.CalcJacobianAngularVelocity(
                 context=context,
                 with_respect_to=wrt,
@@ -1905,7 +1928,7 @@ class TestPlant(unittest.TestCase):
     @TemplateSystem.define("AppliedForceTestSystem_")
     def AppliedForceTestSystem_(T):
         class Impl(LeafSystem_[T]):
-            def _construct(self, nv, target_body_index, converter=None):
+            def _construct(self, nv, target_body_index, *, converter):
                 LeafSystem_[T].__init__(self, converter=converter)
                 self.set_name("applied_force_test_system")
                 self.nv = nv
@@ -1920,7 +1943,7 @@ class TestPlant(unittest.TestCase):
                     "generalized_forces", self.nv, self.DoCalcVectorOutput
                 )
 
-            def _construct_copy(self, other, converter=None):
+            def _construct_copy(self, other, *, converter):
                 Impl._construct(
                     self, other.nv, other.target_body_index, converter=converter
                 )
@@ -4227,7 +4250,7 @@ class TestPlant(unittest.TestCase):
         self.assertEqual(contact_results.num_deformable_contacts(), 0)
         # Complains about index out of range.
         with self.assertRaisesRegex(
-            SystemExit, ".*i < num_deformable_contacts().*"
+            RuntimeError, ".*i < num_deformable_contacts().*"
         ):
             contact_results.deformable_contact_info(0)
 

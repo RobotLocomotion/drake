@@ -109,14 +109,16 @@ std::unique_ptr<geometry::Shape> MakeShapeFromSdfGeometry(
 
   switch (sdf_geometry.Type()) {
     case sdf::GeometryType::EMPTY: {
-      // TODO(azeey): We should deprecate use of <drake:capsule> and
-      // <drake:ellipsoid> per
-      // https://github.com/RobotLocomotion/drake/issues/14837
-
-      // Check for custom geometry tags, e.g. drake:capsule.
+      // Check for custom geometry tags, e.g. drake:capsule. They are deprecated
+      // in favor of the standard <capsule> and <ellipsoid> elements.
       if (sdf_geometry.Element()->HasElement("drake:capsule")) {
         const sdf::ElementPtr capsule_element =
             sdf_geometry.Element()->GetElement("drake:capsule");
+        diagnostic.Warning(
+            capsule_element,
+            "The <drake:capsule> element is deprecated; use the standard "
+            "<capsule> element, which has the same <radius> and <length>. "
+            "This will be removed from Drake on or after 2027-04-01.");
         CheckSupportedElements(diagnostic, capsule_element,
                                {"radius", "length"});
         std::optional<const double> radius =
@@ -129,6 +131,12 @@ std::unique_ptr<geometry::Shape> MakeShapeFromSdfGeometry(
       } else if (sdf_geometry.Element()->HasElement("drake:ellipsoid")) {
         const sdf::ElementPtr ellipsoid_element =
             sdf_geometry.Element()->GetElement("drake:ellipsoid");
+        diagnostic.Warning(
+            ellipsoid_element,
+            "The <drake:ellipsoid> element is deprecated; use the standard "
+            "<ellipsoid> element, with the half-axis lengths a, b, c given as "
+            "<radii>a b c</radii>. This will be removed from Drake on or "
+            "after 2027-04-01.");
         CheckSupportedElements(diagnostic, ellipsoid_element, {"a", "b", "c"});
         std::optional<const double> a =
             GetChildElementValue<double>(diagnostic, ellipsoid_element, "a");

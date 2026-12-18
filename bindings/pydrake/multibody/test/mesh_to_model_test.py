@@ -41,8 +41,12 @@ def _parse_model_no_throw(sdf_file: Path, package_xml: Path | None = None):
     should be invoked for every interesting variation of an _expected_
     valid SDFormat file.
 
-    If package_xml is given, it will be added to the parser.
+    If package_xml is given, it will be added to the parser. Otherwise, a
+    package.xml next to the file (as created by the default "auto" package
+    mode) will be added, if there is one.
     """
+    if package_xml is None and (Path(sdf_file).parent / "package.xml").exists():
+        package_xml = Path(sdf_file).parent / "package.xml"
     builder = DiagramBuilder()
     plant, _ = AddMultibodyPlantSceneGraph(builder, 0.0)
     parser = Parser(plant)
@@ -352,6 +356,23 @@ class TestModelMaker(unittest.TestCase):
             MeshModelMaker(
                 mesh_path="", output_dir="", at_com=True, p_GoBo=(1, 2, 3)
             )
+
+    def test_package_default(self):
+        # The default is "auto": the uri is a package uri, not a filename.
+        package_dir = self._temp_dir / "package_default"
+        package_dir.mkdir()
+        package_obj_path = package_dir / "box.obj"
+        shutil.copy(self._obj_path, package_obj_path)
+
+        dut = MeshModelMaker(mesh_path=package_obj_path, output_dir=package_dir)
+
+        self.assertEqual(dut.encoded_package, "auto")
+        dut.make_model()
+        self.assertTrue((package_dir / "package.xml").exists())
+        self.assertRegex(
+            _file_contents(package_dir / "box.sdf"),
+            "<uri>package://package_default/box.obj</uri>",
+        )
 
     def test_package_none(self):
         # "none" gives us a relative path.

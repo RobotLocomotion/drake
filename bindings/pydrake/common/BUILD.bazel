@@ -93,6 +93,7 @@ drake_pybind_library(
     py_srcs = [
         "_common_extra.py",
         "_eigen_geometry_extra.py",
+        "_symbolic_array.py",
         "_value_extra.py",
         "all.py",
         "compatibility.py",
@@ -499,8 +500,6 @@ drake_py_library(
 # API.
 drake_py_unittest(
     name = "deprecation_test",
-    # kcov messes with module ref counts.
-    opt_out_conditions = ["//tools/kcov:enabled"],
     deps = [
         ":common",
         ":deprecation_example",

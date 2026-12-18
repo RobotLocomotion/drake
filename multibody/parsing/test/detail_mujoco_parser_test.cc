@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -1106,6 +1107,102 @@ TEST_F(MujocoParserTest, MeshFileRelativePathFromFile) {
   ASSERT_TRUE(mesh->source().is_path());
   EXPECT_EQ(mesh->source().path(), box_obj_);
   EXPECT_TRUE(CompareMatrices(mesh->scale3(), Vector3d::Constant(1.0)));
+}
+
+// A physically invalid inertia in an <inertial> tag is reported through the
+// diagnostic policy, in all build modes, and the parser continues with a
+// plausible placeholder.
+TEST_F(MujocoParserTest, InertialInvalidInertia) {
+  constexpr const char* kBase = R"""(
+<mujoco model="{}">
+  <worldbody>
+    <body name="body1">
+      <inertial mass="{}" {}/>
+    </body>
+  </worldbody>
+</mujoco>
+)""";
+
+  // Moments that violate the triangle inequality: 1 + 1 < 5.
+  EXPECT_NO_THROW(AddModelFromString(
+      fmt::format(kBase, "diag", 1, "diaginertia='1 1 5'"), "diag"));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*While parsing inertia matrix.*"));
+
+  EXPECT_NO_THROW(AddModelFromString(
+      fmt::format(kBase, "full", 1, "fullinertia='1 1 5 0 0 0'"), "full"));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*While parsing inertia matrix.*"));
+
+  // Negative mass is also invalid.
+  EXPECT_NO_THROW(AddModelFromString(
+      fmt::format(kBase, "negative_mass", -1, "diaginertia='1 1 1'"),
+      "negative_mass"));
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*central inertia.*"));
+
+  // Each time, the body got a physically valid placeholder.
+  for (const char* name : {"diag", "full", "negative_mass"}) {
+    const SpatialInertia<double>& M =
+        plant_->GetBodyByName("body1", plant_->GetModelInstanceByName(name))
+            .default_spatial_inertia();
+    EXPECT_TRUE(M.IsPhysicallyValid()) << name;
+    EXPECT_GT(M.get_mass(), 0.0) << name;
+  }
+}
+
+// An invalid inertia on a body whose inertial frame is offset from the body
+// frame still yields a physically valid placeholder.
+TEST_F(MujocoParserTest, InertialInvalidInertiaWithOffset) {
+  AddModelFromString(R"""(
+<mujoco model="test">
+  <worldbody>
+    <body name="body1">
+      <inertial pos="0.1 0.2 0.3" mass="1" diaginertia="1 1 5"/>
+    </body>
+  </worldbody>
+</mujoco>
+)""",
+                     "test");
+  EXPECT_THAT(TakeWarning(), MatchesRegex(".*While parsing inertia matrix.*"));
+  EXPECT_TRUE(plant_->GetBodyByName("body1")
+                  .default_spatial_inertia()
+                  .IsPhysicallyValid());
+}
+
+// The pose of the inertial frame applies to a diaginertia. Here F is rotated
+// 90 degrees about z (swapping x and y moments) and offset from B.
+TEST_F(MujocoParserTest, InertialDiagInertiaWithPose) {
+  AddModelFromString(R"""(
+<mujoco model="test">
+  <worldbody>
+    <body name="body1">
+      <inertial pos="0.1 0.2 0.3" euler="0 0 90" mass="2"
+                diaginertia="1 2 3"/>
+    </body>
+  </worldbody>
+</mujoco>
+)""",
+                     "test");
+  const SpatialInertia<double> expected =
+      SpatialInertia<double>::MakeFromCentralInertia(
+          2.0, Vector3d(0.1, 0.2, 0.3), RotationalInertia<double>(2, 1, 3));
+  EXPECT_TRUE(CompareMatrices(plant_->GetBodyByName("body1")
+                                  .default_spatial_inertia()
+                                  .CopyToFullMatrix6(),
+                              expected.CopyToFullMatrix6(), 1e-12));
+}
+
+// A massless body (zero mass and zero inertia) is valid.
+TEST_F(MujocoParserTest, InertialMassless) {
+  AddModelFromString(R"""(
+<mujoco model="test">
+  <worldbody>
+    <body name="body1">
+      <inertial mass="0" diaginertia="0 0 0"/>
+    </body>
+  </worldbody>
+</mujoco>
+)""",
+                     "test");
+  EXPECT_EQ(plant_->GetBodyByName("body1").default_mass(), 0.0);
 }
 
 TEST_F(MujocoParserTest, InertialFromGeometry) {

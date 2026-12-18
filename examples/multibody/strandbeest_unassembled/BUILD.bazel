@@ -31,13 +31,14 @@ drake_cc_binary(
     deps = [
         "//common:essential",
         "//common/trajectories:piecewise_polynomial",
-        "//examples/multibody/four_bar:assemble_welds",
         "//geometry:collision_filter_declaration",
         "//geometry:scene_graph",
         "//math:geometric_transform",
+        "//multibody/inverse_kinematics",
         "//multibody/parsing",
         "//multibody/plant",
         "//multibody/tree",
+        "//solvers:ipopt_solver",
         "//solvers:mathematical_program_result",
         "//systems/analysis:simulator",
         "//systems/analysis:simulator_gflags",
@@ -60,11 +61,12 @@ drake_cc_googletest(
     name = "jansen_leg_assembly_test",
     data = [":models"],
     deps = [
-        "//examples/multibody/four_bar:assemble_welds",
         "//math:geometric_transform",
+        "//multibody/inverse_kinematics",
         "//multibody/parsing",
         "//multibody/plant",
         "//multibody/tree",
+        "//solvers:ipopt_solver",
     ],
 )
 

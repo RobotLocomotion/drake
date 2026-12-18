@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/math/rotation_matrix.h"
 #include "drake/multibody/inverse_kinematics/test/inverse_kinematics_test_utilities.h"
 
@@ -137,6 +138,35 @@ TEST_F(IiwaKinematicConstraintTest, OrientationConstraintConstructionError) {
                             math::RotationMatrix<double>::Identity(), -0.01,
                             plant_context_),
       std::invalid_argument);
+
+  // A frame from another plant. Its index is valid in plant_ too, so without a
+  // check the constraint would silently use the wrong frame.
+  const RotationMatrixd I;
+  MultibodyPlant<double> other_plant(0.0);
+  other_plant.Finalize();
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      OrientationConstraint(plant_, other_plant.world_frame(), I,
+                            plant_->GetFrameByName("iiwa_link_3"), I, 0.1,
+                            plant_context_),
+      ".*&frameAbar.GetParentPlant\\(\\) == plant.*");
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      OrientationConstraint(plant_, plant_->GetFrameByName("iiwa_link_7"), I,
+                            other_plant.world_frame(), I, 0.1, plant_context_),
+      ".*&frameBbar.GetParentPlant\\(\\) == plant.*");
+  const auto other_plant_autodiff =
+      systems::System<double>::ToAutoDiffXd(other_plant);
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      OrientationConstraint(plant_autodiff_.get(),
+                            other_plant_autodiff->world_frame(), I,
+                            plant_autodiff_->GetFrameByName("iiwa_link_3"), I,
+                            0.1, plant_context_autodiff_.get()),
+      ".*&frameAbar.GetParentPlant\\(\\) == plant.*");
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      OrientationConstraint(plant_autodiff_.get(),
+                            plant_autodiff_->GetFrameByName("iiwa_link_7"), I,
+                            other_plant_autodiff->world_frame(), I, 0.1,
+                            plant_context_autodiff_.get()),
+      ".*&frameBbar.GetParentPlant\\(\\) == plant.*");
 }
 
 }  // namespace

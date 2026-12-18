@@ -13,6 +13,7 @@
 #include "drake/multibody/inverse_kinematics/minimum_distance_upper_bound_constraint.h"
 #include "drake/multibody/inverse_kinematics/orientation_constraint.h"
 #include "drake/multibody/inverse_kinematics/orientation_cost.h"
+#include "drake/multibody/inverse_kinematics/orientation_vector_constraint.h"
 #include "drake/multibody/inverse_kinematics/point_to_line_distance_constraint.h"
 #include "drake/multibody/inverse_kinematics/point_to_point_distance_constraint.h"
 #include "drake/multibody/inverse_kinematics/polyhedron_constraint.h"
@@ -111,6 +112,17 @@ InverseKinematics::AddOrientationConstraint(
     double angle_bound) {
   auto constraint = std::make_shared<OrientationConstraint>(
       &plant_, frameAbar, R_AbarA, frameBbar, R_BbarB, angle_bound,
+      get_mutable_context());
+  return prog_->AddConstraint(constraint, q_);
+}
+
+solvers::Binding<solvers::Constraint>
+InverseKinematics::AddOrientationVectorConstraint(
+    const Frame<double>& frameAbar, const math::RotationMatrix<double>& R_AbarA,
+    const Frame<double>& frameBbar, const math::RotationMatrix<double>& R_BbarB,
+    double angle_tolerance) {
+  auto constraint = std::make_shared<OrientationVectorConstraint>(
+      &plant_, frameAbar, R_AbarA, frameBbar, R_BbarB, angle_tolerance,
       get_mutable_context());
   return prog_->AddConstraint(constraint, q_);
 }

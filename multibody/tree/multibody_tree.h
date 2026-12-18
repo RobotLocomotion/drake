@@ -893,13 +893,6 @@ class MultibodyTree {
   std::set<LinkIndex> GetLinksOutboardOfLinks(
       const std::vector<LinkIndex>& link_indexes) const;
 
-  // Returns the mobilizer model for joint with index `joint_index`. The index
-  // is invalid if the joint is not modeled with a mobilizer.
-  MobodIndex get_joint_mobilizer(JointIndex joint_index) const {
-    DRAKE_DEMAND(has_joint(joint_index));
-    return joint_to_mobilizer_.at(joint_index);
-  }
-
   // Model instance accessors
 
   // Many functions on MultibodyTree expect vectors of tree state or
@@ -1305,7 +1298,8 @@ class MultibodyTree {
                                   const Eigen::Ref<const Vector3<T>>& p_BP,
                                   const Frame<T>& frame_A,
                                   const Frame<T>& frame_E,
-                                  std::vector<Matrix6X<T>>* Hs_V_ABp_E) const;
+                                  std::vector<Matrix6X<T>>* Hs_V_ABp_E,
+                                  EigenPtr<MatrixX<T>> Js_V_ABp_E) const;
 
   // See MultibodyPlant method.
   void CalcJacobianAngularVelocity(const systems::Context<T>& context,
@@ -1517,8 +1511,11 @@ class MultibodyTree {
   // accelerations that is, the generalized velocities' time derivatives, and
   // stores them in the acceleration kinematics cache `ac`.
   // These include:
-  // - Spatial acceleration `A_WB` for each body B in the model as measured and
-  //   expressed in the world frame W.
+  // - The generalized accelerations vdot (a copy of `known_vdot`).
+  // - Spatial acceleration `A_WB` for each mobod B in the model as measured
+  //   and expressed in the world frame W.
+  // - Spatial acceleration `A_WL` for each link L in the model as measured
+  //   and expressed in the world frame W.
   //
   // @param[in] context
   //   The context containing the state of the MultibodyTree model.
@@ -1530,7 +1527,7 @@ class MultibodyTree {
   //   `context`.
   // @param[in] known_vdot
   //   A vector with the generalized accelerations for the full MultibodyTree
-  //   model.
+  //   model. It may be `ac->get_vdot()` itself.
   // @param[out] ac
   //   A pointer to a valid, non nullptr, acceleration kinematics cache. This
   //   method aborts if `ac` is nullptr.
@@ -1544,10 +1541,10 @@ class MultibodyTree {
       const VelocityKinematicsCache<T>& vc, const VectorX<T>& known_vdot,
       AccelerationKinematicsCache<T>* ac) const;
 
-  // See MultibodyPlant method.
+  // See MultibodyPlant::CalcSpatialAccelerationsFromVdot().
   // @warning The output parameter `A_WB_array` is indexed by MobodIndex,
   // while MultibodyPlant's method returns accelerations indexed by BodyIndex.
-  void CalcSpatialAccelerationsFromVdot(
+  void CalcMobodSpatialAccelerationsFromVdot(
       const systems::Context<T>& context, const PositionKinematicsCache<T>& pc,
       const VelocityKinematicsCache<T>& vc, const VectorX<T>& known_vdot,
       std::vector<SpatialAcceleration<T>>* A_WB_array) const;
@@ -2689,6 +2686,7 @@ class MultibodyTree {
 
   // For a frame Bp fixed/welded to both a frame_B and a body_A, this method
   // shifts spatial acceleration in the world frame W from body_A to frame_Bp.
+  // @param[in] context The state of the multibody system.
   // @param[in] frame_B A frame that is fixed/welded to body_A.
   //            frame_Bp is fixed to frame_B, shifted by p_BoBp_B.
   // @param[in] p_BoBp_B Position vector from Bo (frame_B's origin) to the
@@ -2702,24 +2700,26 @@ class MultibodyTree {
   // respect to speeds 𝑠 (𝑠 = q̇ or 𝑠 = v)). It then returns A𝑠Bias_WBp_W (point
   // Bp's bias spatial acceleration in W, expressed in W with respect to 𝑠).
   SpatialAcceleration<T> ShiftSpatialAccelerationInWorld(
-      const Frame<T>& frame_B, const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
+      const systems::Context<T>& context, const Frame<T>& frame_B,
+      const Eigen::Ref<const Vector3<T>>& p_BoBp_B,
       const SpatialAcceleration<T>& A_WA_W,
       const PositionKinematicsCache<T>& pc,
       const VelocityKinematicsCache<T>& vc) const;
 
-  // For all mobods, calculate bias spatial acceleration in the world frame W.
+  // For all mobods and links, calculate bias spatial acceleration in the world
+  // frame W.
   // @param[in] context The state of the multibody system.
   // @param[in] with_respect_to Enum equal to JacobianWrtVariable::kQDot or
   // JacobianWrtVariable::kV, indicating whether the spatial acceleration bias
   // is with respect to 𝑠 = q̇ or 𝑠 = v.
-  // @param[out] AsBias_WB_all Each mobod's spatial acceleration bias in world
-  // frame W, with respect to speeds 𝑠 (𝑠 = q̇ or 𝑠 = v), expressed in frame W.
+  // @param[out] AsBias_all On return, holds each mobod's spatial acceleration
+  // bias A𝑠Bias_WB and each link's A𝑠Bias_WL in world frame W, with respect to
+  // speeds 𝑠 (𝑠 = q̇ or 𝑠 = v), expressed in frame W. Its vdot is zero.
   // @throws std::exception if with_respect_to is not JacobianWrtVariable::kV
-  // @throws std::exception if AsBias_WB_all is nullptr.
-  // @throws std::exception if AsBias_WB_all.size() is not num_mobods().
+  // @throws std::exception if AsBias_all is nullptr.
   void CalcAllBodyBiasSpatialAccelerationsInWorld(
       const systems::Context<T>& context, JacobianWrtVariable with_respect_to,
-      std::vector<SpatialAcceleration<T>>* AsBias_WB_all) const;
+      AccelerationKinematicsCache<T>* AsBias_all) const;
 
   // This method returns the spatial momentum of a list of links in the
   // world frame W, about the world origin Wo, expressed in the world frame W.
@@ -2808,17 +2808,28 @@ class MultibodyTree {
 
   // Given the state of this model in `context` and a known vector
   // of generalized accelerations `known_vdot`, this method computes the
-  // spatial acceleration `A_WB` for each body as measured and expressed in the
-  // world frame W.
+  // spatial acceleration `A_WB` for each mobod B as measured and expressed in
+  // the world frame W.
   //
   // Iff `ignore_velocities = true` velocity values stored in `context` are
   // ignored and are assumed to be zero. Therefore, Velocity kinematics and
   // velocity dependent terms that become zero (such as bias terms) are not
   // computed to avoid unnecessary work.
-  void CalcSpatialAccelerationsFromVdot(
+  void CalcMobodSpatialAccelerationsFromVdot(
       const systems::Context<T>& context, const VectorX<T>& known_vdot,
       bool ignore_velocities,
       std::vector<SpatialAcceleration<T>>* A_WB_array) const;
+
+  // Given the spatial acceleration A_WB of every mobod B already in `ac`, sets
+  // the spatial acceleration A_WL of every link L in `ac`. A_WL is the same as
+  // A_WB for B's active link; other links that follow B are rigidly attached
+  // to it so A_WL is a shift of A_WB. Links on anchored mobods are skipped;
+  // their zero accelerations were set when `ac` was constructed. Every path
+  // that computes acceleration kinematics must call this.
+  // @pre pc and vc are in sync with the A_WB values in `ac`.
+  void CalcLinkSpatialAccelerations(const PositionKinematicsCache<T>& pc,
+                                    const VelocityKinematicsCache<T>& vc,
+                                    AccelerationKinematicsCache<T>* ac) const;
 
   // Helper method for Jacobian methods, namely CalcJacobianAngularVelocity(),
   // CalcJacobianTranslationalVelocity(), and CalcJacobianSpatialVelocity().
@@ -2964,12 +2975,6 @@ class MultibodyTree {
   // by level (a.k.a depth) in the SpanningForest, starting with 0 for World.
   // body_node_levels_[i] contains the list of all MobodIndexes at level i.
   std::vector<std::vector<MobodIndex>> body_node_levels_;
-
-  // Joint to Mobilizer map, of size num_joints(). For a joint with index
-  // joint_index, mobilizer_index = joint_to_mobilizer_[joint_index] maps to the
-  // mobilizer model of the joint, or an invalid index if the joint is modeled
-  // with constraints instead.
-  std::unordered_map<JointIndex, MobodIndex> joint_to_mobilizer_;
 
   // Maps the default body poses of all floating bodies AND bodies touched by
   // MultibodyPlant::SetDefaultFloatingBaseBodyPose(). During Finalize(), the
