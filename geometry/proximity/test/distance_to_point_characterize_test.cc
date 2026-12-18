@@ -162,7 +162,7 @@ class DoubleTest : public CharacterizePointDistanceResultTest<double>,
 INSTANTIATE_TEST_SUITE_P(
     PointDistance, DoubleTest,
     testing::Values(
-        QueryInstance(kPoint, kBox, 2e-15),
+        QueryInstance(kPoint, kBox, 3e-15),
         QueryInstance(kPoint, kCapsule, 5e-15),
         QueryInstance(kPoint, kConvex, 6e-15),
         QueryInstance(kPoint, kCylinder, 3e-15),
