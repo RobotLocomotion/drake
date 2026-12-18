@@ -5,7 +5,7 @@
 #include <string>
 
 #include "drake/common/autodiff.h"
-#include "drake/common/drake_throw.h"
+#include "drake/common/drake_assert.h"
 #include "drake/common/nice_type_name.h"
 #include "drake/multibody/tree/frame_body_pose_cache.h"
 #include "drake/multibody/tree/multibody_element.h"

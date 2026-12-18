@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "drake/common/drake_throw.h"
+#include "drake/common/drake_assert.h"
 #include "drake/common/never_destroyed.h"
 #include "drake/geometry/render/render_label.h"
 

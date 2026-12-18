@@ -1,4 +1,7 @@
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcpp"
 #include "drake/common/drake_throw.h"
+#pragma GCC diagnostic pop
 
 #include <stdexcept>
 #include <string>

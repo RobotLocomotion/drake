@@ -1,7 +1,7 @@
 #pragma once
 
+#include "drake/common/drake_assert.h"
 #include "drake/common/drake_copyable.h"
-#include "drake/common/drake_throw.h"
 #include "drake/lcmt_panda_command.hpp"
 #include "drake/manipulation/franka_panda/panda_constants.h"
 #include "drake/systems/framework/leaf_system.h"
