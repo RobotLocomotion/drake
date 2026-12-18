@@ -12,7 +12,7 @@
 
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/geometry/meshcat.h"
-#include "drake/geometry/meshcat_internal.h"
+#include "drake/geometry/meshcat_path_internal.h"
 #include "drake/lcm/drake_lcm.h"
 #include "drake/systems/analysis/simulator.h"
 
@@ -283,9 +283,10 @@ GTEST_TEST(VisualizationConfigFunctionsTest, ApplySurfaceVelocity) {
   // The evidence that ApplyVisualizationConfig() has done the right thing is
   // that we get the crawl_* properties set on the target geometry.
   diagram->ForcedPublish(*context);
-  const std::string path = fmt::format(
-      "illustration/belt/{}",
-      geometry::internal::TransformGeometryName(geometry_id, inspector));
+  const std::string path =
+      geometry::internal::DrakeMeshcatPath::FromMeshcatPath("illustration/belt")
+          .AppendScopedName(inspector.GetName(geometry_id))
+          .ToString();
   EXPECT_FALSE(meshcat->GetPackedProperty(path, "crawl_axis").empty());
   EXPECT_FALSE(meshcat->GetPackedProperty(path, "crawl_displacement").empty());
 }

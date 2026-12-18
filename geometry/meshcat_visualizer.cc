@@ -11,7 +11,7 @@
 #include "drake/common/extract_double.h"
 #include "drake/common/overloaded.h"
 #include "drake/geometry/meshcat_graphviz.h"
-#include "drake/geometry/meshcat_internal.h"
+#include "drake/geometry/meshcat_path_internal.h"
 #include "drake/geometry/proximity/polygon_to_triangle_mesh.h"
 #include "drake/geometry/proximity/volume_to_surface_mesh.h"
 #include "drake/geometry/utilities.h"
@@ -234,7 +234,11 @@ void MeshcatVisualizer<T>::BroadcastDeformables(
           internal::convert_to_double(vertex_positions[i]));
 
       const std::string final_sub_path =
-          num_render_meshes == 1 ? path : fmt::format("{}/{}", path, i);
+          num_render_meshes == 1
+              ? path
+              : internal::DrakeMeshcatPath::FromMeshcatPath(path)
+                    .AppendName(std::to_string(i))
+                    .ToString();
       meshcat_->SetObject(final_sub_path, colored_meshes[i].mesh,
                           colored_meshes[i].diffuse);
     }
@@ -263,18 +267,11 @@ void MeshcatVisualizer<T>::SetObjects(
   // This code is arbitrarily flattening it because the current SceneGraph API
   // is insufficient to support walking the tree.
   for (FrameId frame_id : inspector.GetAllFrameIds()) {
-    const std::string frame_name = frame_id == inspector.world_frame_id()
-                                       ? std::string{}
-                                       : inspector.GetName(frame_id);
-    std::string frame_path =
-        frame_id == inspector.world_frame_id()
-            ? params_.prefix
-            : fmt::format("{}/{}", params_.prefix, frame_name);
-    // MultibodyPlant declares frames with SceneGraph using "::". We replace
-    // those with `/` here to expose the full tree to Meshcat.
-    size_t pos = 0;
-    while ((pos = frame_path.find("::", pos)) != std::string::npos) {
-      frame_path.replace(pos++, 2, "/");
+    // Apply the visualizer's prefix to the path implied by the frame's name.
+    internal::DrakeMeshcatPath frame_path =
+        internal::DrakeMeshcatPath::FromMeshcatPath(params_.prefix);
+    if (frame_id != inspector.world_frame_id()) {
+      frame_path.AppendScopedName(inspector.GetName(frame_id));
     }
 
     const MeshcatVisualizerSurfaceVelocityData* surface_velocity_data = nullptr;
@@ -297,9 +294,10 @@ void MeshcatVisualizer<T>::SetObjects(
       }
 
       // We'll turn scoped names into meshcat paths.
-      const std::string geometry_name =
-          internal::TransformGeometryName(geom_id, inspector);
-      std::string path = fmt::format("{}/{}", frame_path, geometry_name);
+      const std::string& geometry_name = inspector.GetName(geom_id);
+      std::string path = internal::DrakeMeshcatPath(frame_path)
+                             .AppendScopedName(geometry_name)
+                             .ToString();
       const Rgba rgba = properties.GetPropertyOrDefault("phong", "diffuse",
                                                         params_.default_color);
       const std::string diffuse_map = properties.GetPropertyOrDefault(
@@ -350,8 +348,10 @@ void MeshcatVisualizer<T>::SetObjects(
         // visualize. For now, we only accept deformable geometry imported from
         // a .vtk extension.
         if (is_a_deformable_geometry) {
-          path = fmt::format("{}/{}/{}", frame_path, "deformable_geometries",
-                             geometry_name);
+          path = internal::DrakeMeshcatPath(frame_path)
+                     .AppendName("deformable_geometries")
+                     .AppendScopedName(geometry_name)
+                     .ToString();
 
           RegisterDeformable(query_object, geom_id);
         } else {
@@ -383,7 +383,7 @@ void MeshcatVisualizer<T>::SetObjects(
     }
 
     if (frame_has_any_geometry && (frame_id != inspector.world_frame_id())) {
-      dynamic_frames_[frame_id] = frame_path;
+      dynamic_frames_[frame_id] = frame_path.ToString();
       frames_to_delete.erase(frame_id);  // Don't delete this one.
     }
   }

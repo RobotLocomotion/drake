@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include "drake/common/test_utilities/expect_no_throw.h"
+#include "drake/geometry/meshcat_path_internal.h"
 #include "drake/geometry/meshcat_types_internal.h"
 
 namespace drake {
@@ -19,6 +20,7 @@ using Eigen::Matrix3Xi;
 using Eigen::Vector3d;
 using Eigen::VectorXd;
 using geometry::Meshcat;
+using geometry::internal::DrakeMeshcatPath;
 
 // Helper to query meshcat whether an item is visible or not.
 bool visible(const Meshcat& meshcat, std::string_view path) {
@@ -66,8 +68,10 @@ GTEST_TEST(HydroelasticContactVisualizer, TestZeroForceOrMoment) {
                      zero_moment_C_W, p_WV, faces, pressure});
     DRAKE_EXPECT_NO_THROW(visualizer.Update(0, items));
 
-    const std::string path = fmt::format("{}/{}+{}", params.prefix,
-                                         items[0].body_A, items[0].body_B);
+    const std::string path =
+        DrakeMeshcatPath::FromMeshcatPath(params.prefix)
+            .AppendName(fmt::format("{}+{}", items[0].body_A, items[0].body_B))
+            .ToString();
     EXPECT_TRUE(visible(*meshcat, path + "/force_C_W"));
     EXPECT_FALSE(visible(*meshcat, path + "/moment_C_W"));
   }
@@ -78,8 +82,10 @@ GTEST_TEST(HydroelasticContactVisualizer, TestZeroForceOrMoment) {
                      non_zero_moment_C_W, p_WV, faces, pressure});
     DRAKE_EXPECT_NO_THROW(visualizer.Update(0, items));
 
-    const std::string path = fmt::format("{}/{}+{}", params.prefix,
-                                         items[0].body_A, items[0].body_B);
+    const std::string path =
+        DrakeMeshcatPath::FromMeshcatPath(params.prefix)
+            .AppendName(fmt::format("{}+{}", items[0].body_A, items[0].body_B))
+            .ToString();
     EXPECT_FALSE(visible(*meshcat, path + "/force_C_W"));
     EXPECT_TRUE(visible(*meshcat, path + "/moment_C_W"));
   }

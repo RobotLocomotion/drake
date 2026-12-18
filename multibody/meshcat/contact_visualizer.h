@@ -34,6 +34,11 @@ on the GeometryIds) but is stable during a simulation. The most common use of
 this system is to connect its input port to the contact results output port of a
 MultibodyPlant.
 
+Each contact pair is placed in Meshcat at a path named for the two bodies. As
+with geometry::MeshcatVisualizer, any "/" _within_ a body name is replaced with
+"⌿" (U+233F APL FUNCTIONAL SYMBOL SLASH BAR). Users should avoid using the "⌿"
+character in the names of model instances, bodies, frames, or geometries.
+
  @system
  name: ContactVisualizer
  input_ports:

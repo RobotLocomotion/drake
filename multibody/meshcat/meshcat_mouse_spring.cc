@@ -1,11 +1,17 @@
 #include "drake/multibody/meshcat/meshcat_mouse_spring.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
+
 #include "drake/common/drake_assert.h"
+#include "drake/geometry/meshcat_path_internal.h"
 #include "drake/geometry/scene_graph_inspector.h"
 #include "drake/multibody/math/spatial_algebra.h"
 #include "drake/multibody/plant/externally_applied_spatial_force.h"
@@ -66,22 +72,17 @@ MeshcatMouseSpring::~MeshcatMouseSpring() = default;
 void MeshcatMouseSpring::BuildPathToBodyMap(
     const SceneGraph<double>& scene_graph) {
   const SceneGraphInspector<double>& inspector = scene_graph.model_inspector();
+  // Note: we assume that every body has a unique Meshcat path.
   for (const FrameId frame_id : inspector.GetAllFrameIds()) {
     if (frame_id == inspector.world_frame_id()) continue;
     const RigidBody<double>* body = plant_.GetBodyFromFrameId(frame_id);
     if (body == nullptr) continue;  // Not a body frame of this plant.
-    // MeshcatVisualizer publishes each frame's geometry under a node named by
-    // the frame's name with "::" model-instance separators replaced by "/",
-    // e.g. "/drake/<prefix>/my_model/my_body/<geometry>". We read that frame
-    // name straight from SceneGraph (rather than reconstructing it from the
-    // plant) and key on it ("my_model/my_body"), matching it within the dragged
-    // path below.
-    std::string path = inspector.GetName(frame_id);
-    for (size_t pos = 0; (pos = path.find("::", pos)) != std::string::npos;) {
-      path.replace(pos, 2, "/");
-      pos += 1;  // Start searching after the newly inserted `/`.
-    }
-    path_to_body_[std::move(path)] = body->index();
+    // We assume the paths will come from MeshcatVisualizer, so use the same
+    // logic to build path names here.
+    path_to_body_.emplace(geometry::internal::DrakeMeshcatPath::FromScopedName(
+                              inspector.GetName(frame_id))
+                              .ToString(),
+                          body->index());
   }
 }
 
@@ -181,42 +182,44 @@ std::optional<BodyIndex> FindBodyForPath(
     const std::string& path) {
   // Identify the body associated with `path`.
   //
-  //  1) Search for the stored body path segment in `path`. It must appear
-  //     prefixed by `/` (so "foo" doesn't match "some_foo"), and either be
-  //     suffixed by '/' or be at the end of the path string.
-  //     - We do a left search to find the portion of the path that is closest
-  //       to the root of meshcat's scene hierarchy.
-  //  2) Because not all path segments consist of "model/body" (i.e., those
+  //  1) Search for each body's path as a contiguous run of the node names
+  //     in `path`. Node names never contain "/" (see DrakeMeshcatPath), so
+  //     anchoring both the body's path and `path` with "/" on each end means
+  //     only whole node names match; "foo" doesn't match "some_foo".
+  //  2) Because not all bodies are named with "model/body" (i.e., those
   //     bodies in the default model and world model instances), we need to make
   //     sure "body" doesn't match "m1/body", "m2/body", etc. As both "body"
-  //     and "m1/body" would match "drake/foo/m1/body", we prefer the *longest*
-  //     matching path segment (the pre- and post `/` delimiters prevent us from
-  //     catching false matches based on common substrings).
+  //     and "m1/body" would match "/drake/foo/m1/body", we prefer the match
+  //     with the *most* node names.
   //
   // Note: we don't have to worry about multiple matches (e.g., matching body
-  // path segment "m/b" to the path "drake/foo/m/b/and/m/b") because we are
-  // only interested in Meshcat paths that correspond to MultibodyPlant links.
-  // Those are generally defined in SceneGraph as a flat list of bodies and,
-  // therefore, appear in Meshcat without nesting. Anything nested in that
-  // manner came from an alternative, and therefore ignorable, source.
+  // "m/b" to the path "/drake/foo/m/b/and/m/b") because we are only interested
+  // in Meshcat paths that correspond to MultibodyPlant links. Those are
+  // generally defined in SceneGraph as a flat list of bodies and, therefore,
+  // appear in Meshcat without nesting. Anything nested in that manner came from
+  // an alternative, and therefore ignorable, source.
   //
   // This search allows us to identify the body whether the user drags on the
   // illustration or proximity geometry -- as long as the geometry is ultimately
   // a child of an identifiable body.
+  //
+  // The browser reports `path` verbatim from its scene tree, so its node names
+  // already have "/" replaced in the same way as the body names.
+  std::string haystack =
+      geometry::internal::DrakeMeshcatPath::FromMeshcatPath(path).ToString();
+  if (!haystack.starts_with('/')) haystack.insert(0, "/");
+  haystack.push_back('/');
   std::optional<BodyIndex> body_index;
-  size_t best_len = 0;
-  for (const auto& [segment, index] : path_to_body) {
-    // A shorter-or-equal segment can't beat the current best match.
-    if (segment.size() <= best_len) continue;
-    const std::string needle = "/" + segment;
-    for (size_t pos = path.find(needle); pos != std::string::npos;
-         pos = path.find(needle, pos + 1)) {
-      const size_t after = pos + needle.size();
-      if (after == path.size() || path[after] == '/') {
-        best_len = segment.size();
-        body_index = index;
-        break;
-      }
+  std::ptrdiff_t best_count = 0;
+  for (const auto& [body_path, index] : path_to_body) {
+    if (body_path.empty()) continue;
+    const std::ptrdiff_t node_count =
+        std::count(body_path.begin(), body_path.end(), '/') + 1;
+    // A match with fewer-or-equal node names can't beat the current best.
+    if (node_count <= best_count) continue;
+    if (haystack.find(fmt::format("/{}/", body_path)) != std::string::npos) {
+      best_count = node_count;
+      body_index = index;
     }
   }
   return body_index;
