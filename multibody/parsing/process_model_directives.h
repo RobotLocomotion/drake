@@ -22,7 +22,8 @@ ModelDirectives LoadModelDirectivesFromString(
 ///
 /// ModelDirectives refer to their resources by URIs like
 /// `package://somepackage/somepath/somefile.sdf`, where somepackage refers to
-/// the ROS-style package.xml system.
+/// the ROS-style package.xml system. The path of a URI is percent-encoded:
+/// write a space as `%20` and a literal `%` as `%25`.
 std::string ResolveModelDirectiveUri(
     const std::string& uri, const drake::multibody::PackageMap& package_map);
 

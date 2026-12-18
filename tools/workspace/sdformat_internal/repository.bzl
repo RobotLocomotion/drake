@@ -20,6 +20,7 @@ def sdformat_internal_repository(
             ":patches/console.patch",
             ":patches/deprecation_unit_testing.patch",
             ":patches/environment.patch",
+            ":patches/file_uri_percent.patch",
             ":patches/no_global_config.patch",
             ":patches/no_share_path.patch",
             ":patches/no_urdf.patch",

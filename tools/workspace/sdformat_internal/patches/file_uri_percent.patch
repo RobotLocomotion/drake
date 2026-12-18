@@ -1,0 +1,75 @@
+[sdformat] Decode percent-escapes in file:// URIs
+
+findFile() strips the scheme of a URI and probes the remaining text as a
+literal path, so "file:///tmp/Robot%20Cell/model.sdf" looks for a directory
+literally named "Robot%20Cell". Decode the path of a file:// URI first, as
+Python's urllib.request.url2pathname and curl do, so that a URI made from a path
+by a URI library finds that path.
+
+Drake decodes the path of every file://, package:// and model:// URI. This patch
+is needed because findFile() probes a file:// URI as a literal path before it
+calls Drake's find-file callback, so a fix in the callback alone would not take
+effect for an <include> of a file:// URI. We want all of Drake's URI handling to
+behave the same way.
+
+Reasoning for not upstreaming this patch: In our survey, most model file
+processors treat a "URI" like a file path with a prefix, without decoding it.
+This patch makes Drake diverge from that practice, so we do not expect it to be
+welcome upstream.
+
+--- src/SDF.cc
++++ src/SDF.cc
+@@ -100,6 +100,40 @@
+ }
+ 
+ 
++namespace
++{
++// Decodes each valid "%XX" in a file:// URI path to the byte it names. A '%'
++// without two hex digits after it, and "%00", are kept as is.
++std::string percentDecode(const std::string &_path)
++{
++  auto hexValue = [](char _c) -> int
++  {
++    if (_c >= '0' && _c <= '9') return _c - '0';
++    if (_c >= 'a' && _c <= 'f') return _c - 'a' + 10;
++    if (_c >= 'A' && _c <= 'F') return _c - 'A' + 10;
++    return -1;
++  };
++  std::string result;
++  result.reserve(_path.size());
++  for (size_t i = 0; i < _path.size(); ++i)
++  {
++    if (_path[i] == '%' && i + 2 < _path.size())
++    {
++      const int high = hexValue(_path[i + 1]);
++      const int low = hexValue(_path[i + 2]);
++      if (high >= 0 && low >= 0 && (high != 0 || low != 0))
++      {
++        result.push_back(static_cast<char>(high * 16 + low));
++        i += 2;
++        continue;
++      }
++    }
++    result.push_back(_path[i]);
++  }
++  return result;
++}
++}  // namespace
++
+ /////////////////////////////////////////////////
+ std::string findFile(sdf::Errors &_errors, const std::string &_filename,
+                      bool _searchLocalPath, bool _useCallback,
+@@ -139,6 +173,12 @@
+   if (idx != std::string::npos)
+   {
+     filename = filename.substr(idx + sep.length());
++    // Drake: decode before probing the text as a file name, since a file:// URI
++    // escapes special characters, e.g., "%20".
++    if (_filename.compare(0, idx, "file") == 0)
++    {
++      filename = percentDecode(filename);
++    }
+   }
+ 
+   // First check the local path, if the flag is set.

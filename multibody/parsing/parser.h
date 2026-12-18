@@ -247,6 +247,8 @@ class Parser final {
   /// Parses the input file named in @p url and adds all of its model(s) to
   /// @p plant. The allowed URL schemes are either `file://` for local files
   /// or `package://` (or `model://`) to use this Parser's `package_map()`.
+  /// The path of the URL is percent-encoded: write a space as `%20` and a
+  /// literal `%` as `%25`.
   ///
   /// @param url The file to be parsed. The file type will be inferred from
   /// the extension.
