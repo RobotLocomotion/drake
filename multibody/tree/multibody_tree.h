@@ -1673,6 +1673,21 @@ class MultibodyTree {
                                      const VelocityKinematicsCache<T>& vc,
                                      MultibodyForces<T>* forces) const;
 
+  // Adds F_Lo_W, a spatial force on link L applied at L's origin Lo and
+  // expressed in World, into F_Bo_W_array, which holds the spatial force on
+  // each mobod B applied at B's origin Bo and expressed in World, indexed by
+  // MobodIndex. MultibodyForces::body_forces() is such an array. Several links
+  // can follow one mobod B (see SetFuseWeldedLinks()); Lo = Bo only for B's
+  // active link, so the force is shifted from Lo to Bo before it is added in.
+  // Use this wherever a force on a link is added into a per-mobod array,
+  // unless it was already taken about Bo.
+  // @pre pc is in sync with the configuration that F_Lo_W was computed for,
+  //   and F_Bo_W_array is sized num_mobods().
+  void AddInLinkSpatialForce(const PositionKinematicsCache<T>& pc,
+                             const Link<T>& link_L,
+                             const SpatialForce<T>& F_Lo_W,
+                             std::vector<SpatialForce<T>>* F_Bo_W_array) const;
+
   // TODO(sherm1) Revise the comments below as #12942 is addressed.
 
   // See System method. Currently includes only gravity and explicit

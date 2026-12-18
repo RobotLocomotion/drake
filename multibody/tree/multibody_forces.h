@@ -68,9 +68,13 @@ class MultibodyForces {
   /// (Advanced) Mutable version of generalized_forces().
   VectorX<T>& mutable_generalized_forces() { return tau_; }
 
-  /// (Advanced) Returns a constant reference to the vector of spatial body
-  /// forces `F_BBo_W` on each body B in the model, at the body's frame
-  /// origin `Bo`, expressed in the world frame W.
+  /// (Advanced) Returns a constant reference to the vector of spatial forces
+  /// `F_BBo_W` on each mobilized body (mobod) B in the model, applied at B's
+  /// origin `Bo` and expressed in the world frame W. Several links can be
+  /// fused onto one mobod (see MultibodyPlant::SetFuseWeldedLinks()), so to
+  /// add a force applied to a particular link, use
+  /// RigidBody::AddInForceInWorld() or RigidBody::AddInForce(), which shift the
+  /// force to the mobod's origin as needed.
   /// @note Entries are ordered by MobodIndex.
   const std::vector<SpatialForce<T>>& body_forces() const { return F_B_W_; }
 
