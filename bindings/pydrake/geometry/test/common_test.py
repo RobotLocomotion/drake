@@ -712,6 +712,7 @@ class TestGeometryCore(unittest.TestCase):
         self.assertEqual(box.height(), 3.0)
         assert_pickle(self, box, repr)
         numpy_compare.assert_float_equal(box.size(), np.array([1.0, 2.0, 3.0]))
+        self.assertFalse(box.size().flags.writeable)
         self.assertAlmostEqual(mut.CalcVolume(box), 6.0, 1e-14)
 
         capsule = mut.Capsule(radius=1.0, length=2.0)

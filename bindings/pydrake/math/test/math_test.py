@@ -157,6 +157,10 @@ class TestMath(unittest.TestCase):
         X.set_rotation(quaternion=quaternion_I)
         X.set_rotation(theta_lambda=angle_axis)
         self.assertIsInstance(X.translation(), np.ndarray)
+        if T is float:
+            # Other scalars use a copy policy by design (see
+            # `return_value_policy_for_scalar_type`), so there is no view.
+            self.assertFalse(X.translation().flags.writeable)
         X.set_translation(p=np.zeros(3))
         numpy_compare.assert_float_equal(X.GetAsMatrix4(), X_I_np)
         numpy_compare.assert_float_equal(X.GetAsMatrix34(), X_I_np[:3])

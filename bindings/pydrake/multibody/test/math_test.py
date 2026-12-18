@@ -50,6 +50,8 @@ class TestMultibodyTreeMath(unittest.TestCase):
             numpy_compare.assert_float_equal(
                 vec.translational(), np.full(3, np.nan)
             )
+        self.assertFalse(vec.rotational().flags.writeable)
+        self.assertFalse(vec.translational().flags.writeable)
         # - Fully-parameterized constructor.
         rotation_expected = [0.1, 0.3, 0.5]
         translation_expected = [0.0, 1.0, 2.0]
