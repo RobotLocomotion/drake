@@ -355,13 +355,15 @@ class JointActuator final : public MultibodyElement<T> {
   // Private constructor used for cloning.
   JointActuator(const std::string& name, JointIndex joint_index,
                 int actuator_dof_start, double effort_limit,
-                double rotor_inertia, double gear_ratio)
+                double rotor_inertia, double gear_ratio,
+                const std::optional<PdControllerGains>& pd_controller_gains)
       : name_(name),
         joint_index_(joint_index),
         actuator_dof_start_(actuator_dof_start),
         effort_limit_(effort_limit),
         default_rotor_inertia_(rotor_inertia),
-        default_gear_ratio_(gear_ratio) {}
+        default_gear_ratio_(gear_ratio),
+        pd_controller_gains_(pd_controller_gains) {}
 
   // Helper to clone an actuator (templated on T) to an actuator templated on
   // `double`.

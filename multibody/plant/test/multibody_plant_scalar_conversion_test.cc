@@ -209,6 +209,48 @@ using NonDoubleScalarTypes = ::testing::Types<AutoDiffXd, Expression>;
 INSTANTIATE_TYPED_TEST_SUITE_P(My, MultibodyPlantDefaultScalarsTest,
                                NonDoubleScalarTypes);
 
+GTEST_TEST(ScalarConversionTest, JointActuatorPdController) {
+  for (bool with_controller : {false, true}) {
+    SCOPED_TRACE(with_controller);
+    MultibodyPlant<double> plant(0.01);
+    plant.SetUseSampledOutputPorts(false);
+    const auto& body =
+        plant.AddRigidBody("body", SpatialInertia<double>::MakeUnitary());
+    const auto& joint = plant.AddJoint<RevoluteJoint>(
+        "joint", plant.world_body(), std::nullopt, body, std::nullopt,
+        Vector3<double>::UnitZ());
+    const auto& actuator =
+        plant.AddJointActuator("actuator", joint, /* effort_limit = */ 3.0);
+    const PdControllerGains gains{.p = 10.0, .d = 1.0};
+    if (with_controller) {
+      plant.get_mutable_joint_actuator(actuator.index())
+          .set_controller_gains(gains);
+    }
+    plant.Finalize();
+
+    const auto check_gains = [&](const auto& converted) {
+      const auto& copy = converted.get_joint_actuator(actuator.index());
+      ASSERT_EQ(copy.has_controller(), with_controller);
+      if (with_controller) {
+        EXPECT_EQ(copy.get_controller_gains().p, gains.p);
+        EXPECT_EQ(copy.get_controller_gains().d, gains.d);
+      }
+    };
+    const auto clone = System<double>::Clone(plant);
+    check_gains(*clone);
+    check_gains(*System<double>::ToAutoDiffXd(plant));
+    check_gains(*System<double>::ToSymbolic(plant));
+
+    // At rest, PD control raises the feedforward effort from 2 to the limit 3.
+    auto context = clone->CreateDefaultContext();
+    clone->get_actuation_input_port().FixValue(context.get(), 2.0);
+    clone->get_desired_state_input_port(actuator.model_instance())
+        .FixValue(context.get(), Vector2<double>(0.5, 0.0));
+    const auto& u = clone->get_net_actuation_output_port().Eval(*context);
+    EXPECT_NEAR(u[0], with_controller ? 3.0 : 2.0, 1e-12);
+  }
+}
+
 // A simple concrete DiscreteUpdateManager that does not support scalar
 // conversion to either AutoDiffXd or Expression.
 template <typename T>
