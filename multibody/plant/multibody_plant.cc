@@ -3102,12 +3102,16 @@ void MultibodyPlant<T>::CalcDesiredStateInput(
           const JointActuator<T>& actuator = get_joint_actuator(actuator_index);
           if (actuator.has_controller()) {
             if (!actuator.joint().is_locked(context)) {
-              using std::isnan;
-              if (isnan(qd[a]) || isnan(vd[a])) {
-                throw std::runtime_error(fmt::format(
-                    "Desired state input port for model instance {} contains "
-                    "NaN.",
-                    GetModelInstanceName(i)));
+              // Skip the NaN check for symbolic T; it can't be evaluated when
+              // the desired state has free variables.
+              if constexpr (scalar_predicate<T>::is_bool) {
+                using std::isnan;
+                if (isnan(qd[a]) || isnan(vd[a])) {
+                  throw std::runtime_error(fmt::format(
+                      "Desired state input port for model instance {} "
+                      "contains NaN.",
+                      GetModelInstanceName(i)));
+                }
               }
               items.push_back({
                   .actuator_index = actuator_index,
