@@ -624,7 +624,7 @@ Note: The above is for the C++ documentation. For Python, use
                 const Context<T>&>(&System<T>::GetSubsystemContext),
             py::arg("subsystem"), py::arg("context"), py_rvp::reference,
             // Keep alive, ownership: `return` keeps `Context` alive.
-            py::keep_alive<0, 3>(), doc.System.GetMutableSubsystemContext.doc)
+            py::keep_alive<0, 3>(), doc.System.GetSubsystemContext.doc)
         .def("GetMutableSubsystemContext",
             overload_cast_explicit<Context<T>&, const System<T>&, Context<T>*>(
                 &System<T>::GetMutableSubsystemContext),
@@ -636,7 +636,7 @@ Note: The above is for the C++ documentation. For Python, use
                 &System<T>::GetMyContextFromRoot),
             py::arg("root_context"), py_rvp::reference,
             // Keep alive, ownership: `return` keeps `Context` alive.
-            py::keep_alive<0, 2>(), doc.System.GetMyMutableContextFromRoot.doc)
+            py::keep_alive<0, 2>(), doc.System.GetMyContextFromRoot.doc)
         .def("GetMyMutableContextFromRoot",
             overload_cast_explicit<Context<T>&, Context<T>*>(
                 &System<T>::GetMyMutableContextFromRoot),

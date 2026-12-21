@@ -426,7 +426,7 @@ class_<Context<T>, ContextBase> DefineContext(py::module_ m) {
           doc.Context.num_abstract_parameters.doc)
       .def("get_abstract_parameter", &Context<T>::get_abstract_parameter,
           py::arg("index"), py_rvp::reference_internal,
-          doc.Context.get_numeric_parameter.doc)
+          doc.Context.get_abstract_parameter.doc)
       // Bindings for the Context methods in the Doxygen group titled
       // "Methods for changing locally-stored values", placed in the same
       // order as the header file.
