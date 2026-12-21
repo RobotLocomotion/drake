@@ -544,6 +544,73 @@ directives:
   DRAKE_EXPECT_THROWS_MESSAGE(ParseModelDirectives(directives), ".*no Joint.*");
 }
 
+/* Make an SDFormat file containing a model "m" with a fixed joint "j" between
+ links "a" and "b". The parser adds frames "$j_parent" and "$j_child" for it. */
+std::filesystem::path MakeJointSdf() {
+  std::filesystem::path sdf_path =
+      std::filesystem::path(temp_directory()) / "joint_model.sdf";
+  std::ofstream f(sdf_path);
+  DRAKE_DEMAND(f.is_open());
+  f << R"""(
+<?xml version="1.0"?>
+<sdf version="1.7">
+  <model name="m">
+    <link name="a"/>
+    <link name="b"/>
+    <joint name="j" type="fixed">
+      <parent>a</parent>
+      <child>b</child>
+    </joint>
+  </model>
+</sdf>
+  )""";
+  return sdf_path;
+}
+
+/* A directive can't name a frame that the parser added for a joint, because the
+ model doesn't define it. That holds wherever a directive names a frame. Each
+ case adds a model of its own, since the plant accumulates them. */
+TEST_F(DmdParserTest, ImplementationDetailFramesCannotBeNamed) {
+  const std::string file = "file://" + MakeJointSdf().string();
+  const std::vector<std::string> directive_tails{
+      // The base frame of a default free body pose.
+      "    default_free_body_pose:\n"
+      "      a:\n"
+      "        base_frame: \"{m}::$j_parent\"\n",
+      // The child frame of a default free body pose.
+      "    default_free_body_pose:\n"
+      "      \"$j_child\":\n"
+      "        base_frame: world\n",
+      // The base frame of add_frame.
+      "- add_frame:\n"
+      "    name: f\n"
+      "    X_PF:\n"
+      "      base_frame: \"{m}::$j_parent\"\n",
+      // Either frame of add_weld.
+      "- add_weld:\n"
+      "    parent: \"{m}::$j_parent\"\n"
+      "    child: world\n",
+      "- add_weld:\n"
+      "    parent: world\n"
+      "    child: \"{m}::$j_child\"\n",
+  };
+  for (int i = 0; i < ssize(directive_tails); ++i) {
+    const std::string m = fmt::format("m{}", i);
+    SCOPED_TRACE(directive_tails[i]);
+    const ModelDirectives directives = LoadYamlString<ModelDirectives>(
+        fmt::format(
+            "directives:\n- add_model:\n    name: {}\n    file: {}\n{}", m,
+            file,
+            fmt::format(fmt::runtime(directive_tails[i]), fmt::arg("m", m))),
+        {}, ModelDirectives());
+    EXPECT_NO_THROW(ParseModelDirectives(directives));
+    EXPECT_THAT(TakeError(),
+                testing::MatchesRegex(
+                    ".*Frame '(m[0-9]::)?\\$j_(parent|child)' is one that "
+                    "Drake adds for a joint, not one the model defines.*"));
+  }
+}
+
 /* With a non-fatal error policy, schema-invalid directives must not crash. */
 TEST_F(DmdParserTest, NonFatalInvalidDirectives) {
   const std::string contents = R"(

@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- Minimal nested-URDF repro for Drake issue #21413: a fixed joint to world.
-     Non-identity origin is required so MultibodyPlant creates a joint frame
-     attached to world (identity welds elide that frame; see #24687). -->
+     The parser adds a joint frame attached to world; SDFormat must not be sent
+     that frame, because it can't name the world as a link. -->
 <robot name="gripper_with_world_weld">
   <link name="base_link">
     <inertial>

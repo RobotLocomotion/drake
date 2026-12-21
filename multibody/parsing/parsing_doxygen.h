@@ -19,6 +19,30 @@ In the reference sections below, when discussing XML formats, the relevant
 usage paths for various tags are indicated using
 [XPath](https://www.w3.org/TR/xpath-31/) notation.
 
+@section multibody_parsing_joint_frames Frames added for joints
+
+When the URDF, SDFormat, or MJCF parser adds a joint, it adds a frame on each
+side of it, even when the frame coincides with its link's frame. The frames are
+named `$<joint>_parent` and `$<joint>_child`. If the model has a frame or link
+by one of those names, the parser prepends more `$`s to its own frame's name
+until the name is free. Earlier versions named these frames `<joint>_parent`
+and `<joint>_child`, and added a parent frame only when it did not coincide with
+its link's frame.
+
+Some joints don't get the frames. An SDFormat joint with
+`<drake:independent_frames/>`, and every `<drake:joint>`, uses the frames the
+model names instead (except that a universal joint still adds frames, because
+its axes are built into them). MJCF free joints, and welds that MJCF makes for
+bodies with no joint, add none.
+
+These frames are an implementation detail of the model, not something it
+defines: drake::multibody::Frame::is_implementation_detail() is true for them,
+and Drake doesn't export them to SDFormat when it includes a URDF or MJCF
+model. An SDFormat `<drake:parent>` or `<drake:child>`, the frame of a bushing
+in SDFormat or URDF, and a frame named by a model directive can't name one; the
+model must name a frame it defines, or a link. (Plant calls such as
+drake::multibody::MultibodyPlant::GetFrameByName() can still find them.)
+
 @section multibody_parsing_dmd Drake Model Directives Support
 
 Drake Model Directives is a Drake-native model description format, primarily

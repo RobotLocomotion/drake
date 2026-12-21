@@ -57,6 +57,20 @@ void AddWeld(const Frame<double>& parent_frame,
 
 // If the given model contains a single body, returns its body frame.
 // Otherwise, triggers a parse error.
+// Reports an error and returns false if `frame`, which a directive refers to as
+// `name`, is one that a parser added for a joint. The model doesn't define such
+// a frame, so a directive can't name it.
+bool CheckNotImplementationDetail(const ParsingWorkspace& workspace,
+                                  const Frame<double>& frame,
+                                  const std::string& name) {
+  if (!frame.is_implementation_detail()) return true;
+  workspace.diagnostic.Error(
+      fmt::format("Frame '{}' is one that Drake adds for a joint, not one the "
+                  "model defines.",
+                  name));
+  return false;
+}
+
 const Frame<double>& GetUniqueBodyFrame(const ParsingWorkspace& workspace,
                                         ModelInstanceIndex model_instance) {
   const auto& plant = *workspace.plant;
@@ -104,6 +118,9 @@ void ApplyAddModelDefaultFreeBodyPose(
   const Frame<double>& child_frame =
       child_name.empty() ? GetUniqueBodyFrame(workspace, model_instance)
                          : plant.GetFrameByName(child_name, model_instance);
+  if (!CheckNotImplementationDetail(workspace, child_frame, child_name)) {
+    return;
+  }
   const math::RigidTransform<double> child_offset =
       child_frame.GetFixedPoseInBodyFrame();
   if ((&parent_frame == &plant.world_frame()) &&
@@ -147,12 +164,16 @@ void ParseModelDirectivesImpl(const ModelDirectives& directives,
   drake::log()->debug("ParseModelDirectivesImpl(MultibodyPlant)");
   DRAKE_DEMAND(added_models != nullptr);
   auto& [options, package_map, diagnostic, builder, plant, scene_graph,
-         collision_resolver, parser_selector] = workspace;
+         collision_resolver, parser_selector, reserved_frame_names] = workspace;
   DRAKE_DEMAND(plant != nullptr);
-  auto get_scoped_frame = [_plant = plant, &model_namespace](
-                              const std::string& name) -> const Frame<double>& {
-    return GetScopedFrameByName(
+  // Returns the frame that a directive names, or nullptr after reporting an
+  // error if the name is that of a frame that a parser added for a joint.
+  auto get_scoped_frame = [_plant = plant, &workspace, &model_namespace](
+                              const std::string& name) -> const Frame<double>* {
+    const Frame<double>& frame = GetScopedFrameByName(
         *_plant, DmdScopedNameJoin(model_namespace, name).to_string());
+    return CheckNotImplementationDetail(workspace, frame, name) ? &frame
+                                                                : nullptr;
   };
 
   for (auto& directive : directives.directives) {
@@ -185,13 +206,14 @@ void ParseModelDirectivesImpl(const ModelDirectives& directives,
       for (const auto& [child_name, pose] :
            directive.add_model->default_free_body_pose) {
         const std::string parent_frame_name = pose.base_frame.value_or("world");
-        const Frame<double>& parent_frame =
+        const Frame<double>* parent_frame =
             (parent_frame_name == "world")
-                ? plant->world_frame()
+                ? &plant->world_frame()
                 : get_scoped_frame(parent_frame_name);
+        if (parent_frame == nullptr) continue;
         const math::RigidTransform<double> X_PC = pose.GetDeterministicValue();
         ApplyAddModelDefaultFreeBodyPose(workspace, *child_model_instance_id,
-                                         parent_frame, child_name, X_PC);
+                                         *parent_frame, child_name, X_PC);
       }
       info.model_instance = *child_model_instance_id;
       info.model_name = name;
@@ -226,9 +248,11 @@ void ParseModelDirectivesImpl(const ModelDirectives& directives,
                 .get_full());
         instance = plant->GetModelInstanceByName(parsed.get_namespace());
       }
+      const Frame<double>* base_frame =
+          get_scoped_frame(*frame.X_PF.base_frame);
+      if (base_frame == nullptr) continue;
       auto& added = plant->AddFrame(std::make_unique<FixedOffsetFrame<double>>(
-          std::string{parsed.get_element()},
-          get_scoped_frame(*frame.X_PF.base_frame),
+          std::string{parsed.get_element()}, *base_frame,
           frame.X_PF.GetDeterministicValue(), instance));
       const std::string resolved_name =
           ScopedName::Join(plant->GetModelInstanceName(added.model_instance()),
@@ -241,9 +265,11 @@ void ParseModelDirectivesImpl(const ModelDirectives& directives,
       if (directive.add_weld->X_PC) {
         X_PC = directive.add_weld->X_PC->GetDeterministicValue();
       }
-      AddWeld(get_scoped_frame(directive.add_weld->parent),
-              get_scoped_frame(directive.add_weld->child), X_PC, plant,
-              added_models, diagnostic);
+      const Frame<double>* parent =
+          get_scoped_frame(directive.add_weld->parent);
+      const Frame<double>* child = get_scoped_frame(directive.add_weld->child);
+      if (parent == nullptr || child == nullptr) continue;
+      AddWeld(*parent, *child, X_PC, plant, added_models, diagnostic);
 
     } else if (directive.add_collision_filter_group) {
       // If there's no geometry registered, there's nothing to be done with

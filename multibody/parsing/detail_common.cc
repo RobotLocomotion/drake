@@ -4,7 +4,10 @@
 #include <filesystem>
 #include <vector>
 
+#include <fmt/format.h>
+
 #include "drake/common/drake_assert.h"
+#include "drake/multibody/tree/fixed_offset_frame.h"
 
 namespace drake {
 namespace multibody {
@@ -559,6 +562,25 @@ void SetDefaultJointDryFriction(const DiagnosticPolicy& diagnostic,
     }
     joint.set_default_dry_friction(dry_friction);
   }
+}
+
+const Frame<double>& AddImplicitJointFrame(
+    MultibodyPlant<double>* plant, const Frame<double>& frame_B,
+    const math::RigidTransformd& X_BF, ModelInstanceIndex joint_instance,
+    std::string_view joint_name, JointFrameSide side,
+    const std::set<std::string>& reserved_names) {
+  DRAKE_DEMAND(plant != nullptr);
+  std::string name =
+      fmt::format("${}_{}", joint_name,
+                  side == JointFrameSide::kParent ? "parent" : "child");
+  while (plant->HasFrameNamed(name, joint_instance) ||
+         reserved_names.contains(name)) {
+    name.insert(0, "$");
+  }
+  auto frame = std::make_unique<FixedOffsetFrame<double>>(name, frame_B, X_BF,
+                                                          joint_instance);
+  frame->set_is_implementation_detail(true);
+  return plant->AddFrame(std::move(frame));
 }
 
 }  // namespace internal
