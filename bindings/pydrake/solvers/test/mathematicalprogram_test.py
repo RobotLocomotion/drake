@@ -8,7 +8,7 @@ import numpy as np
 import scipy.sparse
 
 from pydrake.autodiffutils import AutoDiffXd
-from pydrake.common import Parallelism, kDrakeAssertIsArmed
+from pydrake.common import Parallelism, _binder, kDrakeAssertIsArmed
 from pydrake.common.test_utilities import numpy_compare
 from pydrake.common.yaml import yaml_dump_typed, yaml_load_typed
 from pydrake.math import ge
@@ -1324,6 +1324,27 @@ class TestMathematicalProgram(unittest.TestCase):
         result = mp.Solve(prog)
         self.assertTrue(result.GetSolution(x)[0] <= 2)
         self.assertTrue(result.GetSolution(x)[0] >= -2)
+
+    @unittest.skipUnless(
+        _binder == "nanobind",
+        "Arrays of symbolic scalars are only specialized with nanobind.",
+    )
+    def test_addconstraint_vectorized(self):
+        prog = mp.MathematicalProgram()
+        x = prog.NewContinuousVariables(2, 2, "x")
+        binding = prog.AddConstraint(np.sum(x, 1) >= 0.5)
+        constraint = binding.evaluator()
+        self.assertIsInstance(constraint, mp.LinearConstraint)
+        numpy_compare.assert_equal(binding.variables(), x.flatten())
+        np.testing.assert_array_equal(
+            constraint.GetDenseA(), np.array([[1, 1, 0, 0], [0, 0, 1, 1]])
+        )
+        np.testing.assert_array_equal(
+            constraint.lower_bound(), np.array([0.5, 0.5])
+        )
+        np.testing.assert_array_equal(
+            constraint.upper_bound(), np.array([np.inf, np.inf])
+        )
 
     def test_addconstraint_binding(self):
         prog = mp.MathematicalProgram()
