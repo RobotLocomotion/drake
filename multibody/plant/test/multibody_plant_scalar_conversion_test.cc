@@ -7,6 +7,8 @@
 
 #include <gtest/gtest.h>
 
+#include "drake/common/extract_double.h"
+#include "drake/common/random.h"
 #include "drake/common/test_utilities/expect_no_throw.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/multibody/plant/discrete_contact_data.h"
@@ -249,6 +251,42 @@ GTEST_TEST(ScalarConversionTest, JointActuatorPdController) {
     const auto& u = clone->get_net_actuation_output_port().Eval(*context);
     EXPECT_NEAR(u[0], with_controller ? 3.0 : 2.0, 1e-12);
   }
+}
+
+GTEST_TEST(ScalarConversionTest, MobilizerStateSettings) {
+  MultibodyPlant<double> plant(0.0);
+  const auto inertia = SpatialInertia<double>::MakeUnitary();
+  const auto& arm = plant.AddRigidBody("arm", inertia);
+  const auto& slide = plant.AddRigidBody("slide", inertia);
+  const auto& tip = plant.AddRigidBody("tip", inertia);
+  plant.AddJoint<RevoluteJoint>("pin", plant.world_body(), std::nullopt, arm,
+                                std::nullopt, Vector3<double>::UnitZ());
+  plant.AddJoint<PrismaticJoint>("slider", arm, std::nullopt, slide,
+                                 std::nullopt, Vector3<double>::UnitX());
+  plant.AddJoint<RevoluteJoint>("unset", slide, std::nullopt, tip, std::nullopt,
+                                Vector3<double>::UnitY());
+  plant.Finalize();
+  plant.GetMutableJointByName<RevoluteJoint>("pin").set_default_angle(0.3);
+  plant.GetMutableJointByName<PrismaticJoint>("slider")
+      .set_random_translation_distribution(Expression(0.5));
+
+  const auto check = [](const auto& model) {
+    const Eigen::Vector3d defaults(0.3, 0.0, 0.0);
+    EXPECT_EQ(ExtractDoubleOrThrow(model.GetDefaultPositions()), defaults);
+    auto context = model.CreateDefaultContext();
+    EXPECT_EQ(ExtractDoubleOrThrow(model.GetPositions(*context).eval()),
+              defaults);
+
+    // Joints without a distribution retain their default positions.
+    RandomGenerator generator;
+    model.SetRandomContext(context.get(), &generator);
+    EXPECT_EQ(ExtractDoubleOrThrow(model.GetPositions(*context).eval()),
+              Eigen::Vector3d(0.3, 0.5, 0.0));
+  };
+  check(plant);
+  check(*System<double>::Clone(plant));
+  check(*System<double>::ToAutoDiffXd(plant));
+  check(*System<double>::ToSymbolic(plant));
 }
 
 // A simple concrete DiscreteUpdateManager that does not support scalar
