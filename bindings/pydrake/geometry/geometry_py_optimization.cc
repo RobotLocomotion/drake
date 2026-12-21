@@ -228,7 +228,8 @@ void DefineConvexSetBaseClassAndSubclasses(py::module_ m) {
         .def("ContainedIn", &AffineSubspace::ContainedIn, py::arg("other"),
             py::arg("tol") = 1e-15, cls_doc.ContainedIn.doc)
         .def("IsNearlyEqualTo", &AffineSubspace::IsNearlyEqualTo,
-            py::arg("other"), py::arg("tol") = 1e-15, cls_doc.ContainedIn.doc)
+            py::arg("other"), py::arg("tol") = 1e-15,
+            cls_doc.IsNearlyEqualTo.doc)
         .def("OrthogonalComplementBasis",
             &AffineSubspace::OrthogonalComplementBasis,
             cls_doc.OrthogonalComplementBasis.doc);

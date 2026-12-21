@@ -100,7 +100,7 @@ void DefineSceneGraphInspector(py::module_ m, T) {
             py::arg("role"), cls_doc.NumGeometriesWithRole.doc)
         .def("NumDeformableGeometriesWithRole",
             &Class::NumDeformableGeometriesWithRole, py::arg("role"),
-            cls_doc.NumGeometriesWithRole.doc)
+            cls_doc.NumDeformableGeometriesWithRole.doc)
         .def("NumDynamicGeometries", &Class::NumDynamicGeometries,
             cls_doc.NumDynamicGeometries.doc)
         .def("NumAnchoredGeometries", &Class::NumAnchoredGeometries,
