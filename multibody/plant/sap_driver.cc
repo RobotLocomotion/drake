@@ -1247,11 +1247,13 @@ void SapDriver<T>::CalcDiscreteUpdateMultibodyForces(
 
   // N.B. The CompliantContactManager indexes constraints objects with body
   // indexes. Therefore using body indices on constraint_spatial_forces is
-  // correct. However MultibodyForce uses MobodIndex, see below.
+  // correct. However MultibodyForces indexes spatial forces by MobodIndex,
+  // about the mobod's origin rather than the body's.
+  const PositionKinematicsCache<T>& pc =
+      plant().EvalPositionKinematics(context);
   for (BodyIndex b(0); b < plant().num_bodies(); ++b) {
-    // MultibodyForce indexes spatial body forces by MobodIndex.
-    const MobodIndex mobod_index = plant().get_body(b).mobod_index();
-    spatial_forces[mobod_index] += constraint_spatial_forces[b];
+    manager().internal_tree().AddInLinkSpatialForce(
+        pc, plant().get_body(b), constraint_spatial_forces[b], &spatial_forces);
   }
 }
 

@@ -2291,6 +2291,24 @@ void MultibodyTree<T>::CalcForceElementsContribution(
 }
 
 template <typename T>
+void MultibodyTree<T>::AddInLinkSpatialForce(
+    const PositionKinematicsCache<T>& pc, const Link<T>& link_L,
+    const SpatialForce<T>& F_Lo_W,
+    std::vector<SpatialForce<T>>* F_Bo_W_array) const {
+  DRAKE_ASSERT(F_Bo_W_array != nullptr);
+  DRAKE_ASSERT(ssize(*F_Bo_W_array) == num_mobods());
+  const MobodIndex mobod_index = link_L.mobod_index();
+  SpatialForce<T>& F_Bo_W = (*F_Bo_W_array)[mobod_index];
+  // Lo = Bo for B's active link (every link, unless links are fused), so only
+  // a follower link's force needs to be shifted.
+  if (link_L.ordinal() == forest().mobod_to_active_link_ordinal(mobod_index)) {
+    F_Bo_W += F_Lo_W;
+  } else {
+    F_Bo_W += F_Lo_W.Shift(-pc.get_p_BoLo_W(link_L.ordinal()));
+  }
+}
+
+template <typename T>
 void MultibodyTree<T>::AddJointDampingForces(const systems::Context<T>& context,
                                              MultibodyForces<T>* forces) const {
   DRAKE_DEMAND(forces != nullptr);

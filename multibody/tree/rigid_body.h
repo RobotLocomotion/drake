@@ -524,27 +524,18 @@ class RigidBody : public MultibodyElement<T> {
 
   /// Gets the SpatialForce on this %RigidBody (%Link) B from `forces` as
   /// F_BBo_W: applied at body B's origin Bo and expressed in world frame W.
+  /// @throws std::exception if B is fused with other links onto a single
+  /// mobilized body (see MultibodyPlant::SetFuseWeldedLinks()), since `forces`
+  /// then holds only the total force on all of them.
   const SpatialForce<T>& GetForceInWorld(
-      const systems::Context<T>&, const MultibodyForces<T>& forces) const {
-    ThrowIfNotFinalized(__func__);
-    DRAKE_ASSERT(this->has_parent_tree());
-    DRAKE_THROW_UNLESS(
-        forces.CheckHasRightSizeForModel(this->get_parent_tree()));
-    return forces.body_forces()[mobod_index()];
-  }
+      const systems::Context<T>& context,
+      const MultibodyForces<T>& forces) const;
 
   /// Adds the SpatialForce on this %RigidBody (%Link) B, applied at body B's
   /// origin Bo and expressed in the world frame W into `forces`.
-  void AddInForceInWorld(const systems::Context<T>&,
+  void AddInForceInWorld(const systems::Context<T>& context,
                          const SpatialForce<T>& F_Bo_W,
-                         MultibodyForces<T>* forces) const {
-    DRAKE_THROW_UNLESS(forces != nullptr);
-    ThrowIfNotFinalized(__func__);
-    DRAKE_ASSERT(this->has_parent_tree());
-    DRAKE_THROW_UNLESS(
-        forces->CheckHasRightSizeForModel(this->get_parent_tree()));
-    forces->mutable_body_forces()[mobod_index()] += F_Bo_W;
-  }
+                         MultibodyForces<T>* forces) const;
 
   /// Adds the SpatialForce on this %RigidBody (%Link) B, applied at point P and
   /// expressed in a frame E into `forces`.

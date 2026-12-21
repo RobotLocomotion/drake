@@ -1,10 +1,13 @@
 /* Tests that mass properties, link kinematics (poses, spatial velocities, and
-spatial accelerations), and kinetic energy are identical whether links that are
-welded together are modeled with explicit weld joints (unfused) or are fused
-into a single mobilized body (fused Mobod). The tests build two identical models
-that differ only in whether SetFuseWeldedLinks() is enabled. */
+spatial accelerations), kinetic energy, and the effects of forces applied to
+links are identical whether links that are welded together are modeled with
+explicit weld joints (unfused) or are fused into a single mobilized body (fused
+Mobod). The tests build two identical models that differ only in whether
+SetFuseWeldedLinks() is enabled. */
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -18,17 +21,27 @@ that differ only in whether SetFuseWeldedLinks() is enabled. */
 #include "drake/common/eigen_types.h"
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/geometry/proximity_properties.h"
 #include "drake/geometry/scene_graph.h"
+#include "drake/geometry/shape_specification.h"
 #include "drake/math/rigid_transform.h"
+#include "drake/multibody/cenic/cenic_integrator.h"
+#include "drake/multibody/plant/externally_applied_spatial_force.h"
 #include "drake/multibody/plant/multibody_plant.h"
 #include "drake/multibody/tree/acceleration_kinematics_cache.h"
 #include "drake/multibody/tree/fixed_offset_frame.h"
+#include "drake/multibody/tree/linear_bushing_roll_pitch_yaw.h"
+#include "drake/multibody/tree/linear_spring_damper.h"
+#include "drake/multibody/tree/multibody_forces.h"
 #include "drake/multibody/tree/revolute_joint.h"
 #include "drake/multibody/tree/rigid_body.h"
 #include "drake/multibody/tree/rotational_inertia.h"
 #include "drake/multibody/tree/spatial_inertia.h"
 #include "drake/multibody/tree/weld_joint.h"
+#include "drake/systems/analysis/simulator.h"
 #include "drake/systems/framework/context.h"
+#include "drake/systems/framework/diagram.h"
+#include "drake/systems/framework/diagram_builder.h"
 
 namespace drake {
 namespace multibody {
@@ -54,7 +67,6 @@ class MultibodyPlantTester {
 namespace {
 
 using geometry::FramePoseVector;
-using geometry::SceneGraph;
 using math::RigidTransformd;
 using math::RotationMatrixd;
 using systems::Context;
@@ -71,13 +83,13 @@ const RigidTransformd kX_3F(RotationMatrixd::MakeYRotation(M_PI / 5),
 
 // Holds one version of the test model, either a model with unfused welds
 // or a model with welded links fused onto a mobilized body (fused mobod)
-// along with its context, ready for kinematics queries. The plant is
-// registered as a geometry source for scene_graph so that its geometry pose
-// output port is available.
+// along with its context, ready for kinematics queries. The plant is connected
+// to a SceneGraph in a Diagram so that its geometry ports work.
 struct TestModel {
-  std::unique_ptr<SceneGraph<double>> scene_graph;  // Must outlive the plant.
-  std::unique_ptr<MultibodyPlant<double>> plant;
-  std::unique_ptr<Context<double>> context;
+  std::unique_ptr<systems::Diagram<double>> diagram;  // Owns plant, SceneGraph.
+  std::unique_ptr<Context<double>> diagram_context;
+  MultibodyPlant<double>* plant{};
+  Context<double>* context{};  // The plant's context, within diagram_context.
   const RevoluteJoint<double>* revolute{};
   const Link<double>* link1{};
   const Link<double>* link2{};
@@ -120,12 +132,15 @@ With fuse_welded_links = false, five mobilized bodies are created,
 (World, Link1 via revolute, Link2 via weld, Link3 via weld, Link 4 via weld).
 With fuse_welded_links = true two mobilized bodies are created,
 (World with link4 and one fused mobilized body with Link1, Link2, Link3).
-The plant is continuous unless a nonzero time_step is given. */
-TestModel MakeModel(bool fuse_welded_links, double time_step = 0.0) {
+The plant is continuous unless a nonzero time_step is given. If given,
+add_elements is called just before the plant is finalized, to add more elements
+(such as force elements, constraints, or geometry) to the model. */
+TestModel MakeModel(
+    bool fuse_welded_links, double time_step = 0.0,
+    const std::function<void(const TestModel&)>& add_elements = nullptr) {
   TestModel m;
-  m.scene_graph = std::make_unique<SceneGraph<double>>();
-  m.plant = std::make_unique<MultibodyPlant<double>>(time_step);
-  m.plant->RegisterAsSourceForSceneGraph(m.scene_graph.get());
+  systems::DiagramBuilder<double> builder;
+  m.plant = &AddMultibodyPlantSceneGraph(&builder, time_step).plant;
   m.plant->SetFuseWeldedLinks(fuse_welded_links);
 
   // To facilitate an analytical solution, each link has a trivial inertia,
@@ -169,8 +184,11 @@ TestModel MakeModel(bool fuse_welded_links, double time_step = 0.0) {
                                *m.link4, RigidTransformd{}, RigidTransformd{});
   m.frame3 = &m.plant->AddFrame(std::make_unique<FixedOffsetFrame<double>>(
       "Frame3", m.link3->body_frame(), kX_3F));
+  if (add_elements != nullptr) add_elements(m);
   m.plant->Finalize();
-  m.context = m.plant->CreateDefaultContext();
+  m.diagram = builder.Build();
+  m.diagram_context = m.diagram->CreateDefaultContext();
+  m.context = &m.plant->GetMyMutableContextFromRoot(m.diagram_context.get());
 
   // Sanity check: Both models should have the same number of bodies (links),
   // joints, and number of states (albeit different number of mobilized bodies).
@@ -245,8 +263,8 @@ GTEST_TEST(FusedTest, UnmodeledWeldJointCoordinateStarts) {
 
 // Sets the revolute joint angle (q) and angular velocity (v) in the model.
 void SetState(const TestModel& m, double angle_rad, double angular_vel) {
-  m.revolute->set_angle(m.context.get(), angle_rad);
-  m.revolute->set_angular_rate(m.context.get(), angular_vel);
+  m.revolute->set_angle(m.context, angle_rad);
+  m.revolute->set_angular_rate(m.context, angular_vel);
 }
 
 /* Tests that link poses and spatial velocities are identical whether welds are
@@ -794,7 +812,7 @@ GTEST_TEST(FusedTest, ForwardDynamicsLinkAccelerations) {
   const double theta_ddot = tau / I_total;
   for (const TestModel* model : {&unfused_model, &fused_model}) {
     model->plant->get_applied_generalized_force_input_port().FixValue(
-        model->context.get(), Vector1d(tau));
+        model->context, Vector1d(tau));
   }
 
   const std::vector<std::pair<double, double>> configs = {
@@ -937,9 +955,12 @@ void ExpectSameReactionForces(
   const SpatialForce<double>& F_unfused =
       unfused_reactions[unfused_model.revolute->ordinal()];
   ASSERT_FALSE(F_unfused.get_coeffs().hasNaN());
+  // Roundoff error in each element scales with the largest element.
+  const double scale =
+      std::max(1.0, F_unfused.get_coeffs().lpNorm<Eigen::Infinity>());
   EXPECT_TRUE(CompareMatrices(
       fused_reactions[fused_model.revolute->ordinal()].get_coeffs(),
-      F_unfused.get_coeffs(), kTolerance, MatrixCompareType::relative));
+      F_unfused.get_coeffs(), kTolerance * scale));
   for (const char* name : {"weld12", "weld23", "weldW4"}) {
     SCOPED_TRACE(name);
     EXPECT_FALSE(
@@ -994,8 +1015,8 @@ GTEST_TEST(FusedTest, PublicSpatialAccelerationApis) {
       const MultibodyPlant<double>& plant = *model.plant;
       const systems::Context<double>& context = *model.context;
       SetState(model, kAngle, kThetaDot);
-      plant.get_applied_generalized_force_input_port().FixValue(
-          model.context.get(), Vector1d(1.5));
+      plant.get_applied_generalized_force_input_port().FixValue(model.context,
+                                                                Vector1d(1.5));
 
       std::vector<SpatialAcceleration<double>> from_vdot(plant.num_bodies());
       plant.CalcSpatialAccelerationsFromVdot(context, Vector1d(0.7),
@@ -1064,7 +1085,7 @@ GTEST_TEST(FusedTest, AccelerationAndReactionForcePorts) {
     // then evaluates both ports.
     auto eval_ports = [](const TestModel& model) {
       const MultibodyPlant<double>& plant = *model.plant;
-      Context<double>* context = model.context.get();
+      Context<double>* context = model.context;
       SetState(model, kAngle, kThetaDot);
       plant.get_applied_generalized_force_input_port().FixValue(context,
                                                                 Vector1d(1.5));
@@ -1455,6 +1476,314 @@ GTEST_TEST(FusedTest, FreeBodyMethodsRequireActiveLink) {
         plant.SetFreeBodyRandomRotationDistribution(
             arm, Eigen::Quaternion<symbolic::Expression>::Identity()),
         expected_message);
+  }
+}
+
+/* The remaining tests check that a force applied to a follower link L is
+shifted from L's origin Lo to the origin Bo of L's mobod B before it is applied
+to B. Each test applies forces to Link3, whose origin is offset from its fused
+mobod's origin, and compares the fused model with the unfused one. */
+
+// Results that depend on the forces applied to the links.
+struct Dynamics {
+  VectorX<double> vdot;
+  std::vector<SpatialForce<double>> reaction_forces;  // By joint ordinal.
+};
+
+/* Sets the model's state to (kAngle, kThetaDot) and returns its generalized
+accelerations and joint reaction forces. A discrete plant's reaction forces
+port is sampled, so this takes a step to sample it. */
+Dynamics CalcDynamics(const TestModel& model) {
+  SetState(model, kAngle, kThetaDot);
+  Dynamics result;
+  result.vdot = model.plant->EvalForwardDynamics(*model.context).get_vdot();
+  if (model.plant->has_sampled_output_ports()) {
+    model.plant->ExecuteForcedEvents(model.context, /* publish = */ false);
+  }
+  result.reaction_forces =
+      model.plant->get_reaction_forces_output_port()
+          .Eval<std::vector<SpatialForce<double>>>(*model.context);
+  return result;
+}
+
+/* Expects the fused model's generalized accelerations and joint reaction forces
+to match the unfused model's. */
+void ExpectSameDynamics(const TestModel& unfused_model,
+                        const TestModel& fused_model) {
+  const Dynamics unfused = CalcDynamics(unfused_model);
+  const Dynamics fused = CalcDynamics(fused_model);
+  ASSERT_FALSE(unfused.vdot.hasNaN());
+  EXPECT_TRUE(CompareMatrices(fused.vdot, unfused.vdot, kTolerance,
+                              MatrixCompareType::relative));
+  ExpectSameReactionForces(unfused_model, unfused.reaction_forces, fused_model,
+                           fused.reaction_forces);
+}
+
+/* RigidBody::AddInForceInWorld() and AddInForce() add a force applied at the
+link's origin Lo (or at some point of the link) into a MultibodyForces, which
+holds a force for each mobod applied at the mobod's origin Bo. For follower
+Link3, Lo ≠ Bo, so they must shift the force from Lo to Bo. The force on one
+fused link can't be recovered from its mobod's total, so GetForceInWorld()
+throws for fused links. This also checks that
+MultibodyPlant::CalcGeneralizedForces() works for a fused model. */
+GTEST_TEST(FusedTest, RigidBodyForceMethods) {
+  const TestModel unfused_model = MakeModel(false);
+  const TestModel fused_model = MakeModel(true);
+
+  // A force on Link3 at its origin, expressed in World.
+  const SpatialForce<double> F_L3o_W(Vector3<double>(0.1, -0.2, 0.3),
+                                     Vector3<double>(1.0, 2.0, -3.0));
+  // A force on Link3 at its point P, and P's position from Link3's origin,
+  // both expressed in Frame3 (which is fixed to Link3 but rotated from it).
+  const SpatialForce<double> F_L3P_F3(Vector3<double>(-0.3, 0.2, 0.1),
+                                      Vector3<double>(2.0, -1.0, 0.5));
+  const Vector3<double> p_L3oP_F3(0.4, -0.5, 0.6);
+
+  // Returns the generalized forces due to F_L3o_W added with
+  // AddInForceInWorld(), and due to F_L3P_F3 added with AddInForce().
+  auto calc_generalized_forces = [&](const TestModel& m) {
+    SetState(m, kAngle, kThetaDot);
+    const MultibodyPlant<double>& plant = *m.plant;
+    MultibodyForces<double> forces_at_origin(plant), forces_at_P(plant);
+    m.link3->AddInForceInWorld(*m.context, F_L3o_W, &forces_at_origin);
+    m.link3->AddInForce(*m.context, p_L3oP_F3, F_L3P_F3, *m.frame3,
+                        &forces_at_P);
+    VectorX<double> tau_at_origin, tau_at_P;
+    plant.CalcGeneralizedForces(*m.context, forces_at_origin, &tau_at_origin);
+    plant.CalcGeneralizedForces(*m.context, forces_at_P, &tau_at_P);
+    return std::pair(tau_at_origin, tau_at_P);
+  };
+  const auto [unfused_tau_at_origin, unfused_tau_at_P] =
+      calc_generalized_forces(unfused_model);
+  const auto [fused_tau_at_origin, fused_tau_at_P] =
+      calc_generalized_forces(fused_model);
+  ASSERT_FALSE(unfused_tau_at_origin.hasNaN());
+  ASSERT_FALSE(unfused_tau_at_P.hasNaN());
+  EXPECT_TRUE(CompareMatrices(fused_tau_at_origin, unfused_tau_at_origin,
+                              kTolerance, MatrixCompareType::relative));
+  EXPECT_TRUE(CompareMatrices(fused_tau_at_P, unfused_tau_at_P, kTolerance,
+                              MatrixCompareType::relative));
+
+  // When fused, MultibodyForces holds only the total force on Link1, Link2,
+  // and Link3, and the force on Link4 is lumped in with World's.
+  const TestModel& m = fused_model;
+  const MultibodyForces<double> forces(*m.plant);
+  for (const Link<double>* link : {m.link1, m.link2, m.link3, m.link4}) {
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        link->GetForceInWorld(*m.context, forces),
+        fmt::format("GetForceInWorld.*Body '{}' is fused with other bodies.*",
+                    link->name()));
+  }
+}
+
+/* The applied spatial force input port takes forces applied at some point of a
+link. Each must be shifted to the origin of the link's mobod, not just to the
+link's origin. Checked for continuous and discrete plants. */
+GTEST_TEST(FusedTest, AppliedSpatialForceInputPort) {
+  for (double time_step : {0.0, 0.01}) {
+    SCOPED_TRACE(fmt::format("time_step = {}", time_step));
+    const TestModel unfused_model = MakeModel(false, time_step);
+    const TestModel fused_model = MakeModel(true, time_step);
+    for (const TestModel* m : {&unfused_model, &fused_model}) {
+      ExternallyAppliedSpatialForce<double> force;
+      force.body_index = m->link3->index();
+      force.p_BoBq_B = Vector3<double>(0.4, -0.5, 0.6);
+      force.F_Bq_W = SpatialForce<double>(Vector3<double>(0.1, -0.2, 0.3),
+                                          Vector3<double>(1.0, 2.0, -3.0));
+      m->plant->get_applied_spatial_force_input_port().FixValue(
+          m->context,
+          std::vector<ExternallyAppliedSpatialForce<double>>{force});
+    }
+    ExpectSameDynamics(unfused_model, fused_model);
+  }
+}
+
+/* A LinearBushingRollPitchYaw applies its forces to each of its two links at
+the link's origin. They must be shifted to the origins of the links' mobods.
+Two bushings connect Frame3 (on Link3) and Link4, one in each direction, so that
+Link3 is each of a bushing's two links in turn. */
+GTEST_TEST(FusedTest, LinearBushingRollPitchYawForces) {
+  auto add_bushings = [](const TestModel& m) {
+    const Vector3<double> k_torque(10.0, 20.0, 30.0), d_torque(1.0, 2.0, 3.0);
+    const Vector3<double> k_force(100.0, 200.0, 300.0), d_force(4.0, 5.0, 6.0);
+    m.plant->AddForceElement<LinearBushingRollPitchYaw>(
+        *m.frame3, m.link4->body_frame(), k_torque, d_torque, k_force, d_force);
+    m.plant->AddForceElement<LinearBushingRollPitchYaw>(
+        m.link4->body_frame(), *m.frame3, k_torque, d_torque, k_force, d_force);
+  };
+  ExpectSameDynamics(MakeModel(false, 0.0, add_bushings),
+                     MakeModel(true, 0.0, add_bushings));
+}
+
+/* A LinearSpringDamper must locate its end points using its links' own poses
+and velocities, not their mobods', and must shift its forces to the origins of
+the links' mobods. Its potential energy and power depend on the end points too.
+Two springs connect Link3 and Link4, one in each direction, so that Link3 is
+each of a spring's two links in turn. */
+GTEST_TEST(FusedTest, LinearSpringDamperForcesEnergyAndPower) {
+  auto add_springs = [](const TestModel& m) {
+    const Vector3<double> p_L3P(0.1, -0.2, 0.3), p_L4Q(-3.5, 1.0, 0.4);
+    m.plant->AddForceElement<LinearSpringDamper>(
+        *m.link3, p_L3P, *m.link4, p_L4Q, 1.0 /* free length */,
+        100.0 /* stiffness */, 5.0 /* damping */);
+    m.plant->AddForceElement<LinearSpringDamper>(*m.link4, p_L4Q, *m.link3,
+                                                 p_L3P, 2.0, 50.0, 2.0);
+  };
+  const TestModel unfused_model = MakeModel(false, 0.0, add_springs);
+  const TestModel fused_model = MakeModel(true, 0.0, add_springs);
+  ExpectSameDynamics(unfused_model, fused_model);  // Sets the states.
+
+  const MultibodyPlant<double>& unfused_plant = *unfused_model.plant;
+  const MultibodyPlant<double>& fused_plant = *fused_model.plant;
+  const Context<double>& unfused_context = *unfused_model.context;
+  const Context<double>& fused_context = *fused_model.context;
+  const double unfused_energy =
+      unfused_plant.CalcPotentialEnergy(unfused_context);
+  const double unfused_conservative_power =
+      unfused_plant.CalcConservativePower(unfused_context);
+  const double unfused_nonconservative_power =
+      unfused_plant.CalcNonConservativePower(unfused_context);
+  ASSERT_NE(unfused_nonconservative_power, 0.0);
+  EXPECT_NEAR(fused_plant.CalcPotentialEnergy(fused_context), unfused_energy,
+              kTolerance * std::abs(unfused_energy));
+  EXPECT_NEAR(fused_plant.CalcConservativePower(fused_context),
+              unfused_conservative_power,
+              kTolerance * std::abs(unfused_conservative_power));
+  EXPECT_NEAR(fused_plant.CalcNonConservativePower(fused_context),
+              unfused_nonconservative_power,
+              kTolerance * std::abs(unfused_nonconservative_power));
+}
+
+/* In a continuous plant, contact forces on follower Link3 must be shifted to
+the origin of its mobod. A compliant sphere on Link3 is pressed into a rigid box
+on Link4 (which is welded to World). Checked for point and hydroelastic contact.
+Which of a contact's two bodies is A and which is B follows the order their
+geometries were registered in, so both orders are checked. This also checks that
+the generalized contact forces output port works for a fused model. */
+GTEST_TEST(FusedTest, ContinuousContactForces) {
+  const double kRadius = 0.1;        // Sphere radius.
+  const double kPenetration = 0.01;  // Of the box into the sphere.
+  geometry::ProximityProperties sphere_properties, box_properties;
+  geometry::AddCompliantHydroelasticProperties(kRadius / 2, 1e5,
+                                               &sphere_properties);
+  geometry::AddRigidHydroelasticProperties(kRadius / 2, &box_properties);
+  for (geometry::ProximityProperties* properties :
+       {&sphere_properties, &box_properties}) {
+    geometry::AddContactMaterial(0.5 /* dissipation */,
+                                 1e4 /* point stiffness */,
+                                 CoulombFriction<double>(0.5, 0.5), properties);
+  }
+
+  // The sphere's center S is offset from Link3's origin.
+  const Vector3<double> p_L3S(0.05, 0.02, -0.03);
+  auto register_sphere = [&](const TestModel& m) {
+    m.plant->RegisterCollisionGeometry(*m.link3, RigidTransformd(p_L3S),
+                                       geometry::Sphere(kRadius), "sphere",
+                                       sphere_properties);
+  };
+
+  // At angle θ = kAngle, Link3's origin is at (cos θ − sin θ, sin θ + cos θ, 0)
+  // and its orientation is Rz(θ) R₂₃ (see MakeModel()). Put the box's -y face
+  // kPenetration inside the sphere there. Link4 is at (4, 0, 0) with no
+  // rotation.
+  const double c = std::cos(kAngle), s = std::sin(kAngle);
+  const Vector3<double> p_WS =
+      Vector3<double>(c - s, s + c, 0.0) +
+      RotationMatrixd::MakeZRotation(kAngle) * kR_23 * p_L3S;
+  const Vector3<double> box_size(1.0, 0.2, 1.0);
+  const Vector3<double> p_WBoxCenter =
+      p_WS +
+      Vector3<double>(0.0, kRadius - kPenetration + box_size.y() / 2, 0.0);
+  auto register_box = [&](const TestModel& m) {
+    m.plant->RegisterCollisionGeometry(
+        *m.link4,
+        RigidTransformd(p_WBoxCenter - Vector3<double>(4.0, 0.0, 0.0)),
+        geometry::Box(box_size), "box", box_properties);
+  };
+
+  const std::pair<const char*, ContactModel> contact_models[] = {
+      {"point", ContactModel::kPoint},
+      {"hydroelastic", ContactModel::kHydroelastic}};
+  for (const auto& [name, contact_model] : contact_models) {
+    for (bool sphere_first : {true, false}) {
+      SCOPED_TRACE(fmt::format("{} contact, {} registered first", name,
+                               sphere_first ? "sphere" : "box"));
+      auto add_contact = [&](const TestModel& m) {
+        m.plant->set_contact_model(contact_model);
+        if (sphere_first) register_sphere(m);
+        register_box(m);
+        if (!sphere_first) register_sphere(m);
+      };
+      const TestModel unfused_model = MakeModel(false, 0.0, add_contact);
+      const TestModel fused_model = MakeModel(true, 0.0, add_contact);
+      ExpectSameDynamics(unfused_model, fused_model);  // Sets the states.
+
+      auto calc_tau_contact = [](const TestModel& m) {
+        return m.plant
+            ->get_generalized_contact_forces_output_port(
+                m.revolute->model_instance())
+            .Eval(*m.context);
+      };
+      const VectorX<double> unfused_tau_contact =
+          calc_tau_contact(unfused_model);
+      ASSERT_EQ(unfused_tau_contact.size(), 1);
+      // Make sure there is contact.
+      ASSERT_GT(std::abs(unfused_tau_contact[0]), 1.0);
+      EXPECT_TRUE(CompareMatrices(calc_tau_contact(fused_model),
+                                  unfused_tau_contact, kTolerance,
+                                  MatrixCompareType::relative));
+    }
+  }
+}
+
+/* SAP and CENIC each find a constraint's forces on its links at the links'
+origins. To compute joint reaction forces, they must shift those forces to the
+origins of the links' mobods. A distance constraint between follower Link3 and
+Link4 (which is welded to World) loads Link3. SAP is checked with a discrete
+plant and CENIC with a continuous one; each reports the reaction forces from its
+most recent step. */
+GTEST_TEST(FusedTest, ConstraintReactionForces) {
+  constexpr double kTimeStep = 0.01;
+  auto add_constraint = [](const TestModel& m) {
+    // The constraint's points are closer together than its length, so it
+    // pushes them apart.
+    m.plant->AddDistanceConstraint(*m.link3, Vector3<double>(0.1, -0.2, 0.3),
+                                   *m.link4, Vector3<double>(-3.5, 1.0, 0.4),
+                                   1.0 /* length */, 1e3 /* stiffness */,
+                                   10.0 /* damping */);
+    m.plant->SetUseSampledOutputPorts(true);  // CENIC requires this.
+  };
+
+  // Takes one step from (kAngle, kThetaDot) and returns the reaction forces.
+  auto calc_reaction_forces = [&](TestModel* m) {
+    SetState(*m, kAngle, kThetaDot);
+    std::unique_ptr<systems::Simulator<double>> simulator;
+    if (m->plant->is_discrete()) {
+      m->plant->ExecuteForcedEvents(m->context, /* publish = */ false);
+    } else {
+      // The simulator takes over the diagram's context, so m->context remains
+      // valid as long as the simulator exists.
+      simulator = std::make_unique<systems::Simulator<double>>(
+          *m->diagram, std::move(m->diagram_context));
+      auto& integrator = simulator->reset_integrator<CenicIntegrator<double>>();
+      integrator.set_fixed_step_mode(true);
+      integrator.set_maximum_step_size(kTimeStep);
+      simulator->AdvanceTo(kTimeStep);
+    }
+    return m->plant->get_reaction_forces_output_port()
+        .Eval<std::vector<SpatialForce<double>>>(*m->context);
+  };
+
+  for (double time_step : {0.0, kTimeStep}) {
+    SCOPED_TRACE(time_step == 0.0 ? "CENIC" : "SAP");
+    TestModel unfused_model = MakeModel(false, time_step, add_constraint);
+    TestModel fused_model = MakeModel(true, time_step, add_constraint);
+    const std::vector<SpatialForce<double>> unfused_reaction_forces =
+        calc_reaction_forces(&unfused_model);
+    const std::vector<SpatialForce<double>> fused_reaction_forces =
+        calc_reaction_forces(&fused_model);
+    ExpectSameReactionForces(unfused_model, unfused_reaction_forces,
+                             fused_model, fused_reaction_forces);
   }
 }
 

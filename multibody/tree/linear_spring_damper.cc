@@ -40,8 +40,8 @@ void LinearSpringDamper<T>::DoCalcAndAddForceContribution(
     MultibodyForces<T>* forces) const {
   using std::sqrt;
 
-  const math::RigidTransform<T>& X_WA = pc.get_X_WB(bodyA().mobod_index());
-  const math::RigidTransform<T>& X_WB = pc.get_X_WB(bodyB().mobod_index());
+  const math::RigidTransform<T>& X_WA = pc.get_X_WL(bodyA().ordinal());
+  const math::RigidTransform<T>& X_WB = pc.get_X_WL(bodyB().ordinal());
 
   const Vector3<T> p_WP = X_WA * p_AP_.template cast<T>();
   const Vector3<T> p_WQ = X_WB * p_BQ_.template cast<T>();
@@ -65,26 +65,28 @@ void LinearSpringDamper<T>::DoCalcAndAddForceContribution(
 
   // Shift to the corresponding body frame and add spring-damper contribution
   // to the output forces.
-  // Alias to the array of applied body forces:
+  const internal::MultibodyTree<T>& tree = this->get_parent_tree();
   std::vector<SpatialForce<T>>& F_Bo_W_array = forces->mutable_body_forces();
 
   // p_PAo = p_WAo - p_WP
   const Vector3<T> p_PAo_W = X_WA.translation() - p_WP;
-  F_Bo_W_array[bodyA().mobod_index()] +=
-      SpatialForce<T>(Vector3<T>::Zero(), f_AP_W).Shift(p_PAo_W);
+  tree.AddInLinkSpatialForce(
+      pc, bodyA(), SpatialForce<T>(Vector3<T>::Zero(), f_AP_W).Shift(p_PAo_W),
+      &F_Bo_W_array);
 
   // p_QBo = p_WBo - p_WQ
   const Vector3<T> p_QBo_W = X_WB.translation() - p_WQ;
-  F_Bo_W_array[bodyB().mobod_index()] +=
-      SpatialForce<T>(Vector3<T>::Zero(), -f_AP_W).Shift(p_QBo_W);
+  tree.AddInLinkSpatialForce(
+      pc, bodyB(), SpatialForce<T>(Vector3<T>::Zero(), -f_AP_W).Shift(p_QBo_W),
+      &F_Bo_W_array);
 }
 
 template <typename T>
 T LinearSpringDamper<T>::CalcPotentialEnergy(
     const systems::Context<T>&,
     const internal::PositionKinematicsCache<T>& pc) const {
-  const math::RigidTransform<T>& X_WA = pc.get_X_WB(bodyA().mobod_index());
-  const math::RigidTransform<T>& X_WB = pc.get_X_WB(bodyB().mobod_index());
+  const math::RigidTransform<T>& X_WA = pc.get_X_WL(bodyA().ordinal());
+  const math::RigidTransform<T>& X_WB = pc.get_X_WL(bodyB().ordinal());
 
   const Vector3<T> p_WP = X_WA * p_AP_.template cast<T>();
   const Vector3<T> p_WQ = X_WB * p_BQ_.template cast<T>();
@@ -108,8 +110,8 @@ T LinearSpringDamper<T>::CalcConservativePower(
   //  Pc = -d(V)/dt
   // being positive when the potential energy decreases.
 
-  const math::RigidTransform<T>& X_WA = pc.get_X_WB(bodyA().mobod_index());
-  const math::RigidTransform<T>& X_WB = pc.get_X_WB(bodyB().mobod_index());
+  const math::RigidTransform<T>& X_WA = pc.get_X_WL(bodyA().ordinal());
+  const math::RigidTransform<T>& X_WB = pc.get_X_WL(bodyB().ordinal());
 
   const Vector3<T> p_WP = X_WA * p_AP_.template cast<T>();
   const Vector3<T> p_WQ = X_WB * p_BQ_.template cast<T>();
@@ -200,8 +202,8 @@ template <typename T>
 T LinearSpringDamper<T>::CalcLengthTimeDerivative(
     const internal::PositionKinematicsCache<T>& pc,
     const internal::VelocityKinematicsCache<T>& vc) const {
-  const math::RigidTransform<T>& X_WA = pc.get_X_WB(bodyA().mobod_index());
-  const math::RigidTransform<T>& X_WB = pc.get_X_WB(bodyB().mobod_index());
+  const math::RigidTransform<T>& X_WA = pc.get_X_WL(bodyA().ordinal());
+  const math::RigidTransform<T>& X_WB = pc.get_X_WL(bodyB().ordinal());
 
   const Vector3<T> p_WP = X_WA * p_AP_.template cast<T>();
   const Vector3<T> p_WQ = X_WB * p_BQ_.template cast<T>();
@@ -218,12 +220,12 @@ T LinearSpringDamper<T>::CalcLengthTimeDerivative(
   // p_PAo = p_WAo - p_WP
   const Vector3<T> p_PAo_W = X_WA.translation() - p_WP;
   const SpatialVelocity<T>& V_WP =
-      vc.get_V_WB(bodyA().mobod_index()).Shift(-p_PAo_W);
+      vc.get_V_WL(bodyA().ordinal()).Shift(-p_PAo_W);
 
   // p_QBo = p_WBo - p_WQ
   const Vector3<T> p_QBo_W = X_WB.translation() - p_WQ;
   const SpatialVelocity<T>& V_WQ =
-      vc.get_V_WB(bodyB().mobod_index()).Shift(-p_QBo_W);
+      vc.get_V_WL(bodyB().ordinal()).Shift(-p_QBo_W);
 
   // Relative velocity of P in Q, expressed in the world frame.
   const Vector3<T> v_PQ_W = V_WQ.translational() - V_WP.translational();

@@ -722,11 +722,13 @@ void CenicIntegrator<T>::RecordStepMemory(const IcfModel<T>& model,
   // indices are plant BodyIndex values. Bodies welded to the world carry no
   // dynamics in the ICF problem, but their weld joints still transmit the loads
   // applied to them, so only the world body itself is skipped.
+  const internal::MultibodyTree<T>& tree = GetInternalTree(mbp);
+  const internal::PositionKinematicsCache<T>& pc =
+      mbp.EvalPositionKinematics(context);
   auto add_body_impulse = [&](int icf_body, const Vector6<T>& Gamma_Bo_W) {
     if (icf_body == world_index()) return;
-    const internal::MobodIndex mobod =
-        mbp.get_body(BodyIndex(icf_body)).mobod_index();
-    F_Bo_W_array[mobod] += SpatialForce<T>(Gamma_Bo_W / dt);
+    tree.AddInLinkSpatialForce(pc, mbp.get_body(BodyIndex(icf_body)),
+                               SpatialForce<T>(Gamma_Bo_W / dt), &F_Bo_W_array);
   };
 
   // Contact patches: the pool stores the spatial impulse Γ_Bo_W on body B; the
