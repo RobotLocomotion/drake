@@ -1695,6 +1695,20 @@ class Meshcat::Impl {
   }
 
   // This function is public via the PIMPL.
+  int ResetButtonClicks(std::string_view name) {
+    DRAKE_DEMAND(IsThread(main_thread_id_));
+
+    std::lock_guard<std::mutex> lock(controls_mutex_);
+    auto iter = buttons_.find(name);
+    if (iter == buttons_.end()) {
+      ThrowThingNotFound("button", name, buttons_);
+    }
+    const int result = iter->second.num_clicks;
+    iter->second.num_clicks = 0;
+    return result;
+  }
+
+  // This function is public via the PIMPL.
   std::vector<std::string> GetButtonNames() const {
     DRAKE_DEMAND(IsThread(main_thread_id_));
 
@@ -2976,6 +2990,10 @@ void Meshcat::AddButton(std::string name, std::string keycode) {
 
 int Meshcat::GetButtonClicks(std::string_view name) const {
   return impl().GetButtonClicks(name);
+}
+
+int Meshcat::ResetButtonClicks(std::string_view name) {
+  return impl().ResetButtonClicks(name);
 }
 
 std::vector<std::string> Meshcat::GetButtonNames() const {

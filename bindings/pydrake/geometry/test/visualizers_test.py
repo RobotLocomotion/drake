@@ -354,6 +354,8 @@ class TestGeometryVisualizers(unittest.TestCase):
             )
         )
         self.assertEqual(meshcat.GetButtonClicks(name="alice"), 1)
+        self.assertEqual(meshcat.ResetButtonClicks(name="alice"), 1)
+        self.assertEqual(meshcat.GetButtonClicks(name="alice"), 0)
         self.assertTrue(meshcat.DeleteButton(name="alice"))
         self.assertFalse(meshcat.DeleteButton(name="alice", strict=False))
         meshcat.AddSlider(

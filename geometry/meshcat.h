@@ -774,10 +774,17 @@ class Meshcat {
   void AddButton(std::string name, std::string keycode = "");
 
   /** Returns the number of times the button `name` has been clicked in the
-   GUI, from the time that it was added to `this`.  If multiple browsers are
-   open, then this number is the cumulative number of clicks in all browsers.
+   GUI since the most recent call to ResetButtonClicks(name) -- or if that
+   method has never been called yet then the number of clicks since
+   AddButton(name). If multiple browsers are open, then this number is the
+   cumulative number of clicks in all browsers.
    @throws std::exception if `name` is not a registered button. */
   int GetButtonClicks(std::string_view name) const;
+
+  /** Returns the same value as GetButtonClicks() and then afterwards resets
+   the click count back to zero.
+   @throws std::exception if `name` is not a registered button. */
+  int ResetButtonClicks(std::string_view name);
 
   /** Returns the names of all buttons. */
   std::vector<std::string> GetButtonNames() const;
