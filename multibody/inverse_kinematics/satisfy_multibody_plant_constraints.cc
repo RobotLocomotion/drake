@@ -3,7 +3,7 @@
 #include <memory>
 #include <optional>
 
-#include "drake/common/drake_throw.h"
+#include "drake/common/drake_assert.h"
 #include "drake/multibody/inverse_kinematics/add_multibody_plant_constraints.h"
 #include "drake/solvers/get_program_type.h"
 #include "drake/solvers/mathematical_program.h"
