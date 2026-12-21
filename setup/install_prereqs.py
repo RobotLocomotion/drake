@@ -252,6 +252,9 @@ def _apt_install(*, package_names: list[str], yes: bool) -> None:
         "install",
         "--no-install-recommends",
     ]
+    # Download first (which may be flake due to CDN mismatch).
+    download_args = args + ["--yes", "--download-only"] + package_names
+    _run(args=download_args, superuser=True, flaky=True)
     if yes:
         args.append("--yes")
     args.extend(package_names)
