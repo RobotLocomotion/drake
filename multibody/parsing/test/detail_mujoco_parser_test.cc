@@ -1205,6 +1205,67 @@ TEST_F(MujocoParserTest, InertialMassless) {
   EXPECT_EQ(plant_->GetBodyByName("body1").default_mass(), 0.0);
 }
 
+// A default class inherits its parent's defaults even for the elements that it
+// does not mention. In particular, "color" and "empty" here must not break the
+// chain between "machine" and the classes nested within them.
+TEST_F(MujocoParserTest, DefaultInheritanceSkipsOmittedElements) {
+  AddModelFromString(R"""(
+<mujoco model="test">
+  <compiler angle="radian" autolimits="true"/>
+  <default>
+    <default class="machine">
+      <joint damping="2.5" frictionloss="0.35" armature="0.2"/>
+      <motor ctrlrange="-5 5"/>
+      <default class="color">
+        <geom rgba="1 0 0 1"/>
+        <default class="empty">
+          <default class="tool">
+            <joint type="slide" axis="1 0 0" damping="1.5"/>
+            <motor gear="1"/>
+          </default>
+        </default>
+      </default>
+    </default>
+  </default>
+  <worldbody>
+    <body name="body1">
+      <inertial mass="1" diaginertia="0.03 0.03 0.02"/>
+      <joint name="omitted" class="color"/>
+    </body>
+    <body name="body2">
+      <inertial mass="1" diaginertia="0.03 0.03 0.02"/>
+      <joint name="nested" class="tool"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="omitted_motor" joint="omitted" class="empty"/>
+    <motor name="nested_motor" joint="nested" class="tool"/>
+  </actuator>
+</mujoco>
+)""",
+                     "test");
+
+  // The joint's own class omits <joint>.
+  const Joint<double>& omitted = plant_->GetJointByName("omitted");
+  EXPECT_EQ(omitted.type_name(), "revolute");
+  EXPECT_EQ(omitted.default_damping_vector()[0], 2.5);
+  EXPECT_EQ(omitted.default_dry_friction(), 0.35);
+
+  // Two classes in between omit <joint>, and "tool" overrides the damping.
+  const Joint<double>& nested = plant_->GetJointByName("nested");
+  EXPECT_EQ(nested.type_name(), "prismatic");
+  EXPECT_EQ(nested.default_damping_vector()[0], 1.5);
+  EXPECT_EQ(nested.default_dry_friction(), 0.35);
+
+  for (const char* name : {"omitted_motor", "nested_motor"}) {
+    SCOPED_TRACE(name);
+    const JointActuator<double>& actuator =
+        plant_->GetJointActuatorByName(name);
+    EXPECT_EQ(actuator.effort_limit(), 5.0);
+    EXPECT_EQ(actuator.default_reflected_inertia(), 0.2);
+  }
+}
+
 TEST_F(MujocoParserTest, InertialFromGeometry) {
   std::string xml = fmt::format(R"""(
 <mujoco model="test">
