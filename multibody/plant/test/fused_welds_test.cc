@@ -3,7 +3,8 @@ spatial accelerations), kinetic energy, and the effects of forces applied to
 links are identical whether links that are welded together are modeled with
 explicit weld joints (unfused) or are fused into a single mobilized body (fused
 Mobod). The tests build two identical models that differ only in whether
-SetFuseWeldedLinks() is enabled. */
+SetFuseWeldedLinks() is enabled. The last tests check that a weld whose reaction
+force is required is never fused. */
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,7 @@ SetFuseWeldedLinks() is enabled. */
 #include "drake/geometry/scene_graph.h"
 #include "drake/geometry/shape_specification.h"
 #include "drake/math/rigid_transform.h"
+#include "drake/math/roll_pitch_yaw.h"
 #include "drake/multibody/cenic/cenic_integrator.h"
 #include "drake/multibody/plant/externally_applied_spatial_force.h"
 #include "drake/multibody/plant/multibody_plant.h"
@@ -66,8 +68,10 @@ class MultibodyPlantTester {
 
 namespace {
 
+using Eigen::Vector3d;
 using geometry::FramePoseVector;
 using math::RigidTransformd;
+using math::RollPitchYawd;
 using math::RotationMatrixd;
 using systems::Context;
 
@@ -79,7 +83,7 @@ const RotationMatrixd kR_23 = RotationMatrixd::MakeXRotation(M_PI / 3);
 
 // The fixed pose of Frame3 in Link3 in the test model below.
 const RigidTransformd kX_3F(RotationMatrixd::MakeYRotation(M_PI / 5),
-                            Vector3<double>(0.1, 0.2, 0.3));
+                            Vector3d(0.1, 0.2, 0.3));
 
 // Holds one version of the test model, either a model with unfused welds
 // or a model with welded links fused onto a mobilized body (fused mobod)
@@ -162,10 +166,10 @@ TestModel MakeModel(
   // Revolute joint (z-axis): World to Link1, with Link1 frame at world frame.
   m.revolute = &m.plant->AddJoint<RevoluteJoint>(
       "revolute", m.plant->world_body(), RigidTransformd{}, *m.link1,
-      RigidTransformd{}, Vector3<double>::UnitZ());
+      RigidTransformd{}, Vector3d::UnitZ());
 
   // Weld Link2 to Link1, with Link2's joint frame offset +1 m in x from Link1.
-  const RigidTransformd X_1to2(Vector3<double>(1.0, 0.0, 0.0));
+  const RigidTransformd X_1to2(Vector3d(1.0, 0.0, 0.0));
   m.plant->AddJoint<WeldJoint>("weld12", *m.link1, X_1to2, *m.link2,
                                RigidTransformd{}, RigidTransformd{});
 
@@ -174,12 +178,12 @@ TestModel MakeModel(
   // Link3 is also rotated (about an axis other than the revolute's z axis) so
   // that code using a fused mobod's orientation in place of a follower link's
   // orientation gives wrong answers.
-  const RigidTransformd X_2to3(kR_23, Vector3<double>(0.0, 1.0, 0.0));
+  const RigidTransformd X_2to3(kR_23, Vector3d(0.0, 1.0, 0.0));
   m.plant->AddJoint<WeldJoint>("weld23", *m.link2, X_2to3, *m.link3,
                                RigidTransformd{}, RigidTransformd{});
 
   // Weld Link4 to World, with Link4's joint frame offset +4 m in x from World.
-  const RigidTransformd X_Wto4(Vector3<double>(4.0, 0.0, 0.0));
+  const RigidTransformd X_Wto4(Vector3d(4.0, 0.0, 0.0));
   m.plant->AddJoint<WeldJoint>("weldW4", m.plant->world_body(), X_Wto4,
                                *m.link4, RigidTransformd{}, RigidTransformd{});
   m.frame3 = &m.plant->AddFrame(std::make_unique<FixedOffsetFrame<double>>(
@@ -271,7 +275,7 @@ void SetState(const TestModel& m, double angle_rad, double angular_vel) {
 modeled explicitly (unfused) or combined into a fused mobilized body. This
 doesn't check that the values are right, just that they match. Other tests
 below will check some numerical results. */
-GTEST_TEST(CompositeTest, LinkKinematicsMatchExplicitWelds) {
+GTEST_TEST(FusedTest, LinkKinematicsMatchExplicitWelds) {
   const TestModel unfused_model = MakeModel(false);
   const TestModel fused_model = MakeModel(true);
 
@@ -314,7 +318,7 @@ GTEST_TEST(CompositeTest, LinkKinematicsMatchExplicitWelds) {
 }
 
 /* Test the pose of each link at the zero configuration. */
-GTEST_TEST(CompositeTest, ZeroConfigurationPoses) {
+GTEST_TEST(FusedTest, ZeroConfigurationPoses) {
   for (bool fuse : {false, true}) {
     SCOPED_TRACE(fuse ? "fused" : "unfused");
     const TestModel m = MakeModel(fuse);
@@ -326,23 +330,23 @@ GTEST_TEST(CompositeTest, ZeroConfigurationPoses) {
 
     // Verify Link2's position in World is (1, 0, 0), no rotation.
     const RigidTransformd& X_WL2 = m.link2->EvalPoseInWorld(*m.context);
-    EXPECT_TRUE(X_WL2.IsNearlyEqualTo(
-        RigidTransformd(Vector3<double>(1.0, 0.0, 0.0)), kTolerance));
+    EXPECT_TRUE(X_WL2.IsNearlyEqualTo(RigidTransformd(Vector3d(1.0, 0.0, 0.0)),
+                                      kTolerance));
 
     // Verify Link3's position in World is (1, 1, 0), rotated by R₂₃.
     const RigidTransformd& X_WL3 = m.link3->EvalPoseInWorld(*m.context);
     EXPECT_TRUE(X_WL3.IsNearlyEqualTo(
-        RigidTransformd(kR_23, Vector3<double>(1.0, 1.0, 0.0)), kTolerance));
+        RigidTransformd(kR_23, Vector3d(1.0, 1.0, 0.0)), kTolerance));
 
     // Verify Link4's position in World is (4, 0, 0), no rotation.
     const RigidTransformd& X_WL4 = m.link4->EvalPoseInWorld(*m.context);
-    EXPECT_TRUE(X_WL4.IsNearlyEqualTo(
-        RigidTransformd(Vector3<double>(4.0, 0.0, 0.0)), kTolerance));
+    EXPECT_TRUE(X_WL4.IsNearlyEqualTo(RigidTransformd(Vector3d(4.0, 0.0, 0.0)),
+                                      kTolerance));
   }
 }
 
 /* Test the pose of each link when Link1 is rotated 90°. */
-GTEST_TEST(CompositeTest, NinetyDegreePoses) {
+GTEST_TEST(FusedTest, NinetyDegreePoses) {
   for (bool fuse : {false, true}) {
     SCOPED_TRACE(fuse ? "fused" : "unfused");
     const TestModel m = MakeModel(fuse);
@@ -355,27 +359,26 @@ GTEST_TEST(CompositeTest, NinetyDegreePoses) {
     // Verify Link1 has a 90° z-rotation relative to World
     // and Link1's origin is at World origin.
     const RigidTransformd& X_WL1 = m.link1->EvalPoseInWorld(*m.context);
-    EXPECT_TRUE(X_WL1.IsNearlyEqualTo(
-        RigidTransformd(R_W90z, Vector3<double>::Zero()), kTolerance));
+    EXPECT_TRUE(X_WL1.IsNearlyEqualTo(RigidTransformd(R_W90z, Vector3d::Zero()),
+                                      kTolerance));
 
     // Link2's origin is (1, 0, 0) along Link1's +x direction. Link1's +x
     // direction points in World's +y direction due to the 90° z-rotation, so
     // verify Link2's origin in World is (0, 1, 0).
     const RigidTransformd& X_WL2 = m.link2->EvalPoseInWorld(*m.context);
     EXPECT_TRUE(X_WL2.IsNearlyEqualTo(
-        RigidTransformd(R_W90z, Vector3<double>(0.0, 1.0, 0.0)), kTolerance));
+        RigidTransformd(R_W90z, Vector3d(0.0, 1.0, 0.0)), kTolerance));
 
     // Link3's origin is 1 m along Link2's y-axis. After 90° rotation, Link2's
     // y-axis points in World -x, so Link3 is at (0,1,0) + (-1,0,0) = (-1,1,0).
     const RigidTransformd& X_WL3 = m.link3->EvalPoseInWorld(*m.context);
     EXPECT_TRUE(X_WL3.IsNearlyEqualTo(
-        RigidTransformd(R_W90z * kR_23, Vector3<double>(-1.0, 1.0, 0.0)),
-        kTolerance));
+        RigidTransformd(R_W90z * kR_23, Vector3d(-1.0, 1.0, 0.0)), kTolerance));
 
     // Verify Link4's position in World is (4, 0, 0), no rotation.
     const RigidTransformd& X_WL4 = m.link4->EvalPoseInWorld(*m.context);
-    EXPECT_TRUE(X_WL4.IsNearlyEqualTo(
-        RigidTransformd(Vector3<double>(4.0, 0.0, 0.0)), kTolerance));
+    EXPECT_TRUE(X_WL4.IsNearlyEqualTo(RigidTransformd(Vector3d(4.0, 0.0, 0.0)),
+                                      kTolerance));
   }
 }
 
@@ -384,7 +387,7 @@ X_WL, regardless of whether welded links are fused. With fusion, Link2 and
 Link3 are followers on Link1's Mobod and Link4 is a follower on the World
 Mobod, so their poses differ from their Mobods' poses. (The link poses
 themselves are verified in the NinetyDegreePoses test above.) */
-GTEST_TEST(CompositeTest, GeometryPoseOutput) {
+GTEST_TEST(FusedTest, GeometryPoseOutput) {
   for (bool fuse : {false, true}) {
     SCOPED_TRACE(fuse ? "fused" : "unfused");
     const TestModel m = MakeModel(fuse);
@@ -409,7 +412,7 @@ GTEST_TEST(CompositeTest, GeometryPoseOutput) {
 are fused. With fusion, Link3 is a follower link whose orientation differs from
 that of its mobod, so a frame on Link3 must be located via the mobod, not via
 Link3 itself. */
-GTEST_TEST(CompositeTest, RelativeRotationMatrix) {
+GTEST_TEST(FusedTest, RelativeRotationMatrix) {
   const TestModel unfused_model = MakeModel(false);
   const TestModel fused_model = MakeModel(true);
 
@@ -468,7 +471,7 @@ GTEST_TEST(CompositeTest, RelativeRotationMatrix) {
 
 /* Verify spatial velocities for individual links, regardless of whether
 welded links are fused. */
-GTEST_TEST(CompositeTest, SpatialVelocities) {
+GTEST_TEST(FusedTest, SpatialVelocities) {
   const double angle = M_PI / 4;
   const double omega = 2.0;
 
@@ -478,7 +481,7 @@ GTEST_TEST(CompositeTest, SpatialVelocities) {
     SetState(m, angle, omega);
 
     // Link2 and Link3 share Link1's angular velocity in world of ω * ẑ.
-    const Vector3<double> w_expected = omega * Vector3<double>::UnitZ();
+    const Vector3d w_expected = omega * Vector3d::UnitZ();
     for (const Link<double>* link : {m.link1, m.link2, m.link3}) {
       const SpatialVelocity<double>& V_WL =
           link->EvalSpatialVelocityInWorld(*m.context);
@@ -490,15 +493,15 @@ GTEST_TEST(CompositeTest, SpatialVelocities) {
     // is zero (L1o is at World origin).
     const SpatialVelocity<double>& V_WL1o =
         m.link1->EvalSpatialVelocityInWorld(*m.context);
-    EXPECT_TRUE(CompareMatrices(V_WL1o.translational(), Vector3<double>::Zero(),
+    EXPECT_TRUE(CompareMatrices(V_WL1o.translational(), Vector3d::Zero(),
                                 kTolerance, MatrixCompareType::relative));
 
     // Verify that the translational velocity of L2o (Link2's origin) in World
     // is ω × p_WL2o.
     // p_WL2o = R_W_L1 * [1, 0, 0] = [cos θ, sin θ, 0].
     // v_WL2o = ω ẑ × [cos θ, sin θ, 0] = ω[-sin θ, cos θ, 0].
-    const Vector3<double> v_WL2o_expected =
-        omega * Vector3<double>(-std::sin(angle), std::cos(angle), 0.0);
+    const Vector3d v_WL2o_expected =
+        omega * Vector3d(-std::sin(angle), std::cos(angle), 0.0);
     const SpatialVelocity<double>& V_WL2o =
         m.link2->EvalSpatialVelocityInWorld(*m.context);
     EXPECT_TRUE(CompareMatrices(V_WL2o.translational(), v_WL2o_expected,
@@ -511,9 +514,9 @@ GTEST_TEST(CompositeTest, SpatialVelocities) {
     // v_WL3o = ω ẑ × p_WL3o
     //        = ω ẑ × [cos θ - sin θ, sin θ + cos θ, 0]
     //        = ω[-(sin θ + cos θ), cos θ - sin θ, 0].
-    const Vector3<double> v_WL3o_expected =
-        omega * Vector3<double>(-(std::sin(angle) + std::cos(angle)),
-                                std::cos(angle) - std::sin(angle), 0.0);
+    const Vector3d v_WL3o_expected =
+        omega * Vector3d(-(std::sin(angle) + std::cos(angle)),
+                         std::cos(angle) - std::sin(angle), 0.0);
     const SpatialVelocity<double>& V_WL3o =
         m.link3->EvalSpatialVelocityInWorld(*m.context);
     EXPECT_TRUE(CompareMatrices(V_WL3o.translational(), v_WL3o_expected,
@@ -522,7 +525,7 @@ GTEST_TEST(CompositeTest, SpatialVelocities) {
     // Verify Link4's is welded to World (zero spatial velocity).
     const SpatialVelocity<double>& V_WL4o =
         m.link4->EvalSpatialVelocityInWorld(*m.context);
-    EXPECT_TRUE(CompareMatrices(V_WL4o.translational(), Vector3<double>::Zero(),
+    EXPECT_TRUE(CompareMatrices(V_WL4o.translational(), Vector3d::Zero(),
                                 kTolerance, MatrixCompareType::relative));
   }
 }
@@ -598,7 +601,7 @@ GTEST_TEST(FusedTest, CompositeSpatialInertia) {
                                 MatrixCompareType::relative));
 
     // Verify Link123's summed spatial momentum does not depend on fused links.
-    const Vector3<double> p_WoP_W(1.1, -2.3, 4.2);
+    const Vector3d p_WoP_W(1.1, -2.3, 4.2);
     SpatialMomentum<double> L_WUP_W =
         unfused_model.plant->CalcSpatialMomentumInWorldAboutPoint(
             *unfused_model.context,
@@ -648,7 +651,7 @@ GTEST_TEST(FusedTest, CompositeSpatialInertia) {
       // Since link4 is welded to world, special-case calculations are used. For
       // this special case, also compare link4 results to an analytical value.
       if (i == 3) {
-        const Vector3<double> p_WoL4o_W(4.0, 0.0, 0.0);
+        const Vector3d p_WoL4o_W(4.0, 0.0, 0.0);
         SpatialInertia<double> M_L4Wo_W_expected =
             SpatialInertia<double>::SolidCubeWithMass(m, a).Shift(-p_WoL4o_W);
         EXPECT_TRUE(CompareMatrices(M_L4Wo_W_expected.CopyToFullMatrix6(),
@@ -738,15 +741,15 @@ GTEST_TEST(FusedTest, DynamicBiasForces) {
   const TestModel unfused_model = MakeModel(false);
   const TestModel fused_model = MakeModel(true);
   const internal::MobodIndex world_mobod = internal::world_mobod_index();
-  const internal::MobodIndex composite_mobod(1);
+  const internal::MobodIndex fused_mobod(1);
 
   const double m = 3.0;          // kg, three 1 kg cubes.
   const double theta_dot = 2.0;  // rad/s
 
   // Returns every Mobod's bias force, indexed by MobodIndex. The output starts
   // out filled with a recognizable value so we can see what gets written.
-  const SpatialForce<double> kUnwritten(Vector3<double>::Constant(7.0),
-                                        Vector3<double>::Constant(7.0));
+  const SpatialForce<double> kUnwritten(Vector3d::Constant(7.0),
+                                        Vector3d::Constant(7.0));
   auto calc_bias_forces = [&kUnwritten](const TestModel& model) {
     const internal::MultibodyTree<double>& tree = GetInternalTree(*model.plant);
     std::vector<SpatialForce<double>> Fb_Bo_W_all(tree.num_mobods(),
@@ -777,11 +780,11 @@ GTEST_TEST(FusedTest, DynamicBiasForces) {
         calc_bias_forces(fused_model);
     ASSERT_EQ(ssize(Fb_fused), 2);  // World and the Link1-2-3 composite.
     EXPECT_TRUE(is_all_nan(Fb_fused[world_mobod]));
-    const Vector3<double> p_BoBcm_W = RotationMatrixd::MakeZRotation(angle) *
-                                      Vector3<double>(2.0, 1.0, 0.0) / 3.0;
+    const Vector3d p_BoBcm_W =
+        RotationMatrixd::MakeZRotation(angle) * Vector3d(2.0, 1.0, 0.0) / 3.0;
     const SpatialForce<double> Fb_Bo_W_expected(
-        Vector3<double>::Zero(), -m * theta_dot * theta_dot * p_BoBcm_W);
-    EXPECT_TRUE(CompareMatrices(Fb_fused[composite_mobod].get_coeffs(),
+        Vector3d::Zero(), -m * theta_dot * theta_dot * p_BoBcm_W);
+    EXPECT_TRUE(CompareMatrices(Fb_fused[fused_mobod].get_coeffs(),
                                 Fb_Bo_W_expected.get_coeffs(),
                                 16 * kTolerance));
   }
@@ -823,18 +826,18 @@ GTEST_TEST(FusedTest, ForwardDynamicsLinkAccelerations) {
     SetState(fused_model, angle, theta_dot);
 
     // Returns A_WLo_W for a link whose origin is at p_WoLo_W.
-    auto calc_A_WLo_W = [&](const Vector3<double>& p_WoLo_W) {
-      const Vector3<double> z = Vector3<double>::UnitZ();
+    auto calc_A_WLo_W = [&](const Vector3d& p_WoLo_W) {
+      const Vector3d z = Vector3d::UnitZ();
       return SpatialAcceleration<double>(
           theta_ddot * z,
           theta_ddot * z.cross(p_WoLo_W) - theta_dot * theta_dot * p_WoLo_W);
     };
     const double c = std::cos(angle), s = std::sin(angle);
     const SpatialAcceleration<double> A_WL_expected[] = {
-        calc_A_WLo_W(Vector3<double>::Zero()),             // Link1
-        calc_A_WLo_W(Vector3<double>(c, s, 0.0)),          // Link2
-        calc_A_WLo_W(Vector3<double>(c - s, s + c, 0.0)),  // Link3
-        SpatialAcceleration<double>::Zero()};              // Link4
+        calc_A_WLo_W(Vector3d::Zero()),             // Link1
+        calc_A_WLo_W(Vector3d(c, s, 0.0)),          // Link2
+        calc_A_WLo_W(Vector3d(c - s, s + c, 0.0)),  // Link3
+        SpatialAcceleration<double>::Zero()};       // Link4
 
     for (const TestModel* model : {&unfused_model, &fused_model}) {
       const bool is_fused = model == &fused_model;
@@ -1169,7 +1172,7 @@ GTEST_TEST(FusedTest, BiasSpatialAccelerations) {
   const int num_frames = ssize(fused_frames);
 
   // Point Bp of frame B is offset from Bo.
-  const Vector3<double> p_BoBp_B(0.1, -0.2, 0.3);
+  const Vector3d p_BoBp_B(0.1, -0.2, 0.3);
   for (int b = 0; b < num_frames; ++b) {
     for (int a = 0; a < num_frames; ++a) {
       for (int e = 0; e < num_frames; ++e) {
@@ -1206,7 +1209,7 @@ GTEST_TEST(FusedTest, BiasSpatialAccelerations) {
     for (int e = 0; e < num_frames; ++e) {
       SCOPED_TRACE(fmt::format("A = {}, E = {}", fused_frames[a]->name(),
                                fused_frames[e]->name()));
-      const Vector3<double> asBias_AScm_E_unfused =
+      const Vector3d asBias_AScm_E_unfused =
           unfused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
               unfused_context, kV, *unfused_frames[a], *unfused_frames[e]);
       ASSERT_FALSE(asBias_AScm_E_unfused.hasNaN());
@@ -1215,7 +1218,7 @@ GTEST_TEST(FusedTest, BiasSpatialAccelerations) {
               fused_context, kV, *fused_frames[a], *fused_frames[e]),
           asBias_AScm_E_unfused, kTolerance, MatrixCompareType::relative));
 
-      const Vector3<double> asBias_AFcm_E_unfused =
+      const Vector3d asBias_AFcm_E_unfused =
           unfused_plant.CalcBiasCenterOfMassTranslationalAcceleration(
               unfused_context, unfused_followers, kV, *unfused_frames[a],
               *unfused_frames[e]);
@@ -1309,8 +1312,8 @@ GTEST_TEST(FusedTest, CalcFrameBodyPosesAllPaths) {
   // Weld joint child frame Jc is offset from LinkB's frame B by (0, +0.2, 0).
   // X_JpJc = identity (coincident joint parent Jp and joint child Jp frames).
   const RigidTransformd X_AJp(RotationMatrixd::MakeXRotation(M_PI / 6),
-                              Vector3<double>(0.5, 0.0, 0.3));
-  const RigidTransformd X_BJc(Vector3<double>(0.0, 0.2, 0.0));
+                              Vector3d(0.5, 0.0, 0.3));
+  const RigidTransformd X_BJc(Vector3d(0.0, 0.2, 0.0));
   const RigidTransformd X_JpJc_AB;  // Identity transform.
 
   // Reversed weld between parent=LinkC → child=LinkB (but LinkB is inboard).
@@ -1319,23 +1322,23 @@ GTEST_TEST(FusedTest, CalcFrameBodyPosesAllPaths) {
   // +0.4). Weld joint child frame Jc is offset from LinkB's frame B by (0.6,
   // 0, 0). X_JpJc = translation(0.1, 0.2, 0.3) -- frames Jp and Jc are not
   // coincident.
-  const RigidTransformd X_CJp(Vector3<double>(0.0, 0.0, 0.4));
-  const RigidTransformd X_BJc2(Vector3<double>(0.6, 0.0, 0.0));
-  const RigidTransformd X_JpJc_CB(Vector3<double>(0.1, 0.2, 0.3));
+  const RigidTransformd X_CJp(Vector3d(0.0, 0.0, 0.4));
+  const RigidTransformd X_BJc2(Vector3d(0.6, 0.0, 0.0));
+  const RigidTransformd X_JpJc_CB(Vector3d(0.1, 0.2, 0.3));
 
   // For robust testing, each link has a distinct spatial inertia with
   // non-zero products of inertia and non-zero center of mass offsets.
   const SpatialInertia<double> M_AAo_A =
       SpatialInertia<double>::MakeFromCentralInertia(
-          2.0, Vector3<double>(0.1, -0.05, 0.02),
+          2.0, Vector3d(0.1, -0.05, 0.02),
           RotationalInertia<double>(0.03, 0.05, 0.04, 0.001, -0.002, 0.0015));
   const SpatialInertia<double> M_BBo_B =
       SpatialInertia<double>::MakeFromCentralInertia(
-          1.5, Vector3<double>(-0.08, 0.04, 0.06),
+          1.5, Vector3d(-0.08, 0.04, 0.06),
           RotationalInertia<double>(0.05, 0.06, 0.04, -0.001, 0.002, 0.001));
   const SpatialInertia<double> M_CCo_C =
       SpatialInertia<double>::MakeFromCentralInertia(
-          3.0, Vector3<double>(0.0, 0.1, -0.07),
+          3.0, Vector3d(0.0, 0.1, -0.07),
           RotationalInertia<double>(0.08, 0.04, 0.07, 0.002, 0.001, -0.003));
 
   // --- Helper lambda to build a model. ---
@@ -1350,7 +1353,7 @@ GTEST_TEST(FusedTest, CalcFrameBodyPosesAllPaths) {
     // Revolute: World → LinkA about y.
     plant->AddJoint<RevoluteJoint>("revolute", plant->world_body(),
                                    RigidTransformd{}, linkA, RigidTransformd{},
-                                   Vector3<double>::UnitY());
+                                   Vector3d::UnitY());
 
     // Normal weld: LinkA(parent) → LinkB(child).
     plant->AddJoint<WeldJoint>("weld_AB", linkA, X_AJp, linkB, X_BJc,
@@ -1422,7 +1425,7 @@ Arm shares Base's 6-dof mobod, but it still isn't a free body since the
 mobilizer's pose and spatial velocity are Base's, not Arm's. */
 GTEST_TEST(FusedTest, FreeBodyMethodsRequireActiveLink) {
   const RigidTransformd X_BaseArm(RotationMatrixd::MakeZRotation(M_PI / 3),
-                                  Vector3<double>(0.5, 0.0, 0.2));
+                                  Vector3d(0.5, 0.0, 0.2));
 
   for (bool fuse : {false, true}) {
     SCOPED_TRACE(fuse ? "fused" : "unfused");
@@ -1443,9 +1446,9 @@ GTEST_TEST(FusedTest, FreeBodyMethodsRequireActiveLink) {
 
     // The FreeBody methods work on Base, and Arm follows along.
     const RigidTransformd X_WBase(RotationMatrixd::MakeXRotation(M_PI / 4),
-                                  Vector3<double>(1.0, 2.0, 3.0));
-    const SpatialVelocity<double> V_WBase(Vector3<double>(0.1, 0.2, 0.3),
-                                          Vector3<double>(4.0, 5.0, 6.0));
+                                  Vector3d(1.0, 2.0, 3.0));
+    const SpatialVelocity<double> V_WBase(Vector3d(0.1, 0.2, 0.3),
+                                          Vector3d(4.0, 5.0, 6.0));
     plant.SetFreeBodyPose(context.get(), base, X_WBase);
     plant.SetFreeBodySpatialVelocity(context.get(), base, V_WBase);
     EXPECT_TRUE(plant.GetFreeBodyPose(*context, base)
@@ -1531,13 +1534,13 @@ GTEST_TEST(FusedTest, RigidBodyForceMethods) {
   const TestModel fused_model = MakeModel(true);
 
   // A force on Link3 at its origin, expressed in World.
-  const SpatialForce<double> F_L3o_W(Vector3<double>(0.1, -0.2, 0.3),
-                                     Vector3<double>(1.0, 2.0, -3.0));
+  const SpatialForce<double> F_L3o_W(Vector3d(0.1, -0.2, 0.3),
+                                     Vector3d(1.0, 2.0, -3.0));
   // A force on Link3 at its point P, and P's position from Link3's origin,
   // both expressed in Frame3 (which is fixed to Link3 but rotated from it).
-  const SpatialForce<double> F_L3P_F3(Vector3<double>(-0.3, 0.2, 0.1),
-                                      Vector3<double>(2.0, -1.0, 0.5));
-  const Vector3<double> p_L3oP_F3(0.4, -0.5, 0.6);
+  const SpatialForce<double> F_L3P_F3(Vector3d(-0.3, 0.2, 0.1),
+                                      Vector3d(2.0, -1.0, 0.5));
+  const Vector3d p_L3oP_F3(0.4, -0.5, 0.6);
 
   // Returns the generalized forces due to F_L3o_W added with
   // AddInForceInWorld(), and due to F_L3P_F3 added with AddInForce().
@@ -1587,9 +1590,9 @@ GTEST_TEST(FusedTest, AppliedSpatialForceInputPort) {
     for (const TestModel* m : {&unfused_model, &fused_model}) {
       ExternallyAppliedSpatialForce<double> force;
       force.body_index = m->link3->index();
-      force.p_BoBq_B = Vector3<double>(0.4, -0.5, 0.6);
-      force.F_Bq_W = SpatialForce<double>(Vector3<double>(0.1, -0.2, 0.3),
-                                          Vector3<double>(1.0, 2.0, -3.0));
+      force.p_BoBq_B = Vector3d(0.4, -0.5, 0.6);
+      force.F_Bq_W = SpatialForce<double>(Vector3d(0.1, -0.2, 0.3),
+                                          Vector3d(1.0, 2.0, -3.0));
       m->plant->get_applied_spatial_force_input_port().FixValue(
           m->context,
           std::vector<ExternallyAppliedSpatialForce<double>>{force});
@@ -1604,8 +1607,8 @@ Two bushings connect Frame3 (on Link3) and Link4, one in each direction, so that
 Link3 is each of a bushing's two links in turn. */
 GTEST_TEST(FusedTest, LinearBushingRollPitchYawForces) {
   auto add_bushings = [](const TestModel& m) {
-    const Vector3<double> k_torque(10.0, 20.0, 30.0), d_torque(1.0, 2.0, 3.0);
-    const Vector3<double> k_force(100.0, 200.0, 300.0), d_force(4.0, 5.0, 6.0);
+    const Vector3d k_torque(10.0, 20.0, 30.0), d_torque(1.0, 2.0, 3.0);
+    const Vector3d k_force(100.0, 200.0, 300.0), d_force(4.0, 5.0, 6.0);
     m.plant->AddForceElement<LinearBushingRollPitchYaw>(
         *m.frame3, m.link4->body_frame(), k_torque, d_torque, k_force, d_force);
     m.plant->AddForceElement<LinearBushingRollPitchYaw>(
@@ -1622,7 +1625,7 @@ Two springs connect Link3 and Link4, one in each direction, so that Link3 is
 each of a spring's two links in turn. */
 GTEST_TEST(FusedTest, LinearSpringDamperForcesEnergyAndPower) {
   auto add_springs = [](const TestModel& m) {
-    const Vector3<double> p_L3P(0.1, -0.2, 0.3), p_L4Q(-3.5, 1.0, 0.4);
+    const Vector3d p_L3P(0.1, -0.2, 0.3), p_L4Q(-3.5, 1.0, 0.4);
     m.plant->AddForceElement<LinearSpringDamper>(
         *m.link3, p_L3P, *m.link4, p_L4Q, 1.0 /* free length */,
         100.0 /* stiffness */, 5.0 /* damping */);
@@ -1675,7 +1678,7 @@ GTEST_TEST(FusedTest, ContinuousContactForces) {
   }
 
   // The sphere's center S is offset from Link3's origin.
-  const Vector3<double> p_L3S(0.05, 0.02, -0.03);
+  const Vector3d p_L3S(0.05, 0.02, -0.03);
   auto register_sphere = [&](const TestModel& m) {
     m.plant->RegisterCollisionGeometry(*m.link3, RigidTransformd(p_L3S),
                                        geometry::Sphere(kRadius), "sphere",
@@ -1687,17 +1690,14 @@ GTEST_TEST(FusedTest, ContinuousContactForces) {
   // kPenetration inside the sphere there. Link4 is at (4, 0, 0) with no
   // rotation.
   const double c = std::cos(kAngle), s = std::sin(kAngle);
-  const Vector3<double> p_WS =
-      Vector3<double>(c - s, s + c, 0.0) +
-      RotationMatrixd::MakeZRotation(kAngle) * kR_23 * p_L3S;
-  const Vector3<double> box_size(1.0, 0.2, 1.0);
-  const Vector3<double> p_WBoxCenter =
-      p_WS +
-      Vector3<double>(0.0, kRadius - kPenetration + box_size.y() / 2, 0.0);
+  const Vector3d p_WS = Vector3d(c - s, s + c, 0.0) +
+                        RotationMatrixd::MakeZRotation(kAngle) * kR_23 * p_L3S;
+  const Vector3d box_size(1.0, 0.2, 1.0);
+  const Vector3d p_WBoxCenter =
+      p_WS + Vector3d(0.0, kRadius - kPenetration + box_size.y() / 2, 0.0);
   auto register_box = [&](const TestModel& m) {
     m.plant->RegisterCollisionGeometry(
-        *m.link4,
-        RigidTransformd(p_WBoxCenter - Vector3<double>(4.0, 0.0, 0.0)),
+        *m.link4, RigidTransformd(p_WBoxCenter - Vector3d(4.0, 0.0, 0.0)),
         geometry::Box(box_size), "box", box_properties);
   };
 
@@ -1747,10 +1747,9 @@ GTEST_TEST(FusedTest, ConstraintReactionForces) {
   auto add_constraint = [](const TestModel& m) {
     // The constraint's points are closer together than its length, so it
     // pushes them apart.
-    m.plant->AddDistanceConstraint(*m.link3, Vector3<double>(0.1, -0.2, 0.3),
-                                   *m.link4, Vector3<double>(-3.5, 1.0, 0.4),
-                                   1.0 /* length */, 1e3 /* stiffness */,
-                                   10.0 /* damping */);
+    m.plant->AddDistanceConstraint(*m.link3, Vector3d(0.1, -0.2, 0.3), *m.link4,
+                                   Vector3d(-3.5, 1.0, 0.4), 1.0 /* length */,
+                                   1e3 /* stiffness */, 10.0 /* damping */);
     m.plant->SetUseSampledOutputPorts(true);  // CENIC requires this.
   };
 
@@ -1785,6 +1784,260 @@ GTEST_TEST(FusedTest, ConstraintReactionForces) {
     ExpectSameReactionForces(unfused_model, unfused_reaction_forces,
                              fused_model, fused_reaction_forces);
   }
+}
+
+/* Holds a model for testing welds whose reaction force is required, along with
+its context. */
+struct ReactionTestModel {
+  std::unique_ptr<MultibodyPlant<double>> plant;
+  std::unique_ptr<Context<double>> context;
+  const RevoluteJoint<double>* revolute{};
+  const WeldJoint<double>* weld_W0{};
+  const WeldJoint<double>* weld_12{};
+  const WeldJoint<double>* weld_23{};
+  const WeldJoint<double>* weld_34{};
+  const RigidBody<double>* link4{};
+};
+
+/* Builds the chain
+
+  World =weld_W0=> L0 --revolute--> L1 =weld_12=> L2 =weld_23=> L3 =weld_34=> L4
+
+in which the joint frames are offset from the link frames, every weld but
+weld_34 has a nonzero X_FM, and each link has distinct, offset mass properties.
+If `reaction_forces_required` is true, the reaction forces of weld_W0 and
+weld_23 are required. Then if welded links are fused the mobods are World, {L0},
+{L1 L2}, and {L3 L4}: weld_W0 would otherwise fuse L0 into World, and weld_23
+would otherwise fuse two composites into one. If `reverse_23` is true, weld_23
+names L3 as its parent rather than L2, for the same physical connection. The
+revolute joint is given a nonzero position and velocity, and output ports are
+not sampled, so the reaction forces are available without taking a step. */
+ReactionTestModel MakeReactionTestModel(bool fuse_welded_links,
+                                        bool reaction_forces_required,
+                                        bool reverse_23,
+                                        double time_step = 0.0) {
+  ReactionTestModel m;
+  m.plant = std::make_unique<MultibodyPlant<double>>(time_step);
+  MultibodyPlant<double>& plant = *m.plant;
+  plant.SetFuseWeldedLinks(fuse_welded_links);
+  plant.SetUseSampledOutputPorts(false);
+
+  std::vector<const RigidBody<double>*> links;
+  for (int i = 0; i < 5; ++i) {
+    links.push_back(&plant.AddRigidBody(
+        fmt::format("L{}", i), SpatialInertia<double>::SolidBoxWithMass(
+                                   1.0 + i, 0.1 + 0.05 * i, 0.2, 0.3)
+                                   .Shift(Vector3d(0.1 * i, -0.05, 0.02 * i))));
+  }
+  m.link4 = links[4];
+
+  m.weld_W0 = &plant.AddJoint<WeldJoint>(
+      "weld_W0", plant.world_body(), RigidTransformd(Vector3d(0, 0, 1)),
+      *links[0], {},
+      RigidTransformd(RollPitchYawd(0.1, 0.2, 0.3), Vector3d::Zero()),
+      reaction_forces_required);
+  m.revolute = &plant.AddJoint<RevoluteJoint>(
+      "revolute", *links[0], RigidTransformd(Vector3d(0.1, 0, 0)), *links[1],
+      RigidTransformd(Vector3d(0, 0.05, 0)), Vector3d::UnitY());
+  m.weld_12 = &plant.AddJoint<WeldJoint>(
+      "weld_12", *links[1], RigidTransformd(Vector3d(0.5, 0, 0)), *links[2], {},
+      RigidTransformd(RollPitchYawd(0.3, -0.2, 0.1), Vector3d::Zero()));
+  const RigidTransformd X_FM_23(RollPitchYawd(-0.4, 0.5, 0.2),
+                                Vector3d(0.1, 0.2, -0.1));
+  const RigidTransformd X_2F(Vector3d(0.4, 0.1, 0));
+  const RigidTransformd X_3M(Vector3d(-0.05, 0, 0.1));
+  if (!reverse_23) {
+    m.weld_23 =
+        &plant.AddJoint<WeldJoint>("weld_23", *links[2], X_2F, *links[3], X_3M,
+                                   X_FM_23, reaction_forces_required);
+  } else {
+    m.weld_23 =
+        &plant.AddJoint<WeldJoint>("weld_23", *links[3], X_3M, *links[2], X_2F,
+                                   X_FM_23.inverse(), reaction_forces_required);
+  }
+  m.weld_34 = &plant.AddJoint<WeldJoint>("weld_34", *links[3],
+                                         RigidTransformd(Vector3d(0, 0.3, 0)),
+                                         *links[4], {}, RigidTransformd());
+  plant.Finalize();
+
+  m.context = plant.CreateDefaultContext();
+  m.revolute->set_angle(m.context.get(), 0.7);
+  m.revolute->set_angular_rate(m.context.get(), -1.3);
+  return m;
+}
+
+// Returns the LinkJointGraph's record of the given joint.
+template <typename T>
+const internal::LinkJointGraph::Joint& GetGraphJoint(
+    const MultibodyPlant<T>& plant, const Joint<T>& joint) {
+  return GetInternalTree(plant).graph().joint_by_index(joint.index());
+}
+
+// Returns true if the given joint is modeled by a mobilizer.
+template <typename T>
+bool IsModeled(const MultibodyPlant<T>& plant, const Joint<T>& joint) {
+  return GetGraphJoint(plant, joint).mobod_index().is_valid();
+}
+
+/* A weld whose reaction force is required tells the graph that it must be
+modeled, and so is not fused. Requiring reaction forces changes nothing if
+welded links aren't fused. */
+GTEST_TEST(ReactionForceRequiredTest, Topology) {
+  for (bool reverse_23 : {false, true}) {
+    SCOPED_TRACE(fmt::format("reverse_23 = {}", reverse_23));
+    for (bool required : {false, true}) {
+      const ReactionTestModel unfused = MakeReactionTestModel(
+          /* fuse_welded_links= */ false, required, reverse_23);
+      EXPECT_EQ(GetInternalTree(*unfused.plant).num_mobods(), 6);
+    }
+    EXPECT_EQ(
+        GetInternalTree(*MakeReactionTestModel(
+                             /* fuse_welded_links= */ true,
+                             /* reaction_forces_required= */ false, reverse_23)
+                             .plant)
+            .num_mobods(),
+        2);
+
+    const ReactionTestModel m =
+        MakeReactionTestModel(/* fuse_welded_links= */ true,
+                              /* reaction_forces_required= */ true, reverse_23);
+    EXPECT_EQ(GetInternalTree(*m.plant).num_mobods(), 4);
+    for (const WeldJoint<double>* weld : {m.weld_W0, m.weld_23}) {
+      SCOPED_TRACE(weld->name());
+      EXPECT_TRUE(weld->reaction_force_required());
+      EXPECT_TRUE(GetGraphJoint(*m.plant, *weld).must_be_modeled());
+      EXPECT_TRUE(IsModeled(*m.plant, *weld));
+    }
+    for (const WeldJoint<double>* weld : {m.weld_12, m.weld_34}) {
+      SCOPED_TRACE(weld->name());
+      EXPECT_FALSE(weld->reaction_force_required());
+      EXPECT_FALSE(GetGraphJoint(*m.plant, *weld).must_be_modeled());
+      EXPECT_FALSE(IsModeled(*m.plant, *weld));
+    }
+  }
+}
+
+/* With welded links fused, a weld whose reaction force is required reports the
+same reaction force as it does in an unfused model, while a fused weld reports
+NaN. Requiring reaction forces doesn't change the kinematics. Checked for
+continuous and discrete plants. */
+GTEST_TEST(ReactionForceRequiredTest, ReactionForcesMatchUnfused) {
+  using SpatialForces = std::vector<SpatialForce<double>>;
+  // The reaction forces are tens of newtons.
+  constexpr double kForceTolerance = 1e-10;
+  constexpr double kKinematicsTolerance = 1e-12;
+  for (double time_step : {0.0, 0.01}) {
+    for (bool reverse_23 : {false, true}) {
+      SCOPED_TRACE(fmt::format("time_step = {}, reverse_23 = {}", time_step,
+                               reverse_23));
+      const ReactionTestModel unfused = MakeReactionTestModel(
+          /* fuse_welded_links= */ false,
+          /* reaction_forces_required= */ false, reverse_23, time_step);
+      const ReactionTestModel fused = MakeReactionTestModel(
+          /* fuse_welded_links= */ true, /* reaction_forces_required= */ true,
+          reverse_23, time_step);
+      auto eval_reactions = [](const ReactionTestModel& m) {
+        return m.plant->get_reaction_forces_output_port().Eval<SpatialForces>(
+            *m.context);
+      };
+      const SpatialForces& F_unfused = eval_reactions(unfused);
+      const SpatialForces& F_fused = eval_reactions(fused);
+
+      for (const Joint<double>* joint : std::vector<const Joint<double>*>{
+               unfused.weld_W0, unfused.revolute, unfused.weld_23}) {
+        SCOPED_TRACE(joint->name());
+        const int k = joint->ordinal();
+        // CompareMatrices() treats NaN as equal to NaN, so make sure the
+        // reference value is a number. These joints all carry a load.
+        ASSERT_FALSE(F_unfused[k].get_coeffs().hasNaN());
+        EXPECT_GT(F_unfused[k].get_coeffs().norm(), 1.0);
+        EXPECT_TRUE(CompareMatrices(F_fused[k].get_coeffs(),
+                                    F_unfused[k].get_coeffs(),
+                                    kForceTolerance));
+      }
+      for (const WeldJoint<double>* weld : {unfused.weld_12, unfused.weld_34}) {
+        SCOPED_TRACE(weld->name());
+        EXPECT_TRUE(
+            F_fused[weld->ordinal()].get_coeffs().array().isNaN().all());
+      }
+
+      const RigidBody<double>& L4_unfused = *unfused.link4;
+      const RigidBody<double>& L4_fused = *fused.link4;
+      EXPECT_TRUE(
+          L4_fused.EvalPoseInWorld(*fused.context)
+              .IsNearlyEqualTo(L4_unfused.EvalPoseInWorld(*unfused.context),
+                               kKinematicsTolerance));
+      EXPECT_TRUE(CompareMatrices(
+          L4_fused.EvalSpatialVelocityInWorld(*fused.context).get_coeffs(),
+          L4_unfused.EvalSpatialVelocityInWorld(*unfused.context).get_coeffs(),
+          kKinematicsTolerance));
+      EXPECT_TRUE(CompareMatrices(
+          L4_fused.EvalSpatialAccelerationInWorld(*fused.context).get_coeffs(),
+          L4_unfused.EvalSpatialAccelerationInWorld(*unfused.context)
+              .get_coeffs(),
+          1e3 * kKinematicsTolerance));
+    }
+  }
+}
+
+/* The required reaction forces survive scalar conversion, both on the joints
+and in the topology. */
+template <typename T>
+void CheckConvertedReactionTestModel(const MultibodyPlant<T>& converted,
+                                     const ReactionTestModel& m) {
+  EXPECT_EQ(GetInternalTree(converted).num_mobods(), 4);
+  for (const WeldJoint<double>* weld :
+       {m.weld_W0, m.weld_12, m.weld_23, m.weld_34}) {
+    SCOPED_TRACE(weld->name());
+    const WeldJoint<T>& converted_weld =
+        converted.template GetJointByName<WeldJoint>(weld->name());
+    EXPECT_EQ(converted_weld.reaction_force_required(),
+              weld->reaction_force_required());
+    EXPECT_EQ(IsModeled(converted, converted_weld),
+              weld->reaction_force_required());
+  }
+}
+
+GTEST_TEST(ReactionForceRequiredTest, ScalarConversion) {
+  const ReactionTestModel m =
+      MakeReactionTestModel(/* fuse_welded_links= */ true,
+                            /* reaction_forces_required= */ true,
+                            /* reverse_23= */ false);
+  CheckConvertedReactionTestModel(
+      *systems::System<double>::ToAutoDiffXd(*m.plant), m);
+  CheckConvertedReactionTestModel(
+      *systems::System<double>::ToSymbolic(*m.plant), m);
+}
+
+/* WeldFrames() passes its reaction_force_required argument on to the WeldJoint
+it adds. */
+GTEST_TEST(ReactionForceRequiredTest, WeldFrames) {
+  MultibodyPlant<double> plant(0.0);
+  plant.SetFuseWeldedLinks(true);
+  const SpatialInertia<double> M =
+      SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1);
+  const RigidBody<double>& body_A = plant.AddRigidBody("A", M);
+  const RigidBody<double>& body_B = plant.AddRigidBody("B", M);
+  const RigidBody<double>& body_C = plant.AddRigidBody("C", M);
+  const RigidTransformd X_BC(Vector3d(0.0, 0.0, 1.0));
+  const WeldJoint<double>& weld_WA =
+      plant.WeldFrames(plant.world_frame(), body_A.body_frame());
+  const WeldJoint<double>& weld_AB =
+      plant.WeldFrames(body_A.body_frame(), body_B.body_frame(), {}, true);
+  const WeldJoint<double>& weld_BC =
+      plant.WeldFrames(body_B.body_frame(), body_C.body_frame(), X_BC, true);
+  EXPECT_FALSE(weld_WA.reaction_force_required());
+  EXPECT_TRUE(weld_AB.reaction_force_required());
+  EXPECT_TRUE(weld_AB.X_FM().IsExactlyIdentity());
+  EXPECT_TRUE(weld_BC.reaction_force_required());
+  EXPECT_TRUE(weld_BC.X_FM().IsExactlyEqualTo(X_BC));
+
+  // A is fused into World, while B and C each keep their own mobod.
+  plant.Finalize();
+  EXPECT_EQ(GetInternalTree(plant).num_mobods(), 3);
+  EXPECT_FALSE(IsModeled(plant, weld_WA));
+  EXPECT_TRUE(IsModeled(plant, weld_AB));
+  EXPECT_TRUE(IsModeled(plant, weld_BC));
 }
 
 }  // namespace

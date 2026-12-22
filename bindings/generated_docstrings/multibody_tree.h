@@ -12265,13 +12265,32 @@ if invoked.)""";
           const char* doc =
 R"""(Constructor for a WeldJoint between a ``frame_on_parent_F`` and a
 ``frame_on_child_M`` so that their relative pose ``X_FM`` is fixed as
-if they were "welded" together.)""";
+if they were "welded" together.
+
+Set ``reaction_force_required`` to ``True`` if you need the reaction
+force at this weld, for example because the weld represents a
+force/torque sensor. MultibodyPlant may model links that are welded
+together as a single rigid body (see
+MultibodyPlant∷SetFuseWeldedLinks()), in which case no reaction force
+is computed for the welds between them. A weld whose reaction force is
+required is always modeled, so its reaction force is reported by
+MultibodyPlant∷get_reaction_forces_output_port(). When welded links
+are not combined, every weld's reaction force is reported and this
+setting has no effect.)""";
         } ctor;
         // Symbol: drake::multibody::WeldJoint::X_FM
         struct /* X_FM */ {
           // Source: drake/multibody/tree/weld_joint.h
           const char* doc = R"""(Returns the pose X_FM of frame M in F.)""";
         } X_FM;
+        // Symbol: drake::multibody::WeldJoint::reaction_force_required
+        struct /* reaction_force_required */ {
+          // Source: drake/multibody/tree/weld_joint.h
+          const char* doc =
+R"""(Returns ``True`` if the reaction force at this weld is required, in
+which case the weld is always modeled. See the constructor for
+details.)""";
+        } reaction_force_required;
         // Symbol: drake::multibody::WeldJoint::type_name
         struct /* type_name */ {
           // Source: drake/multibody/tree/weld_joint.h

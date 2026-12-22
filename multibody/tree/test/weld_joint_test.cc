@@ -1,12 +1,14 @@
 #include "drake/multibody/tree/weld_joint.h"
 
 #include <memory>
+#include <string>
 #include <utility>
 
 #include <gtest/gtest.h>
 
 #include "drake/common/eigen_types.h"
 #include "drake/common/test_utilities/expect_no_throw.h"
+#include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/multibody/tree/multibody_tree-inl.h"
 #include "drake/multibody/tree/rigid_body.h"
 #include "drake/systems/framework/context.h"
@@ -54,9 +56,9 @@ class WeldJointTest : public ::testing::Test {
     model->AddFrame<FixedOffsetFrame>("collide_collide_parent_F",
                                       *collide_body_,
                                       RigidTransformd(Vector3d(1.0, 2.0, 3.0)));
-    collide_joint_ =
-        &model->AddJoint<WeldJoint>("collide", model->world_link(), X_PJp_,
-                                    *collide_body_, X_CJc_, X_JpJc_);
+    collide_joint_ = &model->AddJoint<WeldJoint>(
+        "collide", model->world_link(), X_PJp_, *collide_body_, X_CJc_, X_JpJc_,
+        true /* reaction_force_required */);
 
     // We are done adding modeling elements. Transfer tree to system for
     // computation. This finalizes the MultibodyTree.
@@ -206,11 +208,99 @@ TEST_F(WeldJointTest, Clone) {
   }
 }
 
+// A weld reports whether its reaction force is required, tells the graph that
+// such a weld must be modeled, and keeps the setting in both kinds of clone.
+TEST_F(WeldJointTest, ReactionForceRequired) {
+  EXPECT_FALSE(joint_->reaction_force_required());
+  EXPECT_TRUE(collide_joint_->reaction_force_required());
+  const internal::LinkJointGraph& graph = tree().graph();
+  EXPECT_FALSE(graph.joint_by_index(joint_->index()).must_be_modeled());
+  EXPECT_TRUE(graph.joint_by_index(collide_joint_->index()).must_be_modeled());
+
+  auto model_clone = tree().CloneToScalar<AutoDiffXd>();
+  for (const WeldJoint<double>* joint : {joint_, collide_joint_}) {
+    SCOPED_TRACE(joint->name());
+    const auto& clone = dynamic_cast<const WeldJoint<AutoDiffXd>&>(
+        model_clone->get_variant(*joint));
+    EXPECT_EQ(clone.reaction_force_required(),
+              joint->reaction_force_required());
+    const std::unique_ptr<Joint<AutoDiffXd>> shallow = clone.ShallowClone();
+    EXPECT_EQ(dynamic_cast<const WeldJoint<AutoDiffXd>&>(*shallow)
+                  .reaction_force_required(),
+              joint->reaction_force_required());
+  }
+}
+
 TEST_F(WeldJointTest, JointLocking) {
   // Joint locking on a weld joint does nothing; still, invoking it should not
   // be an error.
   auto context = system_->CreateDefaultContext();
   DRAKE_EXPECT_NO_THROW(joint_->Lock(context.get()));
+}
+
+// A zero-dof joint that is not a WeldJoint but claims the weld's type name.
+// MultibodyTree rejects it when it is added, so none of its methods can run.
+template <typename T>
+class ImpostorWeldJoint final : public Joint<T> {
+ public:
+  DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(ImpostorWeldJoint);
+
+  ImpostorWeldJoint(const std::string& name, const Frame<T>& frame_on_parent,
+                    const Frame<T>& frame_on_child)
+      : Joint<T>(name, frame_on_parent, frame_on_child, VectorX<double>(),
+                 VectorX<double>(), VectorX<double>(), VectorX<double>(),
+                 VectorX<double>(), VectorX<double>()) {}
+
+  const std::string& type_name() const override { return type_name_; }
+
+ private:
+  std::string do_get_position_suffix(int) const override {
+    DRAKE_UNREACHABLE();
+  }
+  std::string do_get_velocity_suffix(int) const override {
+    DRAKE_UNREACHABLE();
+  }
+  void do_set_default_positions(const VectorX<double>&) override {
+    DRAKE_UNREACHABLE();
+  }
+  void DoAddInOneForce(const Context<T>&, int, const T&,
+                       MultibodyForces<T>*) const override {
+    DRAKE_UNREACHABLE();
+  }
+  std::unique_ptr<Joint<double>> DoCloneToScalar(
+      const internal::MultibodyTree<double>&) const override {
+    DRAKE_UNREACHABLE();
+  }
+  std::unique_ptr<Joint<AutoDiffXd>> DoCloneToScalar(
+      const internal::MultibodyTree<AutoDiffXd>&) const override {
+    DRAKE_UNREACHABLE();
+  }
+  std::unique_ptr<Joint<symbolic::Expression>> DoCloneToScalar(
+      const internal::MultibodyTree<symbolic::Expression>&) const override {
+    DRAKE_UNREACHABLE();
+  }
+  std::unique_ptr<internal::Mobilizer<T>> MakeMobilizerForJoint(
+      const internal::SpanningForest::Mobod&,
+      internal::MultibodyTree<T>*) const override {
+    DRAKE_UNREACHABLE();
+  }
+
+  const std::string type_name_{WeldJoint<T>::kTypeName};
+};
+
+// The topology code recognizes a weld by its type name alone, so only a
+// WeldJoint may use that name.
+GTEST_TEST(WeldJointTypeNameTest, ReservedForWeldJoint) {
+  internal::MultibodyTree<double> tree;
+  const RigidBody<double>& body =
+      tree.AddLink("body", SpatialInertia<double>::NaN());
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      tree.AddJoint(std::make_unique<ImpostorWeldJoint<double>>(
+          "impostor", tree.world_frame(), body.body_frame())),
+      "AddJoint\\(\\): Joint 'impostor' of class "
+      ".*ImpostorWeldJoint<double> has type name 'weld', which is reserved "
+      "for WeldJoint.");
+  EXPECT_EQ(tree.num_joints(), 0);
 }
 
 }  // namespace
