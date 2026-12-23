@@ -388,12 +388,12 @@ class MujocoParser {
 
     if (std::string_view(node->Name()) == "position") {
       multibody::PdControllerGains gains{.p = 1, .d = 0};  // MuJoCo defaults.
-      double kp, kd;
+      double kp, kv;
       if (ParseScalarAttribute(node, "kp", &kp)) {
         gains.p = kp;
       }
-      if (ParseScalarAttribute(node, "kd", &kd)) {
-        gains.d = kd;
+      if (ParseScalarAttribute(node, "kv", &kv)) {
+        gains.d = kv;
       }
       plant_->get_mutable_joint_actuator(actuator.index())
           .set_controller_gains(gains);
