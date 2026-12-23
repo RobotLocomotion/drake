@@ -141,6 +141,28 @@ TEST_F(RevoluteMobilizerTest, RandomState) {
   EXPECT_NE(mobilizer_->get_angular_rate(*context_), last_angular_rate);
 }
 
+TEST_F(RevoluteMobilizerTest, ClonePreservesSharedRandomVariable) {
+  RandomGenerator generator;
+  std::uniform_real_distribution<symbolic::Expression> uniform;
+  const Vector1<symbolic::Expression> draw(uniform(generator) + 1.0);
+  mobilizer_->set_random_position_distribution(draw);
+  mobilizer_->set_random_velocity_distribution(draw);
+
+  const MultibodyTreeSystem<double> clone(tree().Clone());
+  const auto& model = GetInternalTree(clone);
+  auto context = clone.CreateDefaultContext();
+  RandomGenerator clone_generator = generator;
+  for (int i = 0; i < 2; ++i) {
+    tree().SetRandomState(*context_, &context_->get_mutable_state(),
+                          &generator);
+    model.SetRandomState(*context, &context->get_mutable_state(),
+                         &clone_generator);
+    const auto x = model.get_positions_and_velocities(*context);
+    EXPECT_EQ(x, tree().get_positions_and_velocities(*context_));
+    EXPECT_EQ(x[0], x[1]);
+  }
+}
+
 TEST_F(RevoluteMobilizerTest, CalcAcrossMobilizerTransform) {
   const double kTol = 4 * std::numeric_limits<double>::epsilon();
   const double angle = 1.5;

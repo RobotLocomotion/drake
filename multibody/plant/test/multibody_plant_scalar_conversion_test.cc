@@ -289,6 +289,36 @@ GTEST_TEST(ScalarConversionTest, MobilizerStateSettings) {
   check(*System<double>::ToSymbolic(plant));
 }
 
+GTEST_TEST(ScalarConversionTest, FloatingBaseDefaults) {
+  for (auto type : {BaseBodyJointType::kQuaternionFloatingJoint,
+                    BaseBodyJointType::kRpyFloatingJoint}) {
+    SCOPED_TRACE(static_cast<int>(type));
+    MultibodyPlant<double> plant(0.0);
+    plant.SetBaseBodyJointType(type);
+    plant.AddRigidBody("body", SpatialInertia<double>::MakeUnitary());
+    plant.Finalize();
+    Eigen::VectorXd q = plant.GetDefaultPositions();
+    q.tail<3>() << 1.0, 2.0, 3.0;
+    if (type == BaseBodyJointType::kRpyFloatingJoint) {
+      q[2] = 4.0;  // Preserve the actual yaw, even outside [-pi, pi].
+    }
+    plant.SetDefaultPositions(q);
+
+    const auto check = [&](const auto& model) {
+      EXPECT_EQ(ExtractDoubleOrThrow(model.GetDefaultPositions()), q);
+      auto context = model.CreateDefaultContext();
+      EXPECT_EQ(ExtractDoubleOrThrow(model.GetPositions(*context).eval()), q);
+      RandomGenerator generator;
+      model.SetRandomContext(context.get(), &generator);
+      EXPECT_EQ(ExtractDoubleOrThrow(model.GetPositions(*context).eval()), q);
+    };
+    check(plant);
+    check(*System<double>::Clone(plant));
+    check(*System<double>::ToAutoDiffXd(plant));
+    check(*System<double>::ToSymbolic(plant));
+  }
+}
+
 // A simple concrete DiscreteUpdateManager that does not support scalar
 // conversion to either AutoDiffXd or Expression.
 template <typename T>

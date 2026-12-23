@@ -959,6 +959,14 @@ void MultibodyTree<T>::FinalizeInternals() {
     // is already named as a child by one of the loop's own joints. Only the
     // ephemeral joint actually mobilizes the body, so skip any other.
     if (!joint.is_ephemeral()) continue;
+    // A clone already has the joint's exact default coordinates. Converting
+    // them to a quaternion and back can change the RPY angles.
+    const auto it = default_body_poses_.find(body.index());
+    if (it != default_body_poses_.end() &&
+        std::holds_alternative<JointIndex>(it->second)) {
+      DRAKE_DEMAND(std::get<JointIndex>(it->second) == i);
+      continue;
+    }
     const auto [quaternion, translation] =
         GetDefaultFloatingBaseBodyPoseAsQuaternionVec3Pair(body);
     joint.SetDefaultPosePair(quaternion, translation);
@@ -5120,6 +5128,7 @@ std::unique_ptr<MultibodyTree<ToScalar>> MultibodyTree<T>::CloneToScalar()
 
   tree_clone->num_actuated_dofs_ = this->num_actuated_dofs_;
   tree_clone->discrete_state_index_ = this->discrete_state_index_;
+  tree_clone->default_body_poses_ = this->default_body_poses_;
 
   // All other internals templated on T are created with the following call to
   // FinalizeInternals(), which also sets the "is_finalized" flag to true.
