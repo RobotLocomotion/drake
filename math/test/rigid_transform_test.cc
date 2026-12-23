@@ -515,6 +515,35 @@ GTEST_TEST(RigidTransform, InvertAndCompose) {
                               X_AC_expected.GetAsMatrix34(), 32 * kEpsilon));
 }
 
+// InvertAndCompose() must stay accurate when frames B and C are near each other
+// but far from A, for every scalar type. That requires subtracting the two
+// large translations before rotating; rotating each one first rounds off the
+// distance between B and C.
+GTEST_TEST(RigidTransform, InvertAndComposeFarFromOrigin) {
+  const RotationMatrix<double> R_AB(RollPitchYaw<double>(0.3, -0.7, 1.1));
+  const RotationMatrix<double> R_AC(RollPitchYaw<double>(-0.2, 0.5, 0.4));
+  // All of these values, and the sum, are exactly representable.
+  const Vector3d p_AB(4.3e13, 8.8e13, -3.4e13);
+  const Vector3d p_BC_A(0.25, -0.5, 0.125);
+  const RigidTransform<double> X_AB(R_AB, p_AB);
+  const RigidTransform<double> X_AC(R_AC, p_AB + p_BC_A);
+  const RigidTransform<double> X_BC_expected(R_AB.inverse() * R_AC,
+                                             R_AB.inverse() * p_BC_A);
+
+  const RigidTransform<double> X_BC = X_AB.InvertAndCompose(X_AC);
+  EXPECT_TRUE(X_BC.IsNearlyEqualTo(X_BC_expected, 32 * kEpsilon));
+
+  const RigidTransform<AutoDiffXd> X_BC_autodiff =
+      X_AB.cast<AutoDiffXd>().InvertAndCompose(X_AC.cast<AutoDiffXd>());
+  EXPECT_TRUE(CompareMatrices(ExtractValue(X_BC_autodiff.GetAsMatrix34()),
+                              X_BC_expected.GetAsMatrix34(), 32 * kEpsilon));
+
+  const RigidTransform<Expression> X_BC_symbolic =
+      X_AB.cast<Expression>().InvertAndCompose(X_AC.cast<Expression>());
+  EXPECT_TRUE(CompareMatrices(symbolic::Evaluate(X_BC_symbolic.GetAsMatrix34()),
+                              X_BC_expected.GetAsMatrix34(), 32 * kEpsilon));
+}
+
 // Tests RigidTransform multiplied by a position vector.
 GTEST_TEST(RigidTransform, OperatorMultiplyByPositionVector) {
   const RigidTransform<double> X_CB = GetRigidTransformB();
