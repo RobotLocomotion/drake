@@ -73,6 +73,18 @@ template <typename Mapping>
                   thing, name, thing, fmt::join(keys, ", ")));
 }
 
+// Returns a reference to the value named `name` in `thing_map`, or throws if
+// there is no such name.
+template <typename Mapping>
+auto& FindThingOrThrow(std::string_view thing, std::string_view name,
+                       Mapping& thing_map) {
+  auto iter = thing_map.find(name);
+  if (iter == thing_map.end()) {
+    ThrowThingNotFound(thing, name, thing_map);
+  }
+  return iter->second;
+}
+
 // Don't trust the message over the wire to not contain NaNs.
 bool AreAllFinite(const std::vector<double>& values) {
   return std::all_of(values.begin(), values.end(), [](double value) {
@@ -1687,11 +1699,7 @@ class Meshcat::Impl {
   // This function is public via the PIMPL.
   int GetButtonClicks(std::string_view name) const {
     std::lock_guard<std::mutex> lock(controls_mutex_);
-    auto iter = buttons_.find(name);
-    if (iter == buttons_.end()) {
-      ThrowThingNotFound("button", name, buttons_);
-    }
-    return iter->second.num_clicks;
+    return FindThingOrThrow("button", name, buttons_).num_clicks;
   }
 
   // This function is public via the PIMPL.
@@ -1699,13 +1707,9 @@ class Meshcat::Impl {
     DRAKE_DEMAND(IsThread(main_thread_id_));
 
     std::lock_guard<std::mutex> lock(controls_mutex_);
-    auto iter = buttons_.find(name);
-    if (iter == buttons_.end()) {
-      ThrowThingNotFound("button", name, buttons_);
-    }
-    const int result = iter->second.num_clicks;
-    iter->second.num_clicks = 0;
-    return result;
+    internal::SetButtonControl& button =
+        FindThingOrThrow("button", name, buttons_);
+    return std::exchange(button.num_clicks, 0);
   }
 
   // This function is public via the PIMPL.
@@ -1812,11 +1816,8 @@ class Meshcat::Impl {
 
     {
       std::lock_guard<std::mutex> lock(controls_mutex_);
-      auto iter = sliders_.find(name);
-      if (iter == sliders_.end()) {
-        ThrowThingNotFound("slider", name, sliders_);
-      }
-      internal::SetSliderControl& s = iter->second;
+      internal::SetSliderControl& s =
+          FindThingOrThrow("slider", name, sliders_);
       // Match setValue in NumberController.js from dat.GUI.
       value = std::max(value, s.min);
       value = std::min(value, s.max);
@@ -1843,11 +1844,7 @@ class Meshcat::Impl {
     DRAKE_DEMAND(IsThread(main_thread_id_));
 
     std::lock_guard<std::mutex> lock(controls_mutex_);
-    auto iter = sliders_.find(name);
-    if (iter == sliders_.end()) {
-      ThrowThingNotFound("slider", name, sliders_);
-    }
-    return iter->second.value;
+    return FindThingOrThrow("slider", name, sliders_).value;
   }
 
   // This function is public via the PIMPL.
