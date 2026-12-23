@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "drake/common/fmt_eigen.h"
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/geometry/proximity/coal_backend.h"
 #include "drake/geometry/proximity/fcl_backend.h"
 #include "drake/geometry/proximity/proximity_utilities.h"
 #include "drake/geometry/proximity/test/backend_utilities.h"
@@ -91,7 +93,7 @@ class PointShapeAutoDiffSignedDistanceTester {
     Vector3<AutoDiffXd> p_WQ_ad = math::InitializeAutoDiff(p_WQ);
     // The size of the variables we take gradient with (p_WQ) is 3.
     const int grad_size = 3;
-    DistanceToPoint<AutoDiffXd> distance_to_point(
+    DistanceToPoint<AutoDiffXd, FclBackend> distance_to_point(
         GeometryId::get_new_id(), X_WG_.cast<AutoDiffXd>(), p_WQ_ad);
 
     SignedDistanceToPoint<AutoDiffXd> result = distance_to_point(shape_);
@@ -401,7 +403,7 @@ GTEST_TEST(DistanceToPoint, Ellipsoid) {
     for (const double distance : {-0.125, 0.0, 0.2}) {
       const Vector3d p_GQ = p_GN + n_G * distance;
       const Vector3d p_WQ = X_WG * p_GQ;
-      DistanceToPoint<double> distance_to_point(id, X_WG, p_WQ);
+      DistanceToPoint<double, FclBackend> distance_to_point(id, X_WG, p_WQ);
       const SignedDistanceToPoint<double> result = distance_to_point(ellipsoid);
 
       SCOPED_TRACE(fmt::format(
@@ -428,7 +430,7 @@ GTEST_TEST(DistanceToPoint, Ellipsoid) {
   const double min_radius = ellipsoid.radii.y();
   const Vector3d min_axis_G(0, 1, 0);
   const Vector3d p_WQ = X_WG * Vector3d::Zero();
-  DistanceToPoint<double> distance_to_point(id, X_WG, p_WQ);
+  DistanceToPoint<double, FclBackend> distance_to_point(id, X_WG, p_WQ);
   const SignedDistanceToPoint<double> result = distance_to_point(ellipsoid);
   EXPECT_EQ(result.id_G, id);
   EXPECT_NEAR(result.distance, -min_radius, kDistTolerance);
@@ -446,23 +448,37 @@ GTEST_TEST(DistanceToPoint, EllipsoidFarFromOrigin) {
       AngleAxis<double>(M_PI / 5, Vector3d{1, 2, 3}.normalized()));
   const Vector3d p_WGo_far(43153267287168.49, 88179500725778.06,
                            -33953729409742.08);
-  const fcl::Ellipsoidd ellipsoid(1.5, 0.75, 1.25);
   const GeometryId id = GeometryId::get_new_id();
-  auto compute = [&](const Vector3d& p_WGo, const Vector3d& p_GoQ_W) {
+  auto compute = [&](auto backend, const Vector3d& p_WGo,
+                     const Vector3d& p_GoQ_W) {
+    using Backend = typename decltype(backend)::type;
+    const typename Backend::Ellipsoid ellipsoid(1.5, 0.75, 1.25);
     const RigidTransform<double> X_WG(R_WG, p_WGo);
-    DistanceToPoint<double> distance_to_point(id, X_WG, p_WGo + p_GoQ_W);
+    DistanceToPoint<double, Backend> distance_to_point(id, X_WG,
+                                                       p_WGo + p_GoQ_W);
     return distance_to_point(ellipsoid);
   };
-  // Query points inside and outside of G, offset from Go by amounts that are
-  // exactly representable at p_WGo_far.
-  for (const Vector3d& p_GoQ_W :
-       {Vector3d(0.25, 0.5, -0.125), Vector3d(1.5, -1.25, 0.75)}) {
-    const SignedDistanceToPoint<double> at_origin =
-        compute(Vector3d::Zero(), p_GoQ_W);
-    const SignedDistanceToPoint<double> far_away = compute(p_WGo_far, p_GoQ_W);
-    EXPECT_NEAR(far_away.distance, at_origin.distance, 1e-12);
-    EXPECT_TRUE(CompareMatrices(far_away.p_GN, at_origin.p_GN, 1e-12));
-    EXPECT_TRUE(CompareMatrices(far_away.grad_W, at_origin.grad_W, 1e-12));
+  auto check = [&](auto backend) {
+    // Query points inside and outside of G, offset from Go by amounts that are
+    // exactly representable at p_WGo_far.
+    for (const Vector3d& p_GoQ_W :
+         {Vector3d(0.25, 0.5, -0.125), Vector3d(1.5, -1.25, 0.75)}) {
+      const SignedDistanceToPoint<double> at_origin =
+          compute(backend, Vector3d::Zero(), p_GoQ_W);
+      const SignedDistanceToPoint<double> far_away =
+          compute(backend, p_WGo_far, p_GoQ_W);
+      EXPECT_NEAR(far_away.distance, at_origin.distance, 1e-12);
+      EXPECT_TRUE(CompareMatrices(far_away.p_GN, at_origin.p_GN, 1e-12));
+      EXPECT_TRUE(CompareMatrices(far_away.grad_W, at_origin.grad_W, 1e-12));
+    }
+  };
+  {
+    SCOPED_TRACE("FCL");
+    check(std::type_identity<FclBackend>{});
+  }
+  {
+    SCOPED_TRACE("Coal");
+    check(std::type_identity<CoalBackend>{});
   }
 }
 
@@ -514,7 +530,8 @@ GTEST_TEST(DistanceToPoint, MeshDistanceBoundary) {
   // The query point Q in frame G of the mesh is at 10 meters above the origin.
   const Vector3d p_GQ{0, 0, 10};
   const Vector3d p_WQ = X_WG * p_GQ;
-  DistanceToPoint<double> distance_to_point(mesh_geometry_id, X_WG, p_WQ);
+  DistanceToPoint<double, FclBackend> distance_to_point(mesh_geometry_id, X_WG,
+                                                        p_WQ);
 
   // Throw if there is no feature normals.
   {
@@ -763,7 +780,7 @@ void TestScalarShapeSupport() {
       MakeSdfCacheWithMesh(other_id);
   std::unordered_map<GeometryId, RigidTransform<T>> X_WGs{
       {point_id, X_WQ}, {other_id, RigidTransform<T>::Identity()}};
-  CallbackData<T> data{
+  CallbackData<T, FclBackend> data{
       &query_point, threshold, p_WQ, &X_WGs, &mesh_distance_boundary_cache,
       &distances};
 
@@ -776,7 +793,7 @@ void TestScalarShapeSupport() {
     fcl::CollisionObjectd object(geometry_shared_ptr);
     EncodedData object_encoding(other_id, true);
     object_encoding.write_to<FclBackend>(&object);
-    Callback<T>(&query_point, &object, &data, threshold);
+    Callback<T, FclBackend>(&query_point, &object, &data, threshold);
   };
 
   // Box
@@ -879,15 +896,15 @@ GTEST_TEST(Callback, MeshAndConvex) {
     MeshDistanceBoundaryCache mesh_distance_boundary_cache =
         MakeSdfCacheWithMesh(mesh_id);
     std::vector<SignedDistanceToPoint<double>> distances;
-    CallbackData<double> callback_data{
+    CallbackData<double, FclBackend> callback_data{
         &query_point, kThreshold100Meters,           p_WQ,
         &X_WGs,       &mesh_distance_boundary_cache, &distances};
 
     double threshold_out = 0;
     // Expect Callback() to return false, so the broad-phase fcl will continue
     // to other objects.
-    EXPECT_FALSE(Callback<double>(&query_point, &mesh_collision_object,
-                                  &callback_data, threshold_out));
+    EXPECT_FALSE((Callback<double, FclBackend>(
+        &query_point, &mesh_collision_object, &callback_data, threshold_out)));
     EXPECT_EQ(distances.size(), 1);
     EXPECT_EQ(threshold_out, kThreshold100Meters);
   }
@@ -896,18 +913,19 @@ GTEST_TEST(Callback, MeshAndConvex) {
   {
     MeshDistanceBoundaryCache no_mesh_distance_boundary_cache;
     std::vector<SignedDistanceToPoint<double>> distances;
-    CallbackData<double> callback_data{&query_point,
-                                       kThreshold100Meters,
-                                       p_WQ,
-                                       &X_WGs,
-                                       &no_mesh_distance_boundary_cache,
-                                       &distances};
+    CallbackData<double, FclBackend> callback_data{
+        &query_point,
+        kThreshold100Meters,
+        p_WQ,
+        &X_WGs,
+        &no_mesh_distance_boundary_cache,
+        &distances};
 
     double threshold_out = 0;
     // Expect Callback() to return false, so the broad-phase fcl will continue
     // to other objects.
-    EXPECT_FALSE(Callback<double>(&query_point, &mesh_collision_object,
-                                  &callback_data, threshold_out));
+    EXPECT_FALSE((Callback<double, FclBackend>(
+        &query_point, &mesh_collision_object, &callback_data, threshold_out)));
     EXPECT_EQ(distances.size(), 0);
     EXPECT_EQ(threshold_out, kThreshold100Meters);
   }
@@ -1579,10 +1597,10 @@ struct SignedDistanceToPointTest
 
     vector<SignedDistanceToPoint<double>> distances;
     MeshDistanceBoundaryCache no_meshes;
-    CallbackData<double> callback_data{&query_point, threshold,  data.p_WQ,
-                                       &X_WGs,       &no_meshes, &distances};
-    Callback<double>(&query_point, geometry_object.get(), &callback_data,
-                     threshold);
+    CallbackData<double, FclBackend> callback_data{
+        &query_point, threshold, data.p_WQ, &X_WGs, &no_meshes, &distances};
+    Callback<double, FclBackend>(&query_point, geometry_object.get(),
+                                 &callback_data, threshold);
     return distances;
   }
 };
@@ -1631,11 +1649,11 @@ TEST_P(SignedDistanceToPointTest, SingleQueryPointSymbolic) {
   unordered_map<GeometryId, RigidTransform<Expression>> X_WGs_sym{
       {id, data.X_WG.cast<Expression>()}};
   MeshDistanceBoundaryCache no_meshes;
-  CallbackData<Expression> callback_data{
+  CallbackData<Expression, FclBackend> callback_data{
       &query_point, threshold,  data.p_WQ.cast<Expression>(),
       &X_WGs_sym,   &no_meshes, &sym_distances};
-  Callback<Expression>(&query_point, geometry_object.get(), &callback_data,
-                       threshold);
+  Callback<Expression, FclBackend>(&query_point, geometry_object.get(),
+                                   &callback_data, threshold);
   // No geometries are supported yet for Expression. Currently, this call
   // succeeds, but will always return empty results.
   EXPECT_EQ(sym_distances.size(), 0);

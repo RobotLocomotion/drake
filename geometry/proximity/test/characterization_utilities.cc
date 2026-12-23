@@ -368,12 +368,12 @@ void MakeCharacterizationShape::ImplementGeometry(const Sphere& sphere, void*) {
 class ProximityEngineTester {
  public:
   template <typename T>
-  static bool IsFclConvexType(const ProximityEngine<T>& engine, GeometryId id) {
-    return engine.IsFclConvexType(id);
+  static bool IsConvexType(const ProximityEngine<T>& engine, GeometryId id) {
+    return engine.IsConvexType(id);
   }
 };
 
-::testing::AssertionResult MeshIsConvexInFcl() {
+::testing::AssertionResult MeshIsConvexInEngine() {
   // Create a small obj in a temp directory.
   const std::string obj_path = temp_directory() + "/tri.obj";
   {
@@ -391,11 +391,12 @@ class ProximityEngineTester {
   }
 
   // Add the mesh into a proximity engine and confirm it is represented by a
-  // convex hull.
-  ProximityEngine<double> engine;
+  // convex hull. The engine must use the backend being characterized, not the
+  // (possibly environment-selected) default.
+  ProximityEngine<double> engine(CharacterizationBackend::kId);
   const GeometryId id = GeometryId::get_new_id();
   engine.AddDynamicGeometry(Mesh(obj_path, 1.0), {}, id);
-  if (ProximityEngineTester::IsFclConvexType(engine, id)) {
+  if (ProximityEngineTester::IsConvexType(engine, id)) {
     return ::testing::AssertionSuccess();
   }
   return ::testing::AssertionFailure()
