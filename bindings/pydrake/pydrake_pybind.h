@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -64,6 +65,8 @@
 #include "drake/bindings/pydrake/numpy_object_pybind.h"
 #include "drake/bindings/pydrake/reference_wrapper_pybind.h"
 #endif  // PYDRAKE_USE_NANOBIND
+
+#include "drake/common/drake_assert.h"
 
 namespace drake {
 
@@ -130,6 +133,124 @@ struct PyClassRemoveSharedPtrHolderAnnotation<T, Base1, Base2, Holder, Ts...> {
 };
 }  // namespace internal
 
+namespace internal {
+
+template <typename U, bool = std::is_base_of_v<Eigen::PlainObjectBase<U>, U> >
+struct IsNumericPlainEigen : std::false_type {};
+template <typename U>
+struct IsNumericPlainEigen<U, true>
+    : std::bool_constant<py::detail::is_ndarray_scalar_v<typename U::Scalar> > {
+};
+template <typename U>
+inline constexpr bool is_numeric_plain_eigen_v = IsNumericPlainEigen<U>::value;
+
+// For a return type `const U&` or `const U*` where U is a plain Eigen type that
+// nanobind maps to an ndarray, `type` is U. Otherwise, `type` is void.
+template <typename R>
+struct ConstEigenTarget {
+  using type = void;
+};
+template <typename U>
+  requires(is_numeric_plain_eigen_v<U>)
+struct ConstEigenTarget<const U&> {
+  using type = U;
+};
+template <typename U>
+  requires(is_numeric_plain_eigen_v<U>)
+struct ConstEigenTarget<const U*> {
+  using type = U;
+};
+
+// The signature of a function pointer, const member function pointer (with the
+// object as an explicit first argument) or non-generic lambda. Other callables
+// have no `type`.
+template <typename F, typename = void>
+struct Signature {};
+template <typename R, typename... A>
+struct Signature<R (*)(A...)> {
+  using type = R(A...);
+};
+template <typename C, typename R, typename... A>
+struct Signature<R (C::*)(A...) const> {
+  using type = R(const C&, A...);
+};
+template <typename F>
+struct Signature<F, std::void_t<decltype(&F::operator())> > {
+  template <typename>
+  struct Call;
+  template <typename C, typename R, typename... A>
+  struct Call<R (C::*)(A...) const> {
+    using type = R(A...);
+  };
+  using type = typename Call<decltype(&F::operator())>::type;
+};
+
+// The Eigen type U (see ConstEigenTarget) when callable F returns `const U&` or
+// `const U*`, else void.
+template <typename F, typename = void>
+struct ReturnedConstEigen {
+  using type = void;
+};
+template <typename F>
+struct ReturnedConstEigen<F, std::void_t<typename Signature<F>::type> > {
+  template <typename>
+  struct Return;
+  template <typename R, typename... A>
+  struct Return<R(A...)> {
+    using type = typename ConstEigenTarget<R>::type;
+  };
+  using type = typename Return<typename Signature<F>::type>::type;
+};
+template <typename F>
+inline constexpr bool returns_const_eigen_v =
+    !std::is_void_v<typename ReturnedConstEigen<std::decay_t<F> >::type>;
+
+template <typename U, typename F, typename R, typename... A>
+auto WrapConstEigenReturn(F f, std::type_identity<R(A...)>) {
+  return [f](A... a) -> Eigen::Ref<const U> {
+    decltype(auto) result = std::invoke(f, std::forward<A>(a)...);
+    if constexpr (std::is_pointer_v<std::remove_reference_t<R> >) {
+      return DRAKE_DEREF(result);
+    } else {
+      return result;
+    }
+  };
+}
+
+// Returns `f` unless it returns a const Eigen reference or pointer, in which
+// case returns an equivalent callable that returns `Eigen::Ref<const U>`.
+template <typename F>
+auto PreserveConstEigen(F&& f) {
+  using D = std::decay_t<F>;
+  if constexpr (returns_const_eigen_v<D>) {
+    return WrapConstEigenReturn<typename ReturnedConstEigen<D>::type>(
+        D(f), std::type_identity<typename Signature<D>::type>{});
+  } else {
+    return std::forward<F>(f);
+  }
+}
+
+// nanobind passes return value policies as compile-time tags, so `class_`
+// matches them by type; nanobind rejects a run-time policy value here.
+template <typename E>
+struct IsReferencePolicy : std::false_type {};
+template <py::rv_policy::value V>
+struct IsReferencePolicy<py::rv_policy::policy_tag<V> >
+    : std::bool_constant<V == py::rv_policy::reference_v ||
+                         V == py::rv_policy::reference_internal_v> {};
+template <typename... E>
+inline constexpr bool any_reference_policy_v =
+    (IsReferencePolicy<E>::value || ... || false);
+
+}  // namespace internal
+
+// Unlike pybind11, nanobind casts away `const` when it returns an Eigen value
+// by reference, so Python code could silently modify a C++ object through a
+// const getter. To match pybind11, the def*() methods below return
+// `Eigen::Ref<const U>`, which nanobind exposes as a read-only array. Return
+// types that are not plain Eigen types with a numeric scalar are passed through
+// unchanged. def_static and module-level functions are bound as written;
+// add handling for them if one needs the same protection.
 template <typename T, typename... Ts>
 class __attribute__((visibility("hidden"))) class_
     : public internal::PyClassRemoveSharedPtrHolderAnnotation<T, Ts...>::type {
@@ -142,6 +263,85 @@ class __attribute__((visibility("hidden"))) class_
       drake::internal::AddTypeInfoAlias(
           typeid(typename Base::Alias), &typeid(T));
     }
+  }
+
+  template <typename Func, typename... Extra>
+  class_& def(const char* name, Func&& f, const Extra&... extra) {
+    constexpr bool rewrite = internal::returns_const_eigen_v<Func> &&
+                             internal::any_reference_policy_v<Extra...>;
+    if constexpr (rewrite) {
+      Base::def(name, internal::PreserveConstEigen(f), extra...);
+    } else {
+      Base::def(name, std::forward<Func>(f), extra...);
+    }
+    return *this;
+  }
+
+  // Overloads for visitors and operators. These return this type so that
+  // chained calls keep using the methods here.
+  template <typename V, typename... Extra>
+    requires(!std::is_convertible_v<V, const char*>)
+  class_& def(V&& v, const Extra&... extra) {
+    Base::def(std::forward<V>(v), extra...);
+    return *this;
+  }
+
+  template <typename Func, typename... Extra>
+  class_& def_static(const char* name, Func&& f, const Extra&... extra) {
+    Base::def_static(name, std::forward<Func>(f), extra...);
+    return *this;
+  }
+
+  template <typename Getter, typename Setter, typename... Extra>
+  class_& def_prop_rw(const char* name, Getter&& getter, Setter&& setter,
+      const Extra&... extra) {
+    if constexpr (internal::returns_const_eigen_v<Getter>) {
+      Base::def_prop_rw(name, internal::PreserveConstEigen(getter),
+          std::forward<Setter>(setter), extra...);
+    } else {
+      Base::def_prop_rw(name, std::forward<Getter>(getter),
+          std::forward<Setter>(setter), extra...);
+    }
+    return *this;
+  }
+
+  template <typename Getter, typename... Extra>
+  class_& def_prop_ro(
+      const char* name, Getter&& getter, const Extra&... extra) {
+    if constexpr (internal::returns_const_eigen_v<Getter>) {
+      Base::def_prop_ro(name, internal::PreserveConstEigen(getter), extra...);
+    } else {
+      Base::def_prop_ro(name, std::forward<Getter>(getter), extra...);
+    }
+    return *this;
+  }
+
+  template <typename C, typename D, typename... Extra>
+  class_& def_ro(const char* name, D C::* p, const Extra&... extra) {
+    if constexpr (internal::is_numeric_plain_eigen_v<D>) {
+      static_assert(std::is_base_of_v<C, T> || std::is_same_v<C, T>);
+      Base::def_prop_ro(
+          name, [p](const T& c) -> Eigen::Ref<const D> { return c.*p; },
+          extra...);
+    } else {
+      Base::def_ro(name, p, extra...);
+    }
+    return *this;
+  }
+
+  template <typename C, typename D, typename... Extra>
+  class_& def_rw(const char* name, D C::* p, const Extra&... extra) {
+    if constexpr (internal::is_numeric_plain_eigen_v<D>) {
+      static_assert(std::is_base_of_v<C, T> || std::is_same_v<C, T>);
+      // As with pybind11, the getter's array is read-only; assigning to the
+      // attribute replaces the whole value.
+      Base::def_prop_rw(
+          name, [p](const T& c) -> Eigen::Ref<const D> { return c.*p; },
+          [p](T& c, const D& value) { c.*p = value; }, extra...);
+    } else {
+      Base::def_rw(name, p, extra...);
+    }
+    return *this;
   }
 };
 #endif  // PYDRAKE_USE_PYBIND11

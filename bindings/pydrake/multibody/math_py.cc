@@ -11,6 +11,17 @@ namespace pydrake {
 
 using math::RotationMatrix;
 
+// Returns a read-only NumPy copy of `value`, as pybind11 does. A writable copy
+// would hide a caller's mistaken belief that a write takes effect: the
+// accessors that use this return by value, so a write never reaches the C++
+// object.
+template <typename T>
+py::object ReadOnlyCopy(const Vector3<T>& value) {
+  py::object array = py::cast(value);
+  array.attr("flags").attr("writeable") = false;
+  return array;
+}
+
 // Binds any child classes of the `SpatialVector` mixin.
 template <typename T, typename PyClass>
 void BindSpatialVectorMixin(PyClass* pcls) {
@@ -36,15 +47,11 @@ void BindSpatialVectorMixin(PyClass* pcls) {
       )""")
       .def(
           "rotational",
-          [](const Class* self) -> const Vector3<T> {
-            return self->rotational();
-          },
+          [](const Class* self) { return ReadOnlyCopy(self->rotational()); },
           doc.SpatialVector.rotational.doc_0args_const)
       .def(
           "translational",
-          [](const Class* self) -> const Vector3<T> {
-            return self->translational();
-          },
+          [](const Class* self) { return ReadOnlyCopy(self->translational()); },
           doc.SpatialVector.translational.doc_0args_const)
       .def("SetZero", &Class::SetZero, doc.SpatialVector.SetZero.doc)
       .def(
