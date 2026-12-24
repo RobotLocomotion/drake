@@ -337,6 +337,20 @@ class InstallPrereqsActor:
 
     def expect_apt_install(self):
         self.expect_apt_update_if_not_yet_updated()
+        # Downloads first
+        self.expect_sudo_check()
+        self.expect_call(
+            [
+                "sudo",
+                "apt-get",
+                "install",
+                "--no-install-recommends",
+                "--yes",
+                "--download-only",
+                "...",
+            ]
+        )
+        # Then runs real install
         self.expect_sudo_check()
         argv = self.expect_call(
             ["sudo", "apt-get", "install", "--no-install-recommends", "..."]
@@ -432,11 +446,12 @@ class InstallPrereqsTest(unittest.TestCase):
         dut.finish()
         self.assertEqual(dut.returncode, 0)
 
-        # Cross-check our -y request vs the actual commands run.
+        # Cross-check our -y request vs the actual commands run. The [^-] avoids
+        # matching the --download-only line.
         if yes:
-            self.assertRegex(dut.stdout, "apt-get install.*--yes")
+            self.assertRegex(dut.stdout, "apt-get install.*--yes [^-]")
         else:
-            self.assertNotIn("--yes", dut.stdout)
+            self.assertNotIn("--yes [^-]", dut.stdout)
 
     @unittest.skipIf(sys.platform == "darwin", "Ubuntu only")
     def test_ubuntu_build_bootstrap(self):
