@@ -1,6 +1,7 @@
 """Provides extensions for containers of Drake-related objects."""
 
 import copy
+import keyword
 import re
 
 import numpy as np
@@ -265,6 +266,8 @@ class NamedViewBase:
 
 
 def _sanitize_field_name(name: str):
+    if not name:
+        return "_"
     result = name
     # Ensure the first character is a valid opener (e.g., no numbers allowed).
     if not result[0].isidentifier():
@@ -275,6 +278,8 @@ def _sanitize_field_name(name: str):
         if not ("_" + result[i]).isidentifier():
             result = result[:i] + "_" + result[i + 1 :]
     result = re.sub("__+", "_", result)
+    if keyword.iskeyword(result):
+        result += "_"
     assert result.isidentifier(), f"Sanitization failed on {name} => {result}"
     return result
 
@@ -288,7 +293,8 @@ def namedview(name, fields, *, sanitize_field_names=True):
     If ``sanitize_field_names`` is True (the default), then any characters in
     ``fields`` which are not valid in Python identifiers will be automatically
     replaced with `_`. Leading numbers will have `_` inserted, and duplicate
-    `_` will be replaced by a single `_`.
+    `_` will be replaced by a single `_`. An empty name becomes `_`,
+    and Python keywords gain a trailing `_` (e.g., `class_`).
 
     Example:
         ::
