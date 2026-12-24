@@ -2329,6 +2329,101 @@ TEST_P(ContactTest, Contact) {
 INSTANTIATE_TEST_SUITE_P(ContactTests, ContactTest,
                          testing::Combine(testing::Bool(), testing::Bool()));
 
+// A contact pair must refer to the geometries with exactly the given names,
+// even when another geometry's name ends with the same text.
+TEST_F(MujocoParserTest, ContactPairNameSuffix) {
+  static constexpr char xml_base[] = R"""(
+<mujoco model="test">
+  <default>
+    <geom type="sphere" size="1"/>
+  </default>
+  <worldbody>
+    <body name="finger">
+      <freejoint/>
+      {}
+    </body>
+    <body name="object">
+      <freejoint/>
+      <geom name="ball"/>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="finger" body2="object"/>
+    <pair geom1="pad" geom2="ball"/>
+  </contact>
+</mujoco>
+)""";
+  const std::string pad = R"""(<geom name="pad"/>)""";
+  const std::string side_pad = R"""(<geom name="side_pad"/>)""";
+
+  AddModelFromString(fmt::format(xml_base, pad + side_pad), "pad_first");
+  AddModelFromString(fmt::format(xml_base, side_pad + pad), "side_pad_first");
+
+  const SceneGraphInspector<double>& inspector =
+      scene_graph_->model_inspector();
+  for (const std::string model : {"pad_first", "side_pad_first"}) {
+    SCOPED_TRACE(model);
+    const ModelInstanceIndex instance = plant_->GetModelInstanceByName(model);
+    auto get_geometry = [&](const std::string& body, const std::string& geom) {
+      return inspector.GetGeometryIdByName(
+          plant_->GetBodyFrameIdOrThrow(
+              plant_->GetBodyByName(body, instance).index()),
+          Role::kProximity, model + "::" + geom);
+    };
+    const GeometryId ball = get_geometry("object", "ball");
+    EXPECT_FALSE(
+        inspector.CollisionFiltered(get_geometry("finger", "pad"), ball));
+    EXPECT_TRUE(
+        inspector.CollisionFiltered(get_geometry("finger", "side_pad"), ball));
+  }
+}
+
+// A contact pair takes precedence over the exclusion of its bodies, no matter
+// how the elements are ordered or grouped.
+TEST_F(MujocoParserTest, ContactPairOverridesExclude) {
+  static constexpr char xml_base[] = R"""(
+<mujoco model="test">
+  <default>
+    <geom type="sphere" size="1"/>
+  </default>
+  <worldbody>
+    <body name="finger">
+      <freejoint/>
+      <geom name="pad"/>
+    </body>
+    <body name="object">
+      <freejoint/>
+      <geom name="ball"/>
+    </body>
+  </worldbody>
+  <contact>{}</contact>
+</mujoco>
+)""";
+  const std::string exclude = R"""(<exclude body1="finger" body2="object"/>)""";
+  const std::string pair = R"""(<pair geom1="pad" geom2="ball"/>)""";
+  const std::string split = "</contact><contact>";
+
+  const SceneGraphInspector<double>& inspector =
+      scene_graph_->model_inspector();
+  int count = 0;
+  for (const std::string& contact :
+       {exclude + pair, pair + exclude, exclude + split + pair,
+        pair + split + exclude}) {
+    SCOPED_TRACE(contact);
+    const std::string model = fmt::format("model{}", count++);
+    AddModelFromString(fmt::format(xml_base, contact), model);
+    const ModelInstanceIndex instance = plant_->GetModelInstanceByName(model);
+    auto get_geometry = [&](const std::string& body) {
+      return inspector.GetGeometries(
+          plant_->GetBodyFrameIdOrThrow(
+              plant_->GetBodyByName(body, instance).index()),
+          Role::kProximity)[0];
+    };
+    EXPECT_FALSE(inspector.CollisionFiltered(get_geometry("finger"),
+                                             get_geometry("object")));
+  }
+}
+
 TEST_F(MujocoParserTest, ContactWarnings) {
   std::string xml = R"""(
 <mujoco model="test">
@@ -2364,6 +2459,10 @@ TEST_F(MujocoParserTest, ContactWarnings) {
   AddModelFromString(xml, "test");
 
   EXPECT_THAT(TakeWarning(),
+              MatchesRegex(".*exclude.*not have.*body1.*body2.*ignored.*"));
+  EXPECT_THAT(TakeWarning(),
+              MatchesRegex(".*exclude.*not have.*body1.*body2.*ignored.*"));
+  EXPECT_THAT(TakeWarning(),
               MatchesRegex(".*friction.*pair.*unsupported.*ignored.*"));
   EXPECT_THAT(TakeWarning(),
               MatchesRegex(".*pair.*not have.*geom1.*geom2.*ignored.*"));
@@ -2371,10 +2470,6 @@ TEST_F(MujocoParserTest, ContactWarnings) {
               MatchesRegex(".*pair.*not have.*geom1.*geom2.*ignored.*"));
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*pair.*unknown geom1.*ignored.*"));
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*pair.*unknown geom2.*ignored.*"));
-  EXPECT_THAT(TakeWarning(),
-              MatchesRegex(".*exclude.*not have.*body1.*body2.*ignored.*"));
-  EXPECT_THAT(TakeWarning(),
-              MatchesRegex(".*exclude.*not have.*body1.*body2.*ignored.*"));
 }
 
 // TODO(rpoyner-tri) consider how to convert these to diagnostics.
