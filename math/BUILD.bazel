@@ -584,6 +584,7 @@ drake_cc_googletest(
     deps = [
         ":autodiff",
         ":geometric_transform",
+        ":gradient",
         "//common/test_utilities",
     ],
 )

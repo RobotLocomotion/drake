@@ -751,7 +751,8 @@ class RigidTransform {
   /// composition, because it can take advantage of the special structure of
   /// a rigid transform to avoid unnecessary memory and floating point
   /// operations. On some platforms it can use SIMD instructions for further
-  /// speedups.
+  /// speedups. For every T, the result is also more accurate than inverting
+  /// first when frames B and C are near each other but far from frame A.
   /// @param[in] other %RigidTransform that post-multiplies `this` inverted.
   /// @retval X_BC where X_BC = this⁻¹ * other.
   /// @note It is possible (albeit improbable) to create an invalid rigid
