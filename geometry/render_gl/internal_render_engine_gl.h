@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "drake/common/copyable_unique_ptr.h"
+#include "drake/common/drake_copyable.h"
 #include "drake/common/eigen_types.h"
 #include "drake/common/reset_on_copy.h"
 #include "drake/geometry/geometry_roles.h"
@@ -142,10 +143,11 @@ class RenderEngineGl final : public render::RenderEngine, private ShapeReifier {
     bool accepted{true};
   };
 
-  // Adds the mesh data associated with the given source to geometries_.
-  // Before adding it outright, it resolves the material heuristic. If the
-  // mesh data has no intrinsic material, then considers the geometry properties
-  // or existence of an identically named png file.
+  // Adds instances of the cached meshes of the given source to the visuals_ of
+  // the geometry being registered. For each mesh, it resolves the material
+  // heuristic: if the mesh has no intrinsic material, then it considers the
+  // geometry properties or existence of an identically named png file. The
+  // geometry acquires a use of the cache entry (see AcquireCachedMeshes()).
   //
   // @pre The file key derived from the combination of `mesh_source` and
   // `is_convex` is in the meshes_ cache.
@@ -304,6 +306,56 @@ class RenderEngineGl final : public render::RenderEngine, private ShapeReifier {
   int CreateGlGeometry(const geometry::internal::RenderMesh& mesh_data,
                        bool is_deformable = false);
 
+  // Owns an OpenGl buffer object, deleting it on destruction.
+  // @pre An OpenGl context that shares the buffer's objects (e.g., that of
+  //      the engine or of one of its clones) is bound when this is destroyed.
+  class GlBuffer {
+   public:
+    DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(GlBuffer);
+
+    // Creates a new OpenGl buffer object in the bound context.
+    GlBuffer();
+    ~GlBuffer();
+
+    GLuint name() const { return name_; }
+
+   private:
+    GLuint name_{};
+  };
+
+  // The buffers of an OpenGlGeometry.
+  struct GlGeometryBuffers {
+    std::shared_ptr<const GlBuffer> vertex;
+    std::shared_ptr<const GlBuffer> index;
+  };
+
+  // Gives the fully defined `geometry` a lifetime in this engine: it is stored
+  // in geometries_, together with shared ownership of its `buffers`, until
+  // DeleteGlGeometry() is called with the returned index. Every OpenGlGeometry
+  // in geometries_ is stored this way.
+  int StoreGlGeometry(const OpenGlGeometry& geometry,
+                      GlGeometryBuffers buffers);
+
+  // Ends the lifetime of geometries_[index]: deletes this engine's vertex array
+  // and drops its share of the buffers, so that each buffer is deleted once no
+  // geometry (in this engine or its clones) uses it.
+  // @pre `index` was returned by StoreGlGeometry() and hasn't been deleted
+  //      since, and nothing refers to it anymore (e.g., instances in visuals_
+  //      or entries in meshes_).
+  // @pre opengl_context_ has been bound.
+  void DeleteGlGeometry(int index);
+
+  // Acquires a use of the mesh cache entry `key` for a geometry being
+  // registered; each acquired use must be released by ReleaseCachedMeshes().
+  // @pre `key` is in meshes_.
+  void AcquireCachedMeshes(const std::string& key);
+
+  // Releases a use of the mesh cache entry `key` that was acquired by
+  // AcquireCachedMeshes(). Releasing the last use evicts the entry and deletes
+  // its geometries.
+  // @pre opengl_context_ has been bound.
+  void ReleaseCachedMeshes(const std::string& key);
+
   // Updates the vertex arrays in all of the OpenGlGeometry instances owned by
   // this render engine.
   // @pre opengl_context_ has been bound.
@@ -444,8 +496,31 @@ class RenderEngineGl final : public render::RenderEngine, private ShapeReifier {
   // here so that it has access to private types (e.g., RenderGlMesh).
   class GltfMeshExtractor;
 
-  // Mapping from the obj's canonical filename to RenderGlMeshes.
-  std::unordered_map<std::string, std::vector<RenderGlMesh>> meshes_;
+  // An entry of the mesh cache: the meshes of a mesh file (or of its convex
+  // hull) and the number of registered geometries using them (see
+  // AcquireCachedMeshes() and ReleaseCachedMeshes()).
+  struct CachedMeshes {
+    std::vector<RenderGlMesh> meshes;
+    int use_count{};
+  };
+
+  // Mapping from the mesh source's cache key to its cached meshes.
+  std::unordered_map<std::string, CachedMeshes> meshes_;
+
+  // Indices of geometries_ freed by DeleteGlGeometry(), to be reused.
+  std::vector<int> free_geometry_indices_;
+
+  // The buffers of geometries_[i] are owned by geometry_buffers_[i]. An engine
+  // and its clones share the buffers (each has its own vertex arrays), and the
+  // primitives of a glTF file can share a buffer, so a buffer is deleted when
+  // the last geometry of any of those engines that uses it is deleted.
+  //
+  // N.B. Dropping the last reference to a GlBuffer deletes the buffer, which
+  // requires opengl_context_ to be bound. Outside of registration (which binds
+  // it), the references live only here and are only dropped by
+  // DeleteGlGeometry() and the destructor, which bind it too. OpenGlGeometry
+  // keeps plain buffer names, so its copies can be handed around freely.
+  std::vector<GlGeometryBuffers> geometry_buffers_;
 
   // This collection serves as a convenient look up when updating the vertex
   // positions and normals of deformable meshes (which get updated on a
@@ -491,6 +566,12 @@ class RenderEngineGl final : public render::RenderEngine, private ShapeReifier {
   // For simple Drake primitives, the prop consists of a single instance.
   struct Prop {
     std::vector<OpenGlInstance> instances;
+    // The key of the mesh cache entry whose use this geometry acquired (a Mesh
+    // or a Convex), or empty. Released when the geometry is removed.
+    std::string mesh_key;
+    // The indices of the geometries_ that only this geometry uses (a Capsule or
+    // a deformable mesh). Deleted when the geometry is removed.
+    std::vector<int> owned_geometries;
   };
 
   // Mapping from GeometryId to the visual data associated with that geometry.
