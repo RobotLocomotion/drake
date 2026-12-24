@@ -2241,7 +2241,9 @@ For T==double, this method can be *much* faster than inverting first
 and then performing the composition, because it can take advantage of
 the special structure of a rigid transform to avoid unnecessary memory
 and floating point operations. On some platforms it can use SIMD
-instructions for further speedups.
+instructions for further speedups. For every T, the result is also
+more accurate than inverting first when frames B and C are near each
+other but far from frame A.
 
 Parameter ``other``:
     RigidTransform that post-multiplies ``this`` inverted.

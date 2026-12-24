@@ -11,6 +11,7 @@
 #include "drake/common/test_utilities/expect_no_throw.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/math/autodiff.h"
+#include "drake/math/autodiff_gradient.h"
 
 namespace drake {
 namespace math {
@@ -513,6 +514,53 @@ GTEST_TEST(RigidTransform, InvertAndCompose) {
   const RigidTransform<Expression> X_ACx = X_BAx.InvertAndCompose(X_BCx);
   EXPECT_TRUE(CompareMatrices(symbolic::Evaluate(X_ACx.GetAsMatrix34()),
                               X_AC_expected.GetAsMatrix34(), 32 * kEpsilon));
+}
+
+// InvertAndCompose() must stay accurate when frames B and C are near each other
+// but far from A, for every scalar type. That requires subtracting the two
+// large translations before rotating; rotating each one first rounds off the
+// distance between B and C.
+GTEST_TEST(RigidTransform, InvertAndComposeFarFromOrigin) {
+  const RollPitchYaw<double> rpy_AB(0.3, -0.7, 1.1);
+  const RotationMatrix<double> R_AB(rpy_AB);
+  const RotationMatrix<double> R_AC(RollPitchYaw<double>(-0.2, 0.5, 0.4));
+  // All of these values, and the sum, are exactly representable.
+  const Vector3d p_AB(4.3e13, 8.8e13, -3.4e13);
+  const Vector3d p_BC_A(0.25, -0.5, 0.125);
+  const RigidTransform<double> X_AB(R_AB, p_AB);
+  const RigidTransform<double> X_AC(R_AC, p_AB + p_BC_A);
+  const RigidTransform<double> X_BC_expected(R_AB.inverse() * R_AC,
+                                             R_AB.inverse() * p_BC_A);
+
+  const RigidTransform<double> X_BC = X_AB.InvertAndCompose(X_AC);
+  EXPECT_TRUE(X_BC.IsNearlyEqualTo(X_BC_expected, 32 * kEpsilon));
+
+  // Differentiate with respect to the orientation of B in A and the positions
+  // of Bo and Co. The gradient of p_BoCo_B must stay accurate too.
+  Eigen::Matrix<double, 9, 1> x;
+  x << rpy_AB.vector(), X_AB.translation(), X_AC.translation();
+  const Eigen::Matrix<AutoDiffXd, 9, 1> x_ad = InitializeAutoDiff(x);
+  const RotationMatrix<AutoDiffXd> R_AB_ad(
+      RollPitchYaw<AutoDiffXd>(Vector3<AutoDiffXd>(x_ad.head<3>())));
+  const RigidTransform<AutoDiffXd> X_AB_ad(R_AB_ad, x_ad.segment<3>(3));
+  const RigidTransform<AutoDiffXd> X_AC_ad(R_AC.cast<AutoDiffXd>(),
+                                           x_ad.tail<3>());
+  const RigidTransform<AutoDiffXd> X_BC_ad = X_AB_ad.InvertAndCompose(X_AC_ad);
+  EXPECT_TRUE(CompareMatrices(ExtractValue(X_BC_ad.GetAsMatrix34()),
+                              X_BC_expected.GetAsMatrix34(), 32 * kEpsilon));
+
+  const Matrix3d R_BA = R_AB.inverse().matrix();
+  const Vector3<AutoDiffXd> p_BC_B_rotated =
+      R_AB_ad.inverse() * p_BC_A.cast<AutoDiffXd>();
+  Eigen::Matrix<double, 3, 9> grad_expected;
+  grad_expected << ExtractGradient(p_BC_B_rotated).leftCols<3>(), -R_BA, R_BA;
+  EXPECT_TRUE(CompareMatrices(ExtractGradient(X_BC_ad.translation()),
+                              grad_expected, 32 * kEpsilon));
+
+  const RigidTransform<Expression> X_BC_symbolic =
+      X_AB.cast<Expression>().InvertAndCompose(X_AC.cast<Expression>());
+  EXPECT_TRUE(CompareMatrices(symbolic::Evaluate(X_BC_symbolic.GetAsMatrix34()),
+                              X_BC_expected.GetAsMatrix34(), 32 * kEpsilon));
 }
 
 // Tests RigidTransform multiplied by a position vector.

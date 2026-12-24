@@ -751,7 +751,8 @@ class RigidTransform {
   /// composition, because it can take advantage of the special structure of
   /// a rigid transform to avoid unnecessary memory and floating point
   /// operations. On some platforms it can use SIMD instructions for further
-  /// speedups.
+  /// speedups. For every T, the result is also more accurate than inverting
+  /// first when frames B and C are near each other but far from frame A.
   /// @param[in] other %RigidTransform that post-multiplies `this` inverted.
   /// @retval X_BC where X_BC = this⁻¹ * other.
   /// @note It is possible (albeit improbable) to create an invalid rigid
@@ -763,8 +764,11 @@ class RigidTransform {
     if constexpr (std::is_same_v<T, double>) {
       internal::ComposeXinvX(*this, X_AC, &X_BC);
     } else {
-      const RigidTransform<T> X_BA = inverse();
-      X_BC = X_BA * X_AC;
+      // Subtract the translations before rotating, as the double path does, so
+      // that p_BoCo_B stays accurate when A is far from both B and C.
+      const RotationMatrix<T> R_BA = R_AB_.inverse();
+      X_BC.set_rotation(R_BA * X_AC.rotation());
+      X_BC.set_translation(R_BA * (X_AC.translation() - p_AoBo_A_));
     }
     return X_BC;
   }
