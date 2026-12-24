@@ -388,6 +388,33 @@ GTEST_TEST(ProcessModelDirectivesTest, CollisionFilterGroupNamespaceInInclude) {
   }
 }
 
+// A model instance, model, namespace or collision filter group named "world"
+// gets the namespace of the add_directives that includes it, in both parsing
+// and flattening.
+GTEST_TEST(ProcessModelDirectivesTest, WorldNamesAreScopedByInclude) {
+  PackageMap package_map;
+  add_test_package(&package_map);
+  const ModelDirectives directives = LoadModelDirectives(FindResourceOrThrow(
+      std::string(kTestDir) + "/include_world_names.dmd.yaml"));
+  ModelDirectives flat_directives;
+  FlattenModelDirectives(directives, package_map, &flat_directives);
+  const ModelDirectives& flattened = flat_directives;
+
+  for (const ModelDirectives* d : {&directives, &flattened}) {
+    MultibodyPlant<double> plant(0.0);
+    geometry::SceneGraph<double> scene_graph;
+    std::unique_ptr<Parser> parser = make_parser(&plant, &scene_graph);
+    ProcessModelDirectives(*d, parser.get());
+    EXPECT_TRUE(plant.HasModelInstanceNamed("instance_scope::world"));
+    EXPECT_TRUE(plant.HasModelInstanceNamed("model_scope::world"));
+    EXPECT_TRUE(plant.HasModelInstanceNamed("namespace_scope::world::leaf"));
+    CollisionFilterGroups expected_report;
+    expected_report.AddGroup("group_scope::world",
+                             {"group_scope::member::base"});
+    EXPECT_EQ(parser->GetCollisionFilterGroups(), expected_report);
+  }
+}
+
 // Test collision filter groups in ModelDirectives.
 GTEST_TEST(ProcessModelDirectivesTest, CollisionFilterGroupNoSceneGraph) {
   ModelDirectives directives = LoadModelDirectives(FindResourceOrThrow(

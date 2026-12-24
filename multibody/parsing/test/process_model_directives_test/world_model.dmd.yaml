@@ -1,0 +1,6 @@
+# A model whose name is "world" is an ordinary new name, so including this file
+# under a namespace qualifies it.
+directives:
+- add_model:
+    name: world
+    file: package://process_model_directives_test/simple_model.sdf
