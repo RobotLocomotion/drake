@@ -19,6 +19,19 @@ In the reference sections below, when discussing XML formats, the relevant
 usage paths for various tags are indicated using
 [XPath](https://www.w3.org/TR/xpath-31/) notation.
 
+@section multibody_parsing_uris URIs and percent-encoding
+
+The parser accepts URIs with the schemes `file://`, `package://` and `model://`.
+Examples are Parser::AddModelsFromUrl(), the mesh `filename` or `<uri>` of a
+URDF or SDFormat file, an SDFormat `<include>`, and the `file` of a model
+directive.
+
+The path of a URI is percent-encoded, as in RFC 3986: write a space as `%20` and
+a literal `%` as `%25`. That way a URI made from a file name by a URI library
+finds that file. A `%` that is not followed by two hex digits, and `%00`, are
+used as is. A plain filename, which some arguments also accept, is not decoded.
+The `file` attributes of MJCF are plain filenames, not URIs.
+
 @section multibody_parsing_dmd Drake Model Directives Support
 
 Drake Model Directives is a Drake-native model description format, primarily

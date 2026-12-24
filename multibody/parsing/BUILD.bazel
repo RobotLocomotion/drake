@@ -516,6 +516,7 @@ drake_cc_googletest(
     deps = [
         ":parser",
         "//common:find_resource",
+        "//common:temp_directory",
         "//common/test_utilities",
         "//planning:robot_diagram_builder",
     ],
@@ -801,6 +802,7 @@ drake_cc_googletest(
     ],
     deps = [
         ":detail_misc",
+        "//common:temp_directory",
         "//common/test_utilities",
     ],
 )

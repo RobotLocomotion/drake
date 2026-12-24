@@ -20,6 +20,38 @@ namespace fs = std::filesystem;
 using drake::internal::DiagnosticPolicy;
 using std::string;
 
+namespace {
+
+int HexDigitValue(char ch) {
+  if (ch >= '0' && ch <= '9') return ch - '0';
+  if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+  if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+  return -1;
+}
+
+// Decodes each valid "%XX" in `path` to the byte it names. Keeps a '%' without
+// two hex digits after it, and keeps "%00" because a filename cannot contain
+// NUL.
+std::string PercentDecode(const std::string& path) {
+  std::string result;
+  result.reserve(path.size());
+  for (size_t i = 0; i < path.size(); ++i) {
+    if (path[i] == '%' && i + 2 < path.size()) {
+      const int high = HexDigitValue(path[i + 1]);
+      const int low = HexDigitValue(path[i + 2]);
+      if (high >= 0 && low >= 0 && (high != 0 || low != 0)) {
+        result.push_back(static_cast<char>(high * 16 + low));
+        i += 2;
+        continue;
+      }
+    }
+    result.push_back(path[i]);
+  }
+  return result;
+}
+
+}  // namespace
+
 std::string ResolveUriResult::GetStringPathIfExists() const {
   return exists ? full_path.string() : std::string{};
 }
@@ -40,7 +72,7 @@ ResolveUriResult ResolveUri(const DiagnosticPolicy& diagnostic,
     const std::string& uri_package = match[2];
     const std::string& uri_path = match[3];
     if (uri_scheme == "file") {
-      result = "/" + uri_path;
+      result = "/" + PercentDecode(uri_path);
     } else if ((uri_scheme == "model") || (uri_scheme == "package")) {
       if (!package_map.Contains(uri_package)) {
         diagnostic.Error(fmt::format("URI '{}' refers to unknown package '{}'",
@@ -53,7 +85,7 @@ ResolveUriResult ResolveUri(const DiagnosticPolicy& diagnostic,
       if (deprecation.has_value()) {
         diagnostic.Warning(fmt::format("In URI '{}': {}", uri, *deprecation));
       }
-      result = fs::path(package_path) / uri_path;
+      result = fs::path(package_path) / PercentDecode(uri_path);
     } else {
       diagnostic.Error(fmt::format(
           "URI '{}' specifies an unsupported scheme; supported schemes are "
