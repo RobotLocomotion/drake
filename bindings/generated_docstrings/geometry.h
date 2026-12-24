@@ -7098,7 +7098,7 @@ as a zero-radius sphere.
      - Mesh
      - Sphere
    * - double
-     - 2e-15
+     - 3e-15
      - 5e-15
      - 6e-15
      - 3e-15

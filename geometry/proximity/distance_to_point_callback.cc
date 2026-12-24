@@ -15,6 +15,18 @@ namespace geometry {
 namespace internal {
 namespace point_distance {
 
+namespace {
+
+// Returns p_GQ. Subtracting before rotating avoids the cancellation error of
+// X_WG.inverse() * p_WQ when G is far from the World origin.
+template <typename T>
+Vector3<T> CalcPointInGeometryFrame(const math::RigidTransform<T>& X_WG,
+                                    const Vector3<T>& p_WQ) {
+  return X_WG.rotation().inverse() * (p_WQ - X_WG.translation());
+}
+
+}  // namespace
+
 template <typename T>
 void SphereDistanceInSphereFrame(double radius, const Vector3<T>& p_SQ,
                                  Vector3<T>* p_SN, T* distance,
@@ -51,7 +63,7 @@ void ComputeDistanceToPrimitive(const typename Backend::Sphere& sphere,
                                 const math::RigidTransform<T>& X_WG,
                                 const Vector3<T>& p_WQ, Vector3<T>* p_GN,
                                 T* distance, Vector3<T>* grad_W) {
-  const Vector3<T> p_GQ_G = X_WG.inverse() * p_WQ;
+  const Vector3<T> p_GQ_G = CalcPointInGeometryFrame(X_WG, p_WQ);
   Vector3<T> grad_G;
   SphereDistanceInSphereFrame(Backend::radius(sphere), p_GQ_G, p_GN, distance,
                               &grad_G);
@@ -71,7 +83,7 @@ void ComputeDistanceToPrimitive(const typename Backend::Halfspace& halfspace,
   // That means the distance to the plane is merely the z-component of p_GQ and
   // the nearest point on the surface is (p_GQ(0), pGQ(1), 0).
   const Vector3<T> n_G = Backend::normal(halfspace).template cast<T>();
-  const Vector3<T> p_GQ = X_WG.inverse() * p_WQ;
+  const Vector3<T> p_GQ = CalcPointInGeometryFrame(X_WG, p_WQ);
   DRAKE_ASSERT(n_G(0) == 0 && n_G(1) == 0 && n_G(2) == 1);
   DRAKE_DEMAND(Backend::offset(halfspace) == 0);
   *distance = p_GQ(2);
@@ -103,7 +115,7 @@ void ComputeDistanceToPrimitive(const typename Backend::Capsule& capsule,
   // |         ●    ●    Bottom end cap
   // |           ●●
 
-  const Vector3<T> p_GQ = X_WG.inverse() * p_WQ;
+  const Vector3<T> p_GQ = CalcPointInGeometryFrame(X_WG, p_WQ);
   if (p_GQ.z() >= half_length || p_GQ.z() <= -half_length) {
     // Represent the end cap of the capsule using a sphere S of the same radius.
     // The sphere is defined centered on the origin of frame S. Frame S and G
@@ -163,7 +175,7 @@ template <typename T, typename Backend>
 SignedDistanceToPoint<T> DistanceToPoint<T, Backend>::operator()(
     const typename Backend::Box& box) {
   // Express the given query point Q in the frame of the box geometry G.
-  const Vector3<T> p_GQ_G = X_WG_.inverse() * p_WQ_;
+  const Vector3<T> p_GQ_G = CalcPointInGeometryFrame(X_WG_, p_WQ_);
   // The box G is an axis-aligned box [-h(0),h(0)]x[-h(1),h(1)]x[-h(2),h(2)]
   // centered at the origin, where h(i) is half the size of the box in the
   // i-th coordinate.
@@ -173,8 +185,7 @@ SignedDistanceToPoint<T> DistanceToPoint<T, Backend>::operator()(
   std::tie(p_GN_G, grad_G, is_Q_on_edge_or_vertex) =
       ComputeDistanceToBox(h, p_GQ_G);
   const Vector3<T> grad_W = X_WG_.rotation() * grad_G;
-  const Vector3<T> p_WN = X_WG_ * p_GN_G;
-  T distance = grad_W.dot(p_WQ_ - p_WN);
+  const T distance = grad_G.dot(p_GQ_G - p_GN_G);
   return SignedDistanceToPoint<T>{geometry_id_, p_GN_G, distance, grad_W};
 }
 
@@ -207,7 +218,7 @@ SignedDistanceToPoint<T> DistanceToPoint<T, Backend>::operator()(
   // point N, and the gradient vector expressed in B's frame. Finally, we map
   // the answers back into G's frame.
   // Express the query point Q in the cylinder geometry G's frame.
-  const Vector3<T> p_GQ = X_WG_.inverse() * p_WQ_;
+  const Vector3<T> p_GQ = CalcPointInGeometryFrame(X_WG_, p_WQ_);
   // The 2D cross section B is the box [-h(0),h(0)]x[-h(1),h(1)], where
   // h(0) and h(1) are the radius and the half length of the cylinder.
   const Eigen::Vector2d h(Backend::radius(cylinder),
@@ -281,11 +292,9 @@ SignedDistanceToPoint<T> DistanceToPoint<T, Backend>::operator()(
   const Vector3<T> p_GN = rz_to_xyz(p_BN);
   const Vector3<T> grad_G = rz_to_xyz(grad_B);
 
-  // Use R_WG for vectors. Use X_WG for points.
-  const auto& R_WG = X_WG_.rotation();
-  const Vector3<T> grad_W = R_WG * grad_G;
-  const Vector3<T> p_WN = X_WG_ * p_GN;
-  T distance = grad_W.dot(p_WQ_ - p_WN);
+  const Vector3<T> grad_W = X_WG_.rotation() * grad_G;
+  const Vector3<T> p_GoQ_W = p_WQ_ - X_WG_.translation();
+  T distance = grad_W.dot(p_GoQ_W - X_WG_.rotation() * p_GN);
   return SignedDistanceToPoint<T>{geometry_id_, p_GN, distance, grad_W};
 }
 
@@ -374,7 +383,8 @@ SignedDistanceToPoint<T> DistanceToPoint<T, Backend>::operator()(
 template <typename T, typename Backend>
 SignedDistanceToPoint<T> DistanceToPoint<T, Backend>::operator()(
     const MeshDistanceBoundary& mesh_G) {
-  const Vector3<double> p_GQ = ExtractDoubleOrThrow(X_WG_.inverse() * p_WQ_);
+  const Vector3<double> p_GQ =
+      ExtractDoubleOrThrow(CalcPointInGeometryFrame(X_WG_, p_WQ_));
   if (!std::holds_alternative<FeatureNormalSet>(mesh_G.feature_normal())) {
     throw std::runtime_error("DistanceToPoint from meshes: " +
                              std::get<std::string>(mesh_G.feature_normal()));
