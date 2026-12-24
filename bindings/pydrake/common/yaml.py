@@ -159,7 +159,7 @@ def yaml_load(*, data=None, filename=None, private=False):
             "Exactly one of `data=...` or `filename=...` must be provided, "
             "but both were None"
         )
-    if data:
+    if has_data:
         return yaml_load_data(data, private=private)
     else:
         return yaml_load_file(filename, private=private)

@@ -26,6 +26,7 @@ class TestYaml(unittest.TestCase):
 
     def test_via_str(self):
         for func in yaml_load, yaml_load_data:
+            self.assertIsNone(func(data=""))
             actual = func(data="{foo: bar}")
             self.assertDictEqual(actual, {"foo": "bar"})
 
