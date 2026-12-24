@@ -1277,40 +1277,25 @@ void SapDriver<T>::CalcActuation(const systems::Context<T>& context,
   const int num_pd_constraints =
       contact_problem_cache.num_pd_controller_constraints;
   if (num_pd_constraints == 0) return;
-  const int end = start + num_pd_constraints - 1;
 
   const SapSolverResults<T>& sap_results = EvalSapSolverResults(context);
   const VectorX<T>& gamma = sap_results.gamma;
   const SapContactProblem<T>& sap_problem = *contact_problem_cache.sap_problem;
-  VectorX<T> tau_pd = VectorX<T>::Zero(sap_problem.num_velocities());
-  sap_problem.CalcConstraintGeneralizedForces(gamma, start, end, &tau_pd);
-  // Discard the deformable velocities (keeping only the MbT velocities).
-  tau_pd.conservativeResize(plant().num_velocities());
 
-  // Map generalized forces to actuation indexing.
-  int constraint_index = start;
-  for (JointActuatorIndex actuator_index : plant().GetJointActuatorIndices()) {
+  // AddPdControllerConstraints() adds one scalar constraint per desired state,
+  // in item order. Each impulse yields that actuator's generalized force.
+  const DesiredStateInput<T>& desired_states =
+      manager().EvalDesiredStateInput(context);
+  DRAKE_DEMAND(ssize(desired_states.items) == num_pd_constraints);
+  for (int i = 0; i < num_pd_constraints; ++i) {
     const JointActuator<T>& actuator =
-        plant().get_joint_actuator(actuator_index);
-    const Joint<T>& joint = actuator.joint();
-    // PD constraints are not even added to the problem when joints are locked.
-    // PD actuation is considered to be zero and only the input actuation is
-    // reported.
-    if (actuator.has_controller() && !joint.is_locked(context)) {
-      const SapConstraint<T>& c =
-          sap_problem.get_constraint(constraint_index++);
-      const int dof = joint.velocity_start();
-
-      // We know that PD controllers constraints are one equation each.
-      DRAKE_DEMAND(c.num_constraint_equations() == 1);
-
-      // Each actuator defines a single PD controller.
-      actuation->coeffRef(actuator.input_start()) = tau_pd(dof);
-    }
+        plant().get_joint_actuator(desired_states.items[i].actuator_index);
+    const SapConstraint<T>& c = sap_problem.get_constraint(start + i);
+    DRAKE_DEMAND(c.num_constraint_equations() == 1);
+    const int equation = sap_problem.constraint_equations_start(start + i);
+    (*actuation)[actuator.input_start()] =
+        gamma[equation] / sap_problem.time_step();
   }
-  // Sanity check consistency with the code that added the constraints,
-  // AddPdControllerConstraints().
-  DRAKE_DEMAND(constraint_index - 1 == end);
 }
 
 }  // namespace internal

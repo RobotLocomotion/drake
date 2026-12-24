@@ -4133,9 +4133,9 @@ void MultibodyPlant<T>::DeclareCacheEntries() {
         actuation_input_with_effort_limit_cache_entry.cache_index();
   }
 
-  // Cache desired state input data.
+  // Desired states exclude locked joints. Locking is an abstract parameter.
   {
-    std::set<DependencyTicket> prerequisites;
+    std::set<DependencyTicket> prerequisites{this->pa_ticket()};
     for (ModelInstanceIndex i(0); i < num_model_instances(); ++i) {
       prerequisites.insert(get_desired_state_input_port(i).ticket());
     }
