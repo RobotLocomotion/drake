@@ -1740,7 +1740,7 @@ TEST_F(MujocoParserTest, Joint) {
   EXPECT_TRUE(CompareMatrices(hinge1_joint.revolute_axis(), Vector3d{1, 0, 0}));
   EXPECT_TRUE(hinge1_joint.frame_on_parent()
                   .CalcPoseInBodyFrame(*context)
-                  .IsNearlyEqualTo(RigidTransformd(pos), 1e-14));
+                  .IsNearlyEqualTo(X_WB * RigidTransformd(pos), 1e-14));
   const RevoluteJoint<double>& hinge2_joint =
       plant_->GetJointByName<RevoluteJoint>("hinge2");
   EXPECT_EQ(hinge2_joint.default_damping(), 0.6);
@@ -1751,6 +1751,18 @@ TEST_F(MujocoParserTest, Joint) {
   EXPECT_TRUE(plant_->GetBodyByName("two_hinges")
                   .EvalPoseInWorld(*context)
                   .IsNearlyEqualTo(X_WB, 1e-14));
+  // Like MuJoCo, each joint rotates the body about its `pos` and `axis` in
+  // the body frame (as moved by the joints before it).
+  hinge1_joint.set_angle(context.get(), 0.4);
+  hinge2_joint.set_angle(context.get(), -0.7);
+  const RigidTransformd X_WB_moved =
+      X_WB * RigidTransformd(pos) *
+      RigidTransformd(RotationMatrixd::MakeXRotation(0.4)) *
+      RigidTransformd(RotationMatrixd::MakeYRotation(-0.7)) *
+      RigidTransformd(-pos);
+  EXPECT_TRUE(plant_->GetBodyByName("two_hinges")
+                  .EvalPoseInWorld(*context)
+                  .IsNearlyEqualTo(X_WB_moved, 1e-14));
 
   EXPECT_TRUE(
       plant_->GetBodyByName("weld").EvalPoseInWorld(*context).IsNearlyEqualTo(
