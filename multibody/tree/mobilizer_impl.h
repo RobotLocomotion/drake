@@ -320,24 +320,14 @@ class MobilizerImpl : public Mobilizer<T> {
   friend class MobilizerImpl;
 
   template <typename U>
-  void CopyStateSettingsTo(Mobilizer<U>* clone) const {
-    auto& impl = dynamic_cast<MobilizerImpl<U, kNq, kNv>&>(*clone);
-    impl.default_position_ = default_position_;
-    impl.random_state_distribution_ = random_state_distribution_;
-  }
+  void CopyStateSettingsTo(Mobilizer<U>* clone) const;
 
-  void DoCopyStateSettingsTo(Mobilizer<double>* clone) const final {
-    CopyStateSettingsTo(clone);
-  }
+  void DoCopyStateSettingsTo(Mobilizer<double>* clone) const final;
 
-  void DoCopyStateSettingsTo(Mobilizer<AutoDiffXd>* clone) const final {
-    CopyStateSettingsTo(clone);
-  }
+  void DoCopyStateSettingsTo(Mobilizer<AutoDiffXd>* clone) const final;
 
   void DoCopyStateSettingsTo(
-      Mobilizer<symbolic::Expression>* clone) const final {
-    CopyStateSettingsTo(clone);
-  }
+      Mobilizer<symbolic::Expression>* clone) const final;
 
   int num_qs_in_state() const {
     const SpanningForest& forest = this->get_parent_tree().forest();

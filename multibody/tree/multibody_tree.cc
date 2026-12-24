@@ -944,36 +944,6 @@ void MultibodyTree<T>::FinalizeInternals() {
   }
 
   FinalizeModelInstances();
-
-  // For each floating base body, transfer its default pose to its newly-added
-  // ephemeral floating joint and route its future default pose setting &
-  // querying through its joint representation.
-  for (JointIndex i : GetJointIndices()) {
-    auto& joint = joints_.get_mutable_element(i);
-    const RigidBody<T>& body = joint.child_body();
-    if (!LinkAttorney<T>::is_floating_base_body_pre_finalize(body)) continue;
-    // A floating base body is mobilized by the ephemeral floating joint the
-    // forest added for it, but it can be a _user_ joint's child link as well:
-    // when a closed kinematic loop has no joint to World, the forest still has
-    // to choose one of the loop's links to serve as a base body, and that link
-    // is already named as a child by one of the loop's own joints. Only the
-    // ephemeral joint actually mobilizes the body, so skip any other.
-    if (!joint.is_ephemeral()) continue;
-    // A clone already has the joint's exact default coordinates. Converting
-    // them to a quaternion and back can change the RPY angles.
-    const auto it = default_body_poses_.find(body.index());
-    if (it != default_body_poses_.end() &&
-        std::holds_alternative<JointIndex>(it->second)) {
-      DRAKE_DEMAND(std::get<JointIndex>(it->second) == i);
-      continue;
-    }
-    const auto [quaternion, translation] =
-        GetDefaultFloatingBaseBodyPoseAsQuaternionVec3Pair(body);
-    joint.SetDefaultPosePair(quaternion, translation);
-    default_body_poses_[body.index()] = joint.index();
-  }
-
-  is_finalized_ = true;
 }
 
 template <typename T>
@@ -1222,10 +1192,25 @@ void MultibodyTree<T>::Finalize() {
   // - invoke SetTopology() on all elements to give them a chance to
   //   perform any finalize-time setup,
   // - create BodyNodes corresponding to each Mobilizer and Mobod,
-  // - set default poses for each floating base body,
-  // - populate the ModelInstance objects with their mobilizers and actuators,
-  // - set the "is_finalized" flag to true.
+  // - populate the ModelInstance objects with their mobilizers and actuators.
   FinalizeInternals();
+
+  // Transfer each floating base body's default pose to its ephemeral joint and
+  // route future default-pose access through that joint.
+  for (JointIndex i : GetJointIndices()) {
+    auto& joint = joints_.get_mutable_element(i);
+    const RigidBody<T>& body = joint.child_body();
+    if (!LinkAttorney<T>::is_floating_base_body_pre_finalize(body)) continue;
+    // A loop link can also be a user joint's child, but only the ephemeral
+    // joint actually mobilizes the body; skip any other.
+    if (!joint.is_ephemeral()) continue;
+    const auto [quaternion, translation] =
+        GetDefaultFloatingBaseBodyPoseAsQuaternionVec3Pair(body);
+    joint.SetDefaultPosePair(quaternion, translation);
+    default_body_poses_[body.index()] = joint.index();
+  }
+
+  is_finalized_ = true;
 }
 
 template <typename T>
@@ -5131,8 +5116,9 @@ std::unique_ptr<MultibodyTree<ToScalar>> MultibodyTree<T>::CloneToScalar()
   tree_clone->default_body_poses_ = this->default_body_poses_;
 
   // All other internals templated on T are created with the following call to
-  // FinalizeInternals(), which also sets the "is_finalized" flag to true.
+  // FinalizeInternals().
   tree_clone->FinalizeInternals();
+  tree_clone->is_finalized_ = true;
   return tree_clone;
 }
 
