@@ -376,6 +376,19 @@ class TestNamedView(unittest.TestCase):
         )
         self.assertEqual(MyView.get_fields(), ("$xyz_base", "iiwa::iiwa"))
 
+    def test_keyword_and_empty_field_names(self):
+        view_type = namedview("View", ["class", "", "match"])
+        self.assertEqual(view_type.get_fields(), ("class_", "_", "match"))
+        view = view_type.Zero()
+        view.class_ = 1
+        view._ = 2
+        self.assertEqual(view[:], [1, 2, 0])
+
+        raw = namedview("Raw", ["class", ""], sanitize_field_names=False)
+        self.assertEqual(raw.get_fields(), ("class", ""))
+        with self.assertRaisesRegex(AssertionError, "must be unique"):
+            namedview("View", ["class", "class_"])
+
     def test_uniqueness(self):
         with self.assertRaisesRegex(AssertionError, ".*must be unique.*"):
             namedview("MyView", ["a", "a"])
