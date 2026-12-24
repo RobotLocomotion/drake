@@ -316,6 +316,19 @@ class MobilizerImpl : public Mobilizer<T> {
   //@}
 
  private:
+  template <typename, int, int>
+  friend class MobilizerImpl;
+
+  template <typename U>
+  void CopyStateSettingsTo(Mobilizer<U>* clone) const;
+
+  void DoCopyStateSettingsTo(Mobilizer<double>* clone) const final;
+
+  void DoCopyStateSettingsTo(Mobilizer<AutoDiffXd>* clone) const final;
+
+  void DoCopyStateSettingsTo(
+      Mobilizer<symbolic::Expression>* clone) const final;
+
   int num_qs_in_state() const {
     const SpanningForest& forest = this->get_parent_tree().forest();
     return forest.num_positions();

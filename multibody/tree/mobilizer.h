@@ -785,7 +785,9 @@ class Mobilizer : public MultibodyElement<T> {
   template <typename ToScalar>
   std::unique_ptr<Mobilizer<ToScalar>> CloneToScalar(
       const MultibodyTree<ToScalar>& cloned_tree) const {
-    return DoCloneToScalar(cloned_tree);
+    auto clone = DoCloneToScalar(cloned_tree);
+    DoCopyStateSettingsTo(clone.get());
+    return clone;
   }
 
   // For MultibodyTree internal use only.
@@ -921,6 +923,13 @@ class Mobilizer : public MultibodyElement<T> {
   }
 
  private:
+  // Only MobilizerImpl knows the dimensions of the default position and
+  // random state distribution to copy to the newly constructed clone.
+  virtual void DoCopyStateSettingsTo(Mobilizer<double>* clone) const = 0;
+  virtual void DoCopyStateSettingsTo(Mobilizer<AutoDiffXd>* clone) const = 0;
+  virtual void DoCopyStateSettingsTo(
+      Mobilizer<symbolic::Expression>* clone) const = 0;
+
   // Implementation for MultibodyElement::DoSetTopology().
   void DoSetTopology() final {
     // Mobod provides topology info at construction.

@@ -55,6 +55,32 @@ void MobilizerImpl<T, nq, nv>::set_random_state(
 }
 
 template <typename T, int nq, int nv>
+template <typename U>
+void MobilizerImpl<T, nq, nv>::CopyStateSettingsTo(Mobilizer<U>* clone) const {
+  auto& impl = dynamic_cast<MobilizerImpl<U, nq, nv>&>(*clone);
+  impl.default_position_ = default_position_;
+  impl.random_state_distribution_ = random_state_distribution_;
+}
+
+template <typename T, int nq, int nv>
+void MobilizerImpl<T, nq, nv>::DoCopyStateSettingsTo(
+    Mobilizer<double>* clone) const {
+  CopyStateSettingsTo(clone);
+}
+
+template <typename T, int nq, int nv>
+void MobilizerImpl<T, nq, nv>::DoCopyStateSettingsTo(
+    Mobilizer<AutoDiffXd>* clone) const {
+  CopyStateSettingsTo(clone);
+}
+
+template <typename T, int nq, int nv>
+void MobilizerImpl<T, nq, nv>::DoCopyStateSettingsTo(
+    Mobilizer<symbolic::Expression>* clone) const {
+  CopyStateSettingsTo(clone);
+}
+
+template <typename T, int nq, int nv>
 auto MobilizerImpl<T, nq, nv>::DoPoseToPositions(
     const Eigen::Quaternion<T> orientation, const Vector3<T>& translation) const
     -> std::optional<QVector<T>> {
