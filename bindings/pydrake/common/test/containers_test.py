@@ -356,41 +356,46 @@ class TestNamedView(unittest.TestCase):
         self.assertEqual(view.a, 0)
         self.assertEqual(view.b, 0)
 
-    def test_name_sanitation(self):
-        MyView = namedview(
-            "MyView", ["$xyz_base", "iiwa::iiwa", "no spaces", "2vär"]
+    def test_name_sanitization(self):
+        fields = (
+            "$xyz_base",
+            "iiwa::iiwa",
+            "no spaces",
+            "2vär",
+            "class",
+            "",
+            "match",
         )
+        MyView = namedview("MyView", fields)
         self.assertEqual(
             MyView.get_fields(),
-            ("_xyz_base", "iiwa_iiwa", "no_spaces", "_2vär"),
+            (
+                "_xyz_base",
+                "iiwa_iiwa",
+                "no_spaces",
+                "_2vär",
+                "class_",
+                "_",
+                "match",
+            ),
         )
         view = MyView.Zero()
         view._xyz_base = 3
         view.iiwa_iiwa = 4
         view.no_spaces = 5
         view._2vär = 6
-        np.testing.assert_equal(view[:], [3, 4, 5, 6])
+        view.class_ = 7
+        view._ = 8
+        view.match = 9
+        np.testing.assert_equal(view[:], [3, 4, 5, 6, 7, 8, 9])
 
-        MyView = namedview(
-            "MyView", ["$xyz_base", "iiwa::iiwa"], sanitize_field_names=False
-        )
-        self.assertEqual(MyView.get_fields(), ("$xyz_base", "iiwa::iiwa"))
-
-    def test_keyword_and_empty_field_names(self):
-        view_type = namedview("View", ["class", "", "match"])
-        self.assertEqual(view_type.get_fields(), ("class_", "_", "match"))
-        view = view_type.Zero()
-        view.class_ = 1
-        view._ = 2
-        self.assertEqual(view[:], [1, 2, 0])
-
-        raw = namedview("Raw", ["class", ""], sanitize_field_names=False)
-        self.assertEqual(raw.get_fields(), ("class", ""))
-        with self.assertRaisesRegex(AssertionError, "must be unique"):
-            namedview("View", ["class", "class_"])
+        MyView = namedview("MyView", fields, sanitize_field_names=False)
+        self.assertEqual(MyView.get_fields(), fields)
 
     def test_uniqueness(self):
         with self.assertRaisesRegex(AssertionError, ".*must be unique.*"):
             namedview("MyView", ["a", "a"])
         with self.assertRaisesRegex(AssertionError, ".*must be unique.*"):
             namedview("MyView", ["a_a", "a__a"])
+        with self.assertRaisesRegex(AssertionError, ".*must be unique.*"):
+            namedview("MyView", ["class", "class_"])
