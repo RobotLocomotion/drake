@@ -608,6 +608,29 @@ GTEST_TEST(MeshIntersectionTest, ClipTriangleByTetrahedron) {
   //  - More general X_MN.
 }
 
+// Exercise each possible rejecting face, then reuse the same scratch buffers
+// to clip a triangle with a known nonempty intersection.
+GTEST_TEST(MeshIntersectionTest, RejectAndReuseClippingBuffers) {
+  SurfaceVolumeIntersectorTester<TriMeshBuilder<double>> tester;
+  const auto volume_M = TrivialVolumeMesh<double>();
+  const auto surface_N = TrivialSurfaceMesh<double>();
+  const auto clip = [&](const Vector3d& translation) -> const auto& {
+    return tester.ClipTriangleByTetrahedron(0, *volume_M, 0, *surface_N,
+                                            RigidTransformd(translation));
+  };
+
+  // Element 0 is bounded by x+y+z <= 1, x >= 0, y >= 0, and z >= 0.
+  // Each translation places the triangle strictly beyond just one face.
+  const Vector3d offsets[] = {{0, 0, 2}, {-2, 0, 0}, {0, -2, 0}, {0, 0, -2}};
+  const std::vector<Vector3d> expected{
+      {0, 0, 0.5}, {0.5, 0, 0.5}, {0, 0.5, 0.5}};
+  for (int i = 0; i < 4; ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_TRUE(clip(offsets[i]).empty());
+    EXPECT_TRUE(CompareConvexPolygon(expected, clip(Vector3d(0, 0, 0.5))));
+  }
+}
+
 // Tests a triangle intersect a tetrahedron into a heptagon (seven-sided
 // polygon). Strategy:
 // 1. Create a tetrahedron that intersects the X-Y plane (Z=0) into a square.
