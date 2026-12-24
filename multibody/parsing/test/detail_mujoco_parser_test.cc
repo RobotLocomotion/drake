@@ -2052,7 +2052,7 @@ TEST_F(MujocoParserTest, Motor) {
     <motor joint="hinge5" gear="3 0 0"/>
     <position name="position0" joint="hinge6"/>
     <position name="position1" joint="hinge7" ctrllimited="true" ctrlrange="-2 2"
-           forcelimited="true" forcerange="-.4 .4" kp="4" kd="1"/>
+           forcelimited="true" forcerange="-.4 .4" kp="4" kv="1"/>
     <motor joint="hinge8" class="mymotors"/>
     <position joint="hinge9" class="mypositions"/>
   </actuator>
@@ -2125,7 +2125,7 @@ TEST_F(MujocoParserTest, Motor) {
   EXPECT_EQ(motor6.joint().name(), "hinge8");
   EXPECT_EQ(motor6.effort_limit(), 1);  // from the mymotors default.
 
-  // Verify that omitting kp and kd for position tag results in the MuJoCo
+  // Verify that omitting kp and kv for position tag results in the MuJoCo
   // default controller gains.
   const JointActuator<double>& position0 =
       plant_->get_joint_actuator(actuator_index++);
