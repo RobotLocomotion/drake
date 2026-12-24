@@ -1366,6 +1366,14 @@ class MujocoParser {
         ApplyDefaultAttributes(element_name, parent_default, e);
       }
     }
+    // When this class does not mention the element at all, it still inherits
+    // whatever its parent class has for it.
+    if (!parent_default.empty() && !defaults_.contains(key)) {
+      const auto parent = defaults_.find({element_name, parent_default});
+      if (parent != defaults_.end()) {
+        defaults_.emplace(key, parent->second);
+      }
+    }
   }
 
   void ParseDefault(XMLElement* node, const std::string& parent_default = "") {
