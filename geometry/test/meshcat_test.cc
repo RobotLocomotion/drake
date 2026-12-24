@@ -937,10 +937,24 @@ GTEST_TEST(MeshcatTest, Buttons) {
   click();
   EXPECT_EQ(meshcat.GetButtonClicks("alice"), 1);
 
+  // Resetting returns the prior count and clears it back to zero.
+  click();
+  EXPECT_EQ(meshcat.ResetButtonClicks("alice"), 2);
+  EXPECT_EQ(meshcat.GetButtonClicks("alice"), 0);
+  EXPECT_EQ(meshcat.ResetButtonClicks("alice"), 0);
+
+  // Clicks after a reset are counted anew.
+  click();
+  EXPECT_EQ(meshcat.GetButtonClicks("alice"), 1);
+  EXPECT_EQ(meshcat.ResetButtonClicks("alice"), 1);
+  EXPECT_EQ(meshcat.GetButtonClicks("alice"), 0);
+
   // Removing the button then asking for clicks is an error.
   EXPECT_TRUE(meshcat.DeleteButton("alice"));
   EXPECT_EQ(meshcat.GetButtonNames().size(), 0);
   DRAKE_EXPECT_THROWS_MESSAGE(meshcat.GetButtonClicks("alice"),
+                              "Meshcat does not have any button named alice.*");
+  DRAKE_EXPECT_THROWS_MESSAGE(meshcat.ResetButtonClicks("alice"),
                               "Meshcat does not have any button named alice.*");
 
   // Strictly (the default) removing a missing button throws.

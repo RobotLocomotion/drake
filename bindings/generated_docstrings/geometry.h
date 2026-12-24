@@ -3910,9 +3910,10 @@ browser.)""";
           // Source: drake/geometry/meshcat.h
           const char* doc =
 R"""(Returns the number of times the button ``name`` has been clicked in
-the GUI, from the time that it was added to ``this``. If multiple
-browsers are open, then this number is the cumulative number of clicks
-in all browsers.
+the GUI since the most recent call to ResetButtonClicks(name) -- or if
+that method has never been called yet then the number of clicks since
+AddButton(name). If multiple browsers are open, then this number is
+the cumulative number of clicks in all browsers.
 
 Raises:
     RuntimeError if ``name`` is not a registered button.)""";
@@ -4270,6 +4271,16 @@ they modify must be sent to the visualizer separately by calling
 SetObject() (meshcat animations do not support SetObject; see
 StartRecording()).)""";
         } PublishRecording;
+        // Symbol: drake::geometry::Meshcat::ResetButtonClicks
+        struct /* ResetButtonClicks */ {
+          // Source: drake/geometry/meshcat.h
+          const char* doc =
+R"""(Returns the same value as GetButtonClicks() and then afterwards resets
+the click count back to zero.
+
+Raises:
+    RuntimeError if ``name`` is not a registered button.)""";
+        } ResetButtonClicks;
         // Symbol: drake::geometry::Meshcat::ResetRenderMode
         struct /* ResetRenderMode */ {
           // Source: drake/geometry/meshcat.h

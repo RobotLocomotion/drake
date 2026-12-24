@@ -395,6 +395,8 @@ void DefineMeshcat(py::module_ m) {
             py::arg("keycode") = "", cls_doc.AddButton.doc)
         .def("GetButtonClicks", &Class::GetButtonClicks, py::arg("name"),
             cls_doc.GetButtonClicks.doc)
+        .def("ResetButtonClicks", &Class::ResetButtonClicks, py::arg("name"),
+            cls_doc.ResetButtonClicks.doc)
         .def("GetButtonNames", &Class::GetButtonNames,
             cls_doc.GetButtonNames.doc)
         .def("DeleteButton", &Class::DeleteButton, py::arg("name"),
