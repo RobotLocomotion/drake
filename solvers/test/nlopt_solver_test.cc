@@ -1,13 +1,19 @@
 #include "drake/solvers/nlopt_solver.h"
 
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/math/autodiff.h"
 #include "drake/solvers/mathematical_program.h"
 #include "drake/solvers/test/linear_program_examples.h"
 #include "drake/solvers/test/mathematical_program_test_util.h"
@@ -80,6 +86,194 @@ GTEST_TEST(NloptSolverTest, VacuousConstraintRow) {
   const auto result = solver.Solve(prog);
   EXPECT_TRUE(result.is_success());
   EXPECT_NEAR(result.GetSolution(x)(0) + result.GetSolution(x)(1), 1.0, 1e-6);
+}
+
+// Solves `prog` from `initial_guess` with several gradient-based algorithms,
+// and checks that each one finds `x_expected`.
+void CheckGradientBasedAlgorithms(
+    const MathematicalProgram& prog,
+    const Eigen::Ref<const Eigen::VectorXd>& initial_guess,
+    const Eigen::Ref<const Eigen::VectorXd>& x_expected) {
+  // Pairs of an algorithm and its local algorithm, if it takes one.
+  for (const auto& [algorithm, local_algorithm] :
+       std::vector<std::pair<std::string, std::string>>{
+           {"LD_SLSQP", ""},
+           {"LD_AUGLAG", "LD_SLSQP"},
+           {"LD_AUGLAG_EQ", "LD_SLSQP"}}) {
+    SCOPED_TRACE(fmt::format("{} {}", algorithm, local_algorithm));
+    NloptSolver solver;
+    SolverOptions options;
+    options.SetOption(solver.id(), NloptSolver::AlgorithmName(), algorithm);
+    if (!local_algorithm.empty()) {
+      options.SetOption(solver.id(), NloptSolver::LocalOptimizerAlgorithmName(),
+                        local_algorithm);
+    }
+    MathematicalProgramResult result;
+    ASSERT_NO_THROW(result = solver.Solve(prog, initial_guess, options));
+    EXPECT_TRUE(result.is_success());
+    EXPECT_TRUE(CompareMatrices(result.get_x_val(), x_expected, 1e-3));
+  }
+}
+
+// Regression test: in a constraint that also has a row with two finite bounds,
+// a row with only an upper bound was passed to NLopt a second time, with the
+// wrong sign on its gradient. The gradient-based algorithms then failed.
+GTEST_TEST(NloptSolverTest, TwoSidedAndOneSidedRows) {
+  const double kInf = std::numeric_limits<double>::infinity();
+  // The second row says x(0) <= x(1), as an upper or as a lower bound.
+  for (const bool use_upper : {true, false}) {
+    SCOPED_TRACE(fmt::format("use_upper={}", use_upper));
+    MathematicalProgram prog;
+    auto x = prog.NewContinuousVariables<2>();
+    const Eigen::Vector2d x_target(2, 0);
+    prog.AddQuadraticErrorCost(1.0, x_target, x);
+    Eigen::Matrix2d A;
+    A << 1, 1, (use_upper ? 1 : -1), (use_upper ? -1 : 1);
+    prog.AddLinearConstraint(A, Eigen::Vector2d(-10, use_upper ? -kInf : 0),
+                             Eigen::Vector2d(10, use_upper ? 0 : kInf), x);
+    // Start from the unconstrained minimum, which violates the second row.
+    CheckGradientBasedAlgorithms(prog, x_target, Eigen::Vector2d(1, 1));
+  }
+}
+
+// Like TwoSidedAndOneSidedRows, but for a generic nonlinear constraint.
+GTEST_TEST(NloptSolverTest, TwoSidedAndOneSidedRowsNonlinear) {
+  const double kInf = std::numeric_limits<double>::infinity();
+  MathematicalProgram prog;
+  auto x = prog.NewContinuousVariables<2>();
+  const Eigen::Vector2d x_target(2, 0);
+  prog.AddQuadraticErrorCost(1.0, x_target, x);
+  // For x(0) + x(1) > -1, the second row says x(0) <= x(1).
+  const Vector2<symbolic::Expression> g(x(0) + x(1),
+                                        (x(0) - x(1)) * (x(0) + x(1) + 1));
+  prog.AddConstraint(g, Eigen::Vector2d(-10, -kInf), Eigen::Vector2d(10, 0));
+  ASSERT_EQ(prog.generic_constraints().size(), 1);
+  CheckGradientBasedAlgorithms(prog, x_target, Eigen::Vector2d(1, 1));
+}
+
+// One constraint with every kind of row: two-sided, upper-only, lower-only,
+// vacuous, and equality. Row i bounds y(i), where y = Rx and R is orthogonal.
+// So the y nearest to y_target is found by clamping y_target to the bounds.
+GTEST_TEST(NloptSolverTest, AllKindsOfRows) {
+  const double kInf = std::numeric_limits<double>::infinity();
+  using Vector5d = Eigen::Matrix<double, 5, 1>;
+  Vector5d lb, ub;
+  lb << -1, -kInf, -1, -kInf, 0.5;
+  ub << 1, 1, kInf, kInf, 0.5;
+  const Vector5d v = Vector5d(1, 2, 3, 4, 5).normalized();
+  const Eigen::Matrix<double, 5, 5> R =
+      Eigen::Matrix<double, 5, 5>::Identity() - 2 * v * v.transpose();
+  const std::vector<Vector5d> y_targets{
+      // Violates the upper bound of row 0, row 1, and row 2.
+      Vector5d(3, 3, -3, 3, 3),
+      // Violates the lower bound of row 0.
+      Vector5d(-3, -3, 3, -3, -3),
+      // Violates nothing.
+      Vector5d(0.1, -0.2, 0.3, -0.4, 0.5)};
+  for (const Vector5d& y_target : y_targets) {
+    SCOPED_TRACE(fmt::format("y_target(0)={}", y_target(0)));
+    const Vector5d y_expected = y_target.cwiseMax(lb).cwiseMin(ub);
+    const Vector5d x_target = R.transpose() * y_target;
+    MathematicalProgram prog;
+    auto x = prog.NewContinuousVariables<5>();
+    prog.AddQuadraticErrorCost(1.0, x_target, x);
+    prog.AddLinearConstraint(R, lb, ub, x);
+    CheckGradientBasedAlgorithms(prog, x_target, R.transpose() * y_expected);
+  }
+}
+
+// One evaluation of a cost or constraint.
+struct EvalRecord {
+  bool is_autodiff{};
+  Eigen::VectorXd x;
+};
+
+// The function |x - (2, 0, 0)|², which records each evaluation in `log`.
+struct RecordingCost {
+  static size_t numInputs() { return 3; }
+  static size_t numOutputs() { return 1; }
+
+  template <typename T>
+  void eval(const Eigen::Ref<const VectorX<T>>& x, VectorX<T>* y) const {
+    log->push_back({std::is_same_v<T, AutoDiffXd>, math::DiscardGradient(x)});
+    (*y)(0) = (x(0) - 2.0) * (x(0) - 2.0) + x(1) * x(1) + x(2) * x(2);
+  }
+
+  std::vector<EvalRecord>* log{};
+};
+
+// The function (x(0) + x(1), x(0) - x(1), x(2)), which records each evaluation
+// in `log`.
+struct RecordingConstraint {
+  static size_t numInputs() { return 3; }
+  static size_t numOutputs() { return 3; }
+
+  template <typename T>
+  void eval(const Eigen::Ref<const VectorX<T>>& x, VectorX<T>* y) const {
+    log->push_back({std::is_same_v<T, AutoDiffXd>, math::DiscardGradient(x)});
+    (*y)(0) = x(0) + x(1);
+    (*y)(1) = x(0) - x(1);
+    (*y)(2) = x(2);
+  }
+
+  std::vector<EvalRecord>* log{};
+};
+
+// Checks that each evaluation in `log` was needed.
+void CheckEvaluations(const std::vector<EvalRecord>& log,
+                      bool algorithm_uses_gradients) {
+  ASSERT_FALSE(log.empty());
+  int num_autodiff = 0;
+  for (int i = 0; i < std::ssize(log); ++i) {
+    num_autodiff += log[i].is_autodiff;
+    if (i > 0 && log[i].x == log[i - 1].x) {
+      // The only reason to repeat a point is to get its gradient.
+      EXPECT_FALSE(log[i - 1].is_autodiff) << fmt::format("i={}", i);
+      EXPECT_TRUE(log[i].is_autodiff) << fmt::format("i={}", i);
+    }
+  }
+  EXPECT_EQ(num_autodiff > 0, algorithm_uses_gradients);
+}
+
+// Costs and constraints are evaluated with AutoDiffXd only when NLopt asks for
+// a gradient, and are not evaluated again at a point whose results are known.
+GTEST_TEST(NloptSolverTest, AvoidsUnneededEvaluations) {
+  const double kInf = std::numeric_limits<double>::infinity();
+  for (const std::string algorithm : {"LD_SLSQP", "LD_AUGLAG", "LN_COBYLA"}) {
+    SCOPED_TRACE(algorithm);
+    std::vector<EvalRecord> cost_log;
+    std::vector<EvalRecord> constraint_log;
+    MathematicalProgram prog;
+    auto x = prog.NewContinuousVariables<3>();
+    prog.AddCost(MakeFunctionCost(RecordingCost{&cost_log}), x);
+    // This has a two-sided row, an upper-only row, and an equality row, so
+    // NloptSolver passes it to NLopt as three constraints.
+    prog.AddConstraint(
+        std::make_shared<EvaluatorConstraint<>>(
+            MakeFunctionEvaluator(RecordingConstraint{&constraint_log}),
+            Eigen::Vector3d(-10, -kInf, 1), Eigen::Vector3d(10, 0, 1)),
+        x);
+    NloptSolver solver;
+    SolverOptions options;
+    options.SetOption(solver.id(), NloptSolver::AlgorithmName(), algorithm);
+    // Only LD_AUGLAG uses this.
+    options.SetOption(solver.id(), NloptSolver::LocalOptimizerAlgorithmName(),
+                      "LD_SLSQP");
+    const MathematicalProgramResult result =
+        solver.Solve(prog, Eigen::Vector3d(2, 0, 0), options);
+    EXPECT_TRUE(result.is_success());
+    EXPECT_TRUE(
+        CompareMatrices(result.get_x_val(), Eigen::Vector3d(1, 1, 1), 1e-3));
+
+    // Ignore the last evaluation of the constraint. It may be NloptSolver's own
+    // check that the solution is feasible.
+    ASSERT_FALSE(constraint_log.empty());
+    constraint_log.pop_back();
+
+    const bool uses_gradients = algorithm != "LN_COBYLA";
+    CheckEvaluations(cost_log, uses_gradients);
+    CheckEvaluations(constraint_log, uses_gradients);
+  }
 }
 
 // Constraint x >= 1 whose gradient is NaN for 0.4 < x < 0.6.
