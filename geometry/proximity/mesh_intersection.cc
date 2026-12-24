@@ -237,6 +237,7 @@ SurfaceVolumeIntersector<MeshBuilder, TetBvType, TriBvType>::
     // Intersects the output polygon by the half space of each face of the
     // tetrahedron.
     ClipPolygonByHalfSpace(*in_M, half_space_M, out_M);
+    if (out_M->empty()) return *out_M;
     std::swap(in_M, out_M);
   }
   polygon_M = in_M;
