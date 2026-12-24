@@ -1206,6 +1206,33 @@ TEST_F(GeometryStateTest, Transmogrify) {
   ExpectSuccessfulTransmogrification(ad_tester, gs_tester_);
 }
 
+// Confirms that driven mesh data survives scalar conversion in both directions.
+TEST_F(GeometryStateTest, TransmogrifyDrivenMeshes) {
+  SetUpWithRigidAndDeformableGeometries(Assign::kIllustration);
+  const GeometryId deformable_id = deformable_geometries_.at(0);
+  const std::vector<VectorX<double>> expected =
+      geometry_state_.GetDrivenMeshConfigurationsInWorld(deformable_id,
+                                                         Role::kIllustration);
+  ASSERT_EQ(expected.size(), 1);
+
+  std::unique_ptr<GeometryState<AutoDiffXd>> ad_state =
+      GeometryStateTester<AutoDiffXd>::CopyGeometryState(geometry_state_);
+  const std::vector<VectorX<AutoDiffXd>> ad_configurations =
+      ad_state->GetDrivenMeshConfigurationsInWorld(deformable_id,
+                                                   Role::kIllustration);
+  ASSERT_EQ(ad_configurations.size(), expected.size());
+  EXPECT_TRUE(
+      CompareMatrices(ExtractDoubleOrThrow(ad_configurations[0]), expected[0]));
+
+  std::unique_ptr<GeometryState<double>> double_state =
+      GeometryStateTester<double>::CopyGeometryState(*ad_state);
+  const std::vector<VectorX<double>> double_configurations =
+      double_state->GetDrivenMeshConfigurationsInWorld(deformable_id,
+                                                       Role::kIllustration);
+  ASSERT_EQ(double_configurations.size(), expected.size());
+  EXPECT_TRUE(CompareMatrices(double_configurations[0], expected[0]));
+}
+
 // Confirms that the actions of initializing the single-source tree leave the
 // geometry state in the expected configuration.
 TEST_F(GeometryStateTest, ValidateSingleSourceTree) {
