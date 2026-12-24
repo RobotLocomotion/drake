@@ -320,6 +320,8 @@ GeometryState<T>::GeometryState(const GeometryState<U>& source)
           std::move(source.geometry_engine_->template ToScalarType<T>())),
       render_engines_(source.render_engines_),
       geometry_version_(source.geometry_version_) {
+  // Driven mesh data is independent of the scalar type.
+  kinematics_data_.driven_mesh_data = source.kinematics_data_.driven_mesh_data;
   auto convert_pose_vector = [](const std::vector<RigidTransform<U>>& s,
                                 std::vector<RigidTransform<T>>* d) {
     std::vector<RigidTransform<T>>& dest = *d;
