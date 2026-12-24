@@ -77,7 +77,10 @@
       </collision>
     </link>
 
-    <link name="box_1">
+    <!-- This box is explicitly named with a "/" in its name to test how Drake
+         handles names containing "/" in meshcat paths - it should still be
+         draggable. -->
+    <link name="box_0/box_1">
       <pose>0 0 0.05 0 0 0</pose>
       <inertial>
         <mass>1.0</mass>

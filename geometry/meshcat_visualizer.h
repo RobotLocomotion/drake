@@ -61,6 +61,14 @@ By default, %MeshcatVisualizer visualizes geometries with the illustration role
 geometries with other roles. Only one role can be specified.  See
 DrakeVisualizer which uses the same mechanisms for more details.
 
+Each geometry is placed in Meshcat at a path built from its frame's name and its
+own name, with each "::" in those names becoming a "/". Because Meshcat
+interprets every "/" as a path separator, any "/" _within_ a name is replaced
+with "⌿" (U+233F APL FUNCTIONAL SYMBOL SLASH BAR). For example, a body named
+"finger/left" appears in the scene tree as "finger⌿left". Users should avoid
+using the "⌿" character in the names of model instances, bodies, frames, or
+geometries.
+
 %MeshcatVisualizer can visualize surface velocity declared on bodies in
 multibody::MultibodyPlant. It does so by advecting visible textures based on
 the surface velocity axis and integrated surface displacement. Some things to

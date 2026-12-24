@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -17,7 +18,7 @@
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/common/value.h"
-#include "drake/geometry/meshcat_internal.h"
+#include "drake/geometry/meshcat_path_internal.h"
 #include "drake/geometry/meshcat_types_internal.h"
 #include "drake/geometry/proximity_properties.h"
 #include "drake/multibody/parsing/parser.h"
@@ -33,7 +34,7 @@ namespace {
 
 using drake::multibody::DeformableModel;
 using drake::multibody::fem::DeformableBodyConfig;
-using internal::TransformGeometryName;
+using internal::DrakeMeshcatPath;
 using multibody::AddMultibodyPlantSceneGraph;
 
 // The tests in this file require a dependency on MultibodyPlant.  One could
@@ -189,8 +190,9 @@ TEST_F(MeshcatVisualizerWithIiwaTest, Roles) {
         plant_->GetBodyByName("iiwa_link_7").index());
     for (GeometryId geom_id : inspector.GetGeometries(iiwa_link_7, role)) {
       EXPECT_TRUE(meshcat_->HasPath(
-          fmt::format("visualizer/iiwa14/iiwa_link_7/{}",
-                      TransformGeometryName(geom_id, inspector))));
+          DrakeMeshcatPath::FromMeshcatPath("visualizer/iiwa14/iiwa_link_7")
+              .AppendScopedName(inspector.GetName(geom_id))
+              .ToString()));
     }
     meshcat_->Delete();
   }
@@ -463,8 +465,10 @@ GTEST_TEST(MeshcatVisualizerTest, HydroGeometry) {
     // just the ellipse axes (very small); the hydro representation is all
     // of the tessellated faces (very large).
     const std::string data = meshcat->GetPackedObject(
-        fmt::format("/drake/{}/two_bodies/body1/{}", prefix,
-                    TransformGeometryName(sphere1, inspector)));
+        DrakeMeshcatPath::FromMeshcatPath(fmt::format("/drake/{}", prefix))
+            .AppendScopedName("two_bodies::body1")
+            .AppendScopedName(inspector.GetName(sphere1))
+            .ToString());
     if (show_hydroelastic) {
       EXPECT_GT(data.size(), 5000);
       // The BufferGeometry has explicitly declared its material to be flat
@@ -520,8 +524,10 @@ GTEST_TEST(MeshcatVisualizerTest, ConvexHull) {
   // the obj had been sent. If, however, the generated convex hull is sent, the
   // type will be BufferGeometry.
   const std::string data = meshcat->GetPackedObject(
-      fmt::format("/drake/{}/box/box/{}", params.prefix,
-                  TransformGeometryName(box_id, inspector)));
+      DrakeMeshcatPath::FromMeshcatPath(fmt::format("/drake/{}", params.prefix))
+          .AppendScopedName("box::box")
+          .AppendScopedName(inspector.GetName(box_id))
+          .ToString());
   EXPECT_THAT(data, testing::HasSubstr("BufferGeometry"));
 }
 
@@ -766,6 +772,62 @@ GTEST_TEST(MeshcatVisualizerTest, MultipleModels) {
   }
 }
 
+// Decodes the most recent transform that `meshcat` holds for `path`.
+Eigen::Matrix4d GetTransformMatrix(const Meshcat& meshcat,
+                                   std::string_view path) {
+  const std::string message = meshcat.GetPackedTransform(path);
+  EXPECT_FALSE(message.empty());
+  if (message.empty()) {
+    return Eigen::Matrix4d::Constant(std::numeric_limits<double>::quiet_NaN());
+  }
+  msgpack::object_handle oh = msgpack::unpack(message.data(), message.size());
+  const auto decoded = oh.get().as<internal::SetTransformData>();
+  return Eigen::Map<const Eigen::Matrix4d>(decoded.matrix);
+}
+
+// A "/" in a frame or geometry name is replaced by "⌿" (U+233F) in its Meshcat
+// path, so a body
+// named "a/b" is not nested under a body named "a" (#25303). Were it nested,
+// Meshcat would compose the two world poses and draw "a/b" in the wrong place.
+GTEST_TEST(MeshcatVisualizerTest, SlashInNames) {
+  auto meshcat = std::make_shared<Meshcat>();
+
+  systems::DiagramBuilder<double> builder;
+  auto [plant, scene_graph] = AddMultibodyPlantSceneGraph(&builder, 0.0);
+  const auto M =
+      multibody::SpatialInertia<double>::SolidBoxWithMass(1.0, 0.1, 0.1, 0.1);
+  const auto& a = plant.AddRigidBody("a", M);
+  const auto& b = plant.AddRigidBody("a/b", M);
+  plant.RegisterVisualGeometry(a, math::RigidTransformd(), Box(0.1, 0.1, 0.1),
+                               "box", Eigen::Vector4d(1, 0, 0, 1));
+  plant.RegisterVisualGeometry(b, math::RigidTransformd(), Box(0.1, 0.1, 0.1),
+                               "box/1", Eigen::Vector4d(1, 0, 0, 1));
+  // A is flipped upside down; B hangs below it.
+  const math::RigidTransformd X_WA(math::RotationMatrixd::MakeXRotation(M_PI),
+                                   Eigen::Vector3d(0, 0, 2));
+  const math::RigidTransformd X_AB(Eigen::Vector3d(0, 0, -0.5));
+  plant.WeldFrames(plant.world_frame(), a.body_frame(), X_WA);
+  plant.WeldFrames(a.body_frame(), b.body_frame(), X_AB);
+  plant.Finalize();
+  MeshcatVisualizer<double>::AddToBuilder(&builder, scene_graph, meshcat);
+  auto diagram = builder.Build();
+  auto context = diagram->CreateDefaultContext();
+  diagram->ForcedPublish(*context);
+
+  // Body "a/b" is a sibling of "a", not its child, and its geometry "box/1" is
+  // a single element.
+  EXPECT_TRUE(meshcat->HasPath("/drake/visualizer/a⌿b/box⌿1"));
+  EXPECT_FALSE(meshcat->HasPath("/drake/visualizer/a/b"));
+  // Each body's transform is its pose in the world.
+  const double kTol = 1e-14;
+  EXPECT_TRUE(
+      CompareMatrices(GetTransformMatrix(*meshcat, "/drake/visualizer/a"),
+                      X_WA.GetAsMatrix4(), kTol));
+  EXPECT_TRUE(
+      CompareMatrices(GetTransformMatrix(*meshcat, "/drake/visualizer/a⌿b"),
+                      (X_WA * X_AB).GetAsMatrix4(), kTol));
+}
+
 // Use geometry properties to control which geometry is shown.
 GTEST_TEST(MeshcatVisualizerTest, AcceptingProperty) {
   for (bool include_unspecified_accepting : {true, false}) {
@@ -810,8 +872,10 @@ GTEST_TEST(MeshcatVisualizerTest, AcceptingProperty) {
       auto context = diagram->CreateDefaultContext();
 
       // Publish geometry. Check whether the shape was published.
-      const std::string geom_path = fmt::format(
-          "prefix/box/box/{}", TransformGeometryName(geom_id, inspector));
+      const std::string geom_path =
+          DrakeMeshcatPath::FromMeshcatPath("prefix/box/box")
+              .AppendScopedName(inspector.GetName(geom_id))
+              .ToString();
       const bool should_show =
           (accepting == "prefix") ||
           (include_unspecified_accepting && accepting.empty());
@@ -926,10 +990,14 @@ GTEST_TEST(MeshcatVisualizerTest, SurfaceDisplacement) {
 
   // Determine the paths of our added geometries.
   const auto& inspector = scene_graph->model_inspector();
-  const std::string moving_geo_path = fmt::format(
-      "visualizer/moving/{}", TransformGeometryName(moving_geo_id, inspector));
-  const std::string static_geo_path = fmt::format(
-      "visualizer/static/{}", TransformGeometryName(static_geo_id, inspector));
+  const std::string moving_geo_path =
+      DrakeMeshcatPath::FromMeshcatPath("visualizer/moving")
+          .AppendScopedName(inspector.GetName(moving_geo_id))
+          .ToString();
+  const std::string static_geo_path =
+      DrakeMeshcatPath::FromMeshcatPath("visualizer/static")
+          .AppendScopedName(inspector.GetName(static_geo_id))
+          .ToString();
 
   // Surface axes are sent when geometry is first published. The axis is
   // expressed in frame B and must be transformed into geometry frame G.
@@ -1026,8 +1094,10 @@ GTEST_TEST(MeshcatVisualizerTest, AlphaSliderCheckResults) {
       inspector.GetGeometries(body_frame, Role::kIllustration);
   DRAKE_DEMAND(geom_ids.size() == 1);
   const GeometryId geom_id = *geom_ids.begin();
-  const std::string geom_path = fmt::format(
-      "visualizer/box/box/{}", TransformGeometryName(geom_id, inspector));
+  const std::string geom_path =
+      DrakeMeshcatPath::FromMeshcatPath("visualizer/box/box")
+          .AppendScopedName(inspector.GetName(geom_id))
+          .ToString();
 
   // Create the visualizer.
   MeshcatVisualizerParams params;
@@ -1143,8 +1213,10 @@ GTEST_TEST(MeshcatVisualizerTest, DiffuseMapIllustrationProperty) {
   auto context = diagram->CreateDefaultContext();
   diagram->ForcedPublish(*context);
 
-  const std::string geom_path = fmt::format(
-      "visualizer/box/box/{}", TransformGeometryName(geom_id, inspector));
+  const std::string geom_path =
+      DrakeMeshcatPath::FromMeshcatPath("visualizer/box/box")
+          .AppendScopedName(inspector.GetName(geom_id))
+          .ToString();
   ASSERT_TRUE(meshcat->HasPath(geom_path));
   // A mere indicator that the texture information was provided to Meshcat. See
   // the SetObjectWithDiffuseMap test in meshcat_test.cc or

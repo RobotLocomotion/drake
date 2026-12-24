@@ -72,6 +72,11 @@ is a hard-coded suffix used for all objects.  You can use the
 Delete("/foo/<object>") to delete the object only (and not the children of
 "/foo") and must use SetProperty("/foo/<object>", ...) to change object-specific
 properties.
+- Every "/" in a path is a separator; an element name cannot contain a "/".
+Drake's visualizers (e.g., MeshcatVisualizer) replace each "/" in the name of a
+model instance, body, frame, or geometry with "⌿" (U+233F APL FUNCTIONAL SYMBOL
+SLASH BAR). For example, a body named "finger/left" appears in the scene tree as
+"finger⌿left". Users should avoid using the "⌿" character in element names.
 
 The root directory contains a number of elements that are set up automatically
 in the browser.  These include "/Background", "/Lights", "/Grid", and

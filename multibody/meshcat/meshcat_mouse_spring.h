@@ -168,7 +168,12 @@ class MeshcatMouseSpring final : public systems::LeafSystem<double> {
  private:
   friend class MeshcatMouseSpringTester;
 
-  // Builds the map from each body's scoped Meshcat-path segment to its index.
+  // Builds the map from each body's Meshcat scene-tree node names to its index.
+  // This system relies on MeshcatVisualizer to map Drake objects to *unique*
+  // Meshcat paths and treats each path as if it were unique.
+  // N.B. Currently, this is not *literally* the case. There are a number of
+  // degenerate cases in which there can be name collisions. If that happens,
+  // only the first one encountered will be recognized by this system.
   void BuildPathToBodyMap(const geometry::SceneGraph<double>& scene_graph);
 
   // Returns the spring force produced by the given drag state, or an empty
@@ -190,11 +195,11 @@ class MeshcatMouseSpring final : public systems::LeafSystem<double> {
   const double stiffness_;
   const double max_displacement_;
 
-  // Maps each (non-world) body's scoped frame name as it appears in the Meshcat
-  // scene tree (e.g. "my_model/my_body", or just "my_body" for the default
-  // model instance) to that body's index. The leading "/drake/<prefix>/" and
-  // any trailing geometry path are matched separately, so this is independent
-  // of the visualizer prefix.
+  // Maps each (non-world) body's scoped frame name, as the relative Meshcat
+  // path that MeshcatVisualizer uses for it (e.g., "my_model/my_body", or just
+  // "my_body" for the default model instance), to that body's index. The
+  // leading "/drake/<prefix>" and any trailing geometry path are matched
+  // separately, so this is independent of the visualizer prefix.
   std::map<std::string, BodyIndex> path_to_body_;
 
   systems::InputPortIndex body_poses_input_port_;
@@ -204,11 +209,13 @@ class MeshcatMouseSpring final : public systems::LeafSystem<double> {
 
 namespace internal {
 
-/* Returns the index of the MultibodyPlant body whose stored Meshcat scene-tree
-path segment matches `path`, or std::nullopt if none matches. `path_to_body`
-maps each body's scoped path segment (e.g. "model/body", or just "body" for the
-default and world model instances) to its index. Exposed for testing; see the
-.cc for the exact matching rules. */
+/* Returns the index of the MultibodyPlant body whose Meshcat scene-tree node
+names appear (contiguously) in the Meshcat `path`, or std::nullopt if none
+match. `path_to_body` maps each body's relative Meshcat path (e.g.,
+"model/body", or just "body" for the default and world model instances) to its
+index. When
+more than one body matches, the one with the most node names wins. Exposed for
+testing; see the .cc for details. */
 std::optional<BodyIndex> FindBodyForPath(
     const std::map<std::string, BodyIndex>& path_to_body,
     const std::string& path);
