@@ -190,6 +190,94 @@ class TestFixInertiaFromString(unittest.TestCase):
         output = fix_inertia_from_string(input_text, "sdf")
         self.assertEqual(expected_text, output)
 
+    def test_nested_model_after_link_sdf(self):
+        # Drake adds the bodies of nested models before the bodies of the
+        # enclosing model, so here the body index order differs from the
+        # document order.
+        input_text = """\
+<sdf version="1.8">
+  <model name="outer">
+    <link name="a">
+      <inertial>
+        <mass>1.0</mass>
+      </inertial>
+      <collision name="sphere">
+        <geometry>
+          <sphere>
+            <radius>0.1</radius>
+          </sphere>
+        </geometry>
+      </collision>
+    </link>
+    <model name="inner">
+      <link name="b">
+        <inertial>
+          <mass>2.0</mass>
+        </inertial>
+        <collision name="sphere">
+          <geometry>
+            <sphere>
+              <radius>0.2</radius>
+            </sphere>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+  </model>
+</sdf>"""
+
+        expected_text = """\
+<sdf version="1.8">
+  <model name="outer">
+    <link name="a">
+      <inertial>
+        <inertia>
+          <ixx>0.004</ixx>
+          <ixy>0</ixy>
+          <ixz>0</ixz>
+          <iyy>0.004</iyy>
+          <iyz>0</iyz>
+          <izz>0.004</izz>
+        </inertia>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>1</mass>
+      </inertial>
+      <collision name="sphere">
+        <geometry>
+          <sphere>
+            <radius>0.1</radius>
+          </sphere>
+        </geometry>
+      </collision>
+    </link>
+    <model name="inner">
+      <link name="b">
+        <inertial>
+          <inertia>
+            <ixx>0.032</ixx>
+            <ixy>0</ixy>
+            <ixz>0</ixz>
+            <iyy>0.032</iyy>
+            <iyz>0</iyz>
+            <izz>0.032</izz>
+          </inertia>
+          <pose>0 0 0 0 0 0</pose>
+          <mass>2</mass>
+        </inertial>
+        <collision name="sphere">
+          <geometry>
+            <sphere>
+              <radius>0.2</radius>
+            </sphere>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+  </model>
+</sdf>"""
+        output = fix_inertia_from_string(input_text, "sdf")
+        self.assertEqual(expected_text, output)
+
     def test_sphere_urdf(self):
         input_text = """\
 <robot name="a">

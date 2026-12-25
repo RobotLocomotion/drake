@@ -564,7 +564,13 @@ class XmlInertiaMapper:
         output = b""
         input_bytes = self._input_bytes
         input_bytes_index = 0
-        for body_index, new_inertia in sorted(new_inertias_mapping.items()):
+        # Visit the edits in document order. For SDFormat, that can differ from
+        # the body index order, because Drake adds the bodies of nested models
+        # before the bodies of the enclosing model.
+        for body_index, new_inertia in sorted(
+            new_inertias_mapping.items(),
+            key=lambda item: self._mapping[item[0]].start.index,
+        ):
             inertial_facts = self._mapping[body_index]
             output += input_bytes[
                 input_bytes_index : inertial_facts.start.index
