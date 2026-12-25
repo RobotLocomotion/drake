@@ -22,6 +22,7 @@ drake_cc_package_library(
         ":sap_constraint_jacobian",
         ":sap_contact_problem",
         ":sap_coupler_constraint",
+        ":sap_delassus",
         ":sap_distance_constraint",
         ":sap_fixed_constraint",
         ":sap_friction_cone_constraint",
@@ -153,6 +154,15 @@ drake_cc_library(
         ":sap_holonomic_constraint",
         "//common:default_scalars",
         "//common:essential",
+    ],
+)
+
+drake_cc_library(
+    name = "sap_delassus",
+    hdrs = ["sap_delassus.h"],
+    deps = [
+        "//common:essential",
+        "//multibody/contact_solvers:matrix_block",
     ],
 )
 
@@ -308,6 +318,7 @@ drake_cc_library(
         ":dense_supernodal_solver",
         ":sap_constraint_bundle",
         ":sap_contact_problem",
+        ":sap_delassus",
         "//common:default_scalars",
         "//common:essential",
         "//math:linear_solve",

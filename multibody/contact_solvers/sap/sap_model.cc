@@ -9,6 +9,7 @@
 #include "drake/multibody/contact_solvers/block_sparse_supernodal_solver.h"
 #include "drake/multibody/contact_solvers/sap/contact_problem_graph.h"
 #include "drake/multibody/contact_solvers/sap/dense_supernodal_solver.h"
+#include "drake/multibody/contact_solvers/sap/sap_delassus.h"
 
 namespace drake {
 namespace multibody {
@@ -485,64 +486,31 @@ void SapModel<T>::CalcDelassusDiagonalApproximation(
   DRAKE_DEMAND(delassus_diagonal != nullptr);
   DRAKE_DEMAND(static_cast<int>(A.size()) == num_cliques());
 
-  // We compute a factorization of A once so we can re-use it multiple times
-  // below.
-  const int num_cliques = A.size();  // N.B. Participating cliques.
-  std::vector<VectorX<T>> A_diag_inv(num_cliques);
-  for (int c = 0; c < num_cliques; ++c) {
+  // Only the diagonal of each participating clique's dynamics is used.
+  std::vector<VectorX<T>> A_diag_inv(num_cliques());
+  for (int c = 0; c < num_cliques(); ++c) {
     A_diag_inv[c] = A[c].diagonal().cwiseInverse();
   }
 
-  // Scan constraints in the order specified by the graph.
-  const int num_constraints = problem().num_constraints();
-  std::vector<MatrixX<T>> W(num_constraints);
-
+  // The bundle expects the estimates in cluster order.
   const ContactProblemGraph& graph = problem().graph();
-  const PartialPermutation& cliques_permutation = graph.participating_cliques();
-
-  int i_cluster = 0;
-  for (const ContactProblemGraph::ConstraintCluster& e :
-       problem().graph().clusters()) {
-    for (int i : e.constraint_index()) {
-      const SapConstraint<T>& constraint = problem().get_constraint(i);
-      const int ni = constraint.num_constraint_equations();
-      if (W[i_cluster].size() == 0) {
-        // Resize and initialize to zero on the first time it gets accessed.
-        W[i_cluster].resize(ni, ni);
-        W[i_cluster].setZero();
+  const PartialPermutation& permutation = graph.participating_cliques();
+  delassus_diagonal->resize(num_constraint_equations());
+  SapDelassusBlock<T> block;
+  int start = 0;
+  for (const auto& cluster : graph.clusters()) {
+    for (int i : cluster.constraint_index()) {
+      const auto& J = problem().get_constraint(i).jacobian();
+      block.Reset(J.rows());
+      for (int j = 0; j < J.num_cliques(); ++j) {
+        const int c = permutation.permuted_index(J.clique(j));
+        block.AddClique(J.clique_jacobian(j), A_diag_inv[c]);
       }
-
-      // Clique 0 is always present. Add its contribution.
-      {
-        const int c =
-            cliques_permutation.permuted_index(constraint.first_clique());
-        const MatrixBlock<T>& Jic = constraint.first_clique_jacobian();
-        Jic.MultiplyWithScaledTransposeAndAddTo(A_diag_inv[c], &W[i_cluster]);
-      }
-
-      // Adds clique 1 contribution, if present.
-      if (constraint.num_cliques() == 2) {
-        const int c =
-            cliques_permutation.permuted_index(constraint.second_clique());
-        const MatrixBlock<T>& Jic = constraint.second_clique_jacobian();
-        Jic.MultiplyWithScaledTransposeAndAddTo(A_diag_inv[c], &W[i_cluster]);
-      }
-      ++i_cluster;
+      delassus_diagonal->segment(start, J.rows()).setConstant(block.CalcRms());
+      start += J.rows();
     }
   }
-
-  // Compute Delassus_diagonal as the rms norm of the diagonal block for the
-  // i-th constraint.
-  delassus_diagonal->resize(num_constraint_equations());
-  int constraint_start = 0;
-  for (int i = 0; i < num_constraints; ++i) {
-    const int ni = W[i].rows();
-    // TODO(amcastro-tri): consider using the scalar diagonal value W[i](e, e)
-    // or something like max(W[i](e, e), W_rms).
-    delassus_diagonal->segment(constraint_start, ni)
-        .setConstant(W[i].norm() / ni);
-    constraint_start += ni;
-  }
+  DRAKE_DEMAND(start == num_constraint_equations());
 }
 
 }  // namespace internal
