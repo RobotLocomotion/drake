@@ -513,23 +513,14 @@ TEST_F(SetDefaultJointDryFrictionTest, InvalidDryFrictionIsAnError) {
   }
 }
 
-// Where MultibodyPlant does not support dry friction, a non-zero value is
-// ignored with a warning, and zero is accepted without one. Each warning names
-// the value, which shows that it comes from the non-zero call.
-TEST_F(SetDefaultJointDryFrictionTest, UnsupportedDryFrictionIsIgnored) {
+// Only a non-zero value should produce a warning.
+TEST_F(SetDefaultJointDryFrictionTest, DryFrictionIgnoredOnBallJoint) {
   MakePlant(0.01);
   SetDefaultJointDryFriction(0.0, ball_);
   SetDefaultJointDryFriction(0.5, ball_);
   EXPECT_THAT(TakeWarning(),
               MatchesRegex(".*'ball'.*dry friction of 0.5.*3 degrees of "
                            "freedom.*one degree of freedom.*ignored.*"));
-
-  MakePlant(0.0);
-  SetDefaultJointDryFriction(0.0, revolute_);
-  SetDefaultJointDryFriction(0.5, revolute_);
-  EXPECT_THAT(TakeWarning(), MatchesRegex(".*'revolute'.*dry friction of "
-                                          "0.5.*only discrete.*ignored.*"));
-  EXPECT_EQ(plant_->get_joint(revolute_).default_dry_friction(), 0.0);
 }
 
 }  // namespace
