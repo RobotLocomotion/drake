@@ -165,6 +165,22 @@ The recording is made from a separate copy of the scene, so the timed scene
 has no visualizer in it, and the timings are unaffected. The smoke test
 exercises this option; its file lands in the test's undeclared outputs.
 
+# hydroelastic_patch
+
+Measures one discrete plant update for a free rigid strip sliding and spinning
+with 1 mm of penetration into a compliant half-space. The argument is the
+number of triangles in the strip, from 2 to 256. Each iteration starts from
+the same pose and velocity. It recomputes contact geometry, assembles and
+solves the SAP problem, and records sampled outputs. The smoke test checks
+that a single surface covers the entire 10 cm by 4 cm strip. The `polygons`
+counter reports its face count from the sampled contact results.
+
+Run the same approximation (`Lagged`, `Similar`, or `Sap`) across revisions
+to compare costs at a fixed resolution.
+
+    $ bazel run -c opt //multibody/benchmarking:hydroelastic_patch -- \
+        --benchmark_repetitions=5
+
 # iiwa_relaxed_pos_ik
 
 A benchmark for InverseKinematics.

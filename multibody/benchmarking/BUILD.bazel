@@ -119,6 +119,32 @@ drake_py_experiment_binary(
 )
 
 drake_cc_googlebench_binary(
+    name = "hydroelastic_patch",
+    srcs = ["hydroelastic_patch.cc"],
+    deps = [
+        "//common:essential",
+        "//common:memory_file",
+        "//geometry:in_memory_mesh",
+        "//geometry:proximity_properties",
+        "//geometry:scene_graph",
+        "//geometry:shape_specification",
+        "//math:geometric_transform",
+        "//multibody/math:spatial_algebra",
+        "//multibody/plant",
+        "//multibody/tree:spatial_inertia",
+        "//systems/framework:diagram",
+        "//systems/framework:diagram_builder",
+        "@eigen",
+    ],
+    add_test_rule = True,
+)
+
+drake_py_experiment_binary(
+    name = "hydroelastic_patch_experiment",
+    googlebench_binary = ":hydroelastic_patch",
+)
+
+drake_cc_googlebench_binary(
     name = "iiwa_relaxed_pos_ik",
     srcs = ["iiwa_relaxed_pos_ik.cc"],
     data = [
