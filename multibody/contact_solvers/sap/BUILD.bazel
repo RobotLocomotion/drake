@@ -27,6 +27,7 @@ drake_cc_package_library(
         ":sap_friction_cone_constraint",
         ":sap_holonomic_constraint",
         ":sap_hunt_crossley_constraint",
+        ":sap_hunt_crossley_patch_constraint",
         ":sap_joint_friction_constraint",
         ":sap_limit_constraint",
         ":sap_model",
@@ -217,6 +218,21 @@ drake_cc_library(
         "//common:essential",
         "//common:extract_double",
         "//multibody/contact_solvers:contact_configuration",
+    ],
+)
+
+drake_cc_library(
+    name = "sap_hunt_crossley_patch_constraint",
+    srcs = ["sap_hunt_crossley_patch_constraint.cc"],
+    hdrs = ["sap_hunt_crossley_patch_constraint.h"],
+    deps = [
+        ":sap_constraint",
+        ":sap_constraint_jacobian",
+        ":sap_hunt_crossley_constraint",
+        "//common:default_scalars",
+        "//common:essential",
+        "//common:extract_double",
+        "//math:vector3_util",
     ],
 )
 
@@ -464,6 +480,25 @@ drake_cc_googletest(
         "//common/test_utilities:eigen_matrix_compare",
         "//math:gradient",
         "//solvers:constraint",
+    ],
+)
+
+drake_cc_googletest(
+    name = "sap_hunt_crossley_patch_constraint_test",
+    deps = [
+        ":expect_equal",
+        ":sap_contact_problem",
+        ":sap_hunt_crossley_constraint",
+        ":sap_hunt_crossley_patch_constraint",
+        ":sap_solver",
+        ":sap_solver_results",
+        ":validate_constraint_gradients",
+        "//common:autodiff",
+        "//common:pointer_cast",
+        "//common/test_utilities:eigen_matrix_compare",
+        "//math:geometric_transform",
+        "//math:gradient",
+        "//multibody/math:spatial_algebra",
     ],
 )
 
