@@ -504,6 +504,39 @@ TEST_F(IcfBuilderSplitTreeTest, JacobianIsCliqueSlice) {
   EXPECT_TRUE(tested_nonzero_start);
 }
 
+// A fused link shares its parent's Jacobian at the mobilized body origin,
+// but its own origin has an additional translational velocity.
+GTEST_TEST(IcfBuilder, FusedLinkJacobian) {
+  MultibodyPlant<double> plant(0.0);
+  plant.SetFuseWeldedLinks(true);
+  const auto M = SpatialInertia<double>::MakeUnitary();
+  // Put the fused pair in the second tree to exercise tree-local indexing.
+  const auto& other = plant.AddRigidBody("other", M);
+  plant.AddJoint<RevoluteJoint>("first", plant.world_body(), {}, other, {},
+                                Vector3d::UnitX());
+  const auto& arm = plant.AddRigidBody("arm", M);
+  const auto& joint = plant.AddJoint<RevoluteJoint>(
+      "second", plant.world_body(), {}, arm, {}, Vector3d::UnitZ());
+  const auto& tip = plant.AddRigidBody("tip", M);
+  plant.WeldFrames(arm.body_frame(), tip.body_frame(),
+                   RigidTransformd(Vector3d::UnitX()));
+  plant.Finalize();
+  ASSERT_EQ(arm.mobod_index(), tip.mobod_index());
+
+  auto context = plant.CreateDefaultContext();
+  joint.set_angle(context.get(), 0.7);
+  IcfBuilder<double> builder(&plant);
+  IcfModel<double> model;
+  builder.UpdateModel(*context, 0.01, nullptr, nullptr, &model);
+
+  Matrix6X<double> J(6, plant.num_velocities());
+  plant.CalcJacobianSpatialVelocity(
+      *context, JacobianWrtVariable::kV, tip.body_frame(), Vector3d::Zero(),
+      plant.world_frame(), plant.world_frame(), &J);
+  EXPECT_TRUE(CompareMatrices(model.J_WB(tip.index()),
+                              J.col(joint.velocity_start()), 1e-14));
+}
+
 // A joint locked inside a split tree is recorded by its clique-local index, not
 // its global velocity index, and ReduceInto() slices the Jacobians accordingly.
 TEST_F(IcfBuilderSplitTreeTest, LockedJointInSplitTree) {
