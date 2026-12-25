@@ -215,6 +215,7 @@ drake_cc_library(
         ":sap_constraint_jacobian",
         "//common:default_scalars",
         "//common:essential",
+        "//common:extract_double",
         "//multibody/contact_solvers:contact_configuration",
     ],
 )

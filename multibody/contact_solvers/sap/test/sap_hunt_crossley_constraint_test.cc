@@ -156,8 +156,9 @@ GTEST_TEST(SapHuntCrossleyConstraint, SapRegularization) {
   using std::max;
 
   const int clique = 12;
-  const ContactConfiguration<double> configuration =
-      MakeArbitraryConfiguration();
+  auto configuration = MakeArbitraryConfiguration();
+  // The prescribed normal velocity also contributes to the lagged impulse.
+  configuration.v_b.z() = -0.25;
   SapConstraintJacobian<double> J(clique, J32);
   SapHuntCrossleyConstraint<double>::Parameters parameters =
       MakeArbitraryParameters();
@@ -201,7 +202,7 @@ GTEST_TEST(SapHuntCrossleyConstraint, SapRegularization) {
     const double d = parameters.dissipation;
     const double mu = parameters.friction;
     const double fe0 = configuration.fe;
-    const double xdot0 = -configuration.vn;
+    const double xdot0 = -(configuration.vn + configuration.v_b.z());
     // Expected values according to the H&C model, at the previous time step.
     const double f0_expected = fe0 * max(0.0, 1.0 + d * xdot0);  // Force.
     const double n0_expected = f0_expected * time_step;          // Impulse.
@@ -209,9 +210,9 @@ GTEST_TEST(SapHuntCrossleyConstraint, SapRegularization) {
     const double sap_stiction_tolerance = mu * Rt * n0_expected;
     const SapHuntCrossleyConstraintData<double>::InvariantData invariant_data =
         calc_invariant_data(parameters);
-    // For large values of sigma, the stiction tolerances matches that of SAP.
-    EXPECT_EQ(invariant_data.n0, n0_expected);
-    EXPECT_EQ(invariant_data.epsilon_soft, sap_stiction_tolerance);
+    // For large sigma, SAP determines the stiction tolerance.
+    EXPECT_DOUBLE_EQ(invariant_data.n0, n0_expected);
+    EXPECT_DOUBLE_EQ(invariant_data.epsilon_soft, sap_stiction_tolerance);
   }
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <memory>
 
 #include "drake/common/drake_copyable.h"
@@ -13,13 +14,12 @@ namespace multibody {
 namespace contact_solvers {
 namespace internal {
 
-/* Constraint data created by SapHuntCrossleyConstraint::MakeData().
- See SapHuntCrossleyConstraint for details. */
+/* Data for a single evaluation point of SapHuntCrossleyLaw. */
 template <typename T>
 struct SapHuntCrossleyConstraintData {
   // Unlike the rest of the data stored in this struct, this data is not a
   // function of the constraint velocity vc. Thus it remains invariant after
-  // MakeData().
+  // Initialize().
   struct InvariantData {
     T dt;            // Time step.
     T n0;            // Normal impulse evaluated at previous time step.
@@ -37,7 +37,7 @@ struct SapHuntCrossleyConstraintData {
   T Nz{};             // Antiderivative of n(z) at z, N(z).
 };
 
-/* Model approximations implemented by SapHuntCrossleyConstraint. */
+/* Model approximations implemented by SapHuntCrossleyLaw. */
 enum class SapHuntCrossleyApproximation {
   kSimilar = 0,
   kLagged = 1,
@@ -48,7 +48,7 @@ enum class SapHuntCrossleyApproximation {
  "Lagged". Refer to [Castro et al., 2023] for further details.
 
  Normal Compliance:
-   Given a penetration x and its rate of change ẋ, this constraint implements a
+   Given a penetration x and its rate of change ẋ, this law implements a
    model of linear compliance with Hunt & Crossley dissipation according to:
      γₙ/δt = k⋅x₊⋅(1+d⋅ẋ)₊
    where δt is the time step used in the formulation, k the contact stiffness
@@ -60,37 +60,32 @@ enum class SapHuntCrossleyApproximation {
    Note:
      For hydroelastic contact the effective penetration is defined from the
    previous time step elastic force fₑ₀ as x₀ = fₑ₀/k. Since this definition is
-   not well behaved for stiffness k close to zero, this constraint implements
+   not well behaved for stiffness k close to zero, this law implements
    instead:
     γₙ/δt = (fₑ₀ + δt⋅k⋅ẋ)₊⋅(1+d⋅ẋ)₊
    which is well defined even at k = 0.
 
  Regularized Friction:
-   Friction is regularized according to:
-     γₜ = −μ⋅γₙ⋅t̂ₛ
-   where μ is the coefficient of friction and t̂ₛ is a "soft" approximation of t̂
-   according to t̂ₛ = vₜ/(‖vₜ‖ₛ + εₛ), with ‖vₜ‖ₛ the "soft norm" of the
-   tangential velocity vector defined as:
+   The tangential impulse is γₜ = −μ⋅γ_f⋅t̂ₛ, where μ is the coefficient of
+   friction. Similar uses the current normal impulse γ_f = γₙ, while Lagged
+   uses the previous step's normal impulse estimate γ_f = n₀. The regularized
+   direction t̂ₛ = vₜ/(‖vₜ‖ₛ + εₛ) uses the soft norm
      ‖vₜ‖ₛ = sqrt(‖vₜ‖² + εₛ²) - εₛ
-   with εₛ a regularization parameter.
+   with regularization parameter εₛ.
 
-   For vₜ ≠ 0 This model can also be written as:
-     γₜ = −μ⋅f(‖vₜ‖/εₛ)⋅γₙ⋅t̂
-   with the regularizer function f(s) = s/sqrt(1+s²). Therefore the model
-   obeys the principle of maximum dissipation (friction opposes slip) and
-   satisfies Coulomb's law ‖γₜ‖ ≤ μ⋅γₙ.
+   For vₜ ≠ 0 this is equivalent to γₜ = −μ⋅f(‖vₜ‖/εₛ)⋅γ_f⋅t̂, where
+   f(s) = s/sqrt(1+s²). Thus friction opposes slip and ‖γₜ‖ ≤ μ⋅γ_f.
 
  Convexity:
    In general, the impulse vector γ = [γₜ, γₙ] does not lead to a convex
-   formulation of contact. This constraint implements two different
+   formulation of contact. This law implements two different
    approximations: "Lagged" and "Similar". Refer to [Castro et al., 2023] for
    further details.
 
- The contact velocity vc = [vₜ, vₙ] ∈ ℝ³ is defined by its Jacobian J:
-   vc = J⋅v
- where v is the vector of generalized velocities for the cliques involved in
- the constraint. The contact frame is defined such that vₙ is positive for
- breaking contact. Therefore, ẋ = -vₙ.
+ The contact velocity vc = [vₜ, vₙ] ∈ ℝ³ is expressed in the contact
+ frame C. Positive vₙ corresponds to separation, so ẋ = -vₙ. The point
+ constraint evaluates this law once. A patch constraint evaluates one law
+ per quadrature point, each with its own contact frame and velocity bias.
 
  [Castro et al., 2023] Castro A., Han X., and Masterjohn J., 2023. A Theory of
    Irrotational Contact Fields. Available online at
@@ -101,19 +96,13 @@ enum class SapHuntCrossleyApproximation {
 
  @tparam_nonsymbolic_scalar */
 template <typename T>
-class SapHuntCrossleyConstraint final : public SapConstraint<T> {
+class SapHuntCrossleyLaw {
  public:
-  /* We do not allow copy, move, or assignment generally to avoid slicing.
-    Protected copy construction is enabled for sub-classes to use in their
-    implementation of DoClone(). */
-  //@{
-  SapHuntCrossleyConstraint& operator=(const SapHuntCrossleyConstraint&) =
-      delete;
-  SapHuntCrossleyConstraint(SapHuntCrossleyConstraint&&) = delete;
-  SapHuntCrossleyConstraint& operator=(SapHuntCrossleyConstraint&&) = delete;
-  //@}
+  DRAKE_DEFAULT_COPY_AND_MOVE_AND_ASSIGN(SapHuntCrossleyLaw);
 
-  /* Numerical parameters that define the constraint. Refer to this class's
+  using Data = SapHuntCrossleyConstraintData<T>;
+
+  /* Numerical parameters that define the point law. Refer to this class's
    documentation for details. */
   struct Parameters {
     bool operator==(const Parameters& other) const = default;
@@ -143,6 +132,82 @@ class SapHuntCrossleyConstraint final : public SapConstraint<T> {
     double sigma{1.0e-3};
   };
 
+  SapHuntCrossleyLaw(ContactConfiguration<T> configuration,
+                     Parameters parameters);
+
+  const Parameters& parameters() const { return parameters_; }
+  const ContactConfiguration<T>& configuration() const {
+    return configuration_;
+  }
+
+  // Sets the velocity-independent part of data for the given time step and
+  // three diagonal entries of the approximate Delassus operator at this point.
+  // @pre data is not nullptr.
+  void Initialize(const T& time_step,
+                  const Eigen::Ref<const Vector3<T>>& delassus_estimation,
+                  Data* data) const;
+
+  // Updates the velocity-dependent part of previously initialized data.
+  // vc excludes the surface velocity bias, which is added here.
+  // @pre data is not nullptr.
+  void CalcData(const Eigen::Ref<const Vector3<T>>& vc, Data* data) const;
+
+  // Evaluate the cost, its negative gradient, and its Hessian using the
+  // quantities cached by CalcData().
+  T CalcCost(const Data& data) const;
+  Vector3<T> CalcImpulse(const Data& data) const;
+  Matrix3<T> CalcCostHessian(const Data& data) const;
+
+  // Returns a copy, discarding derivatives if T is AutoDiffXd.
+  SapHuntCrossleyLaw<double> ToDouble() const;
+
+ private:
+  /* Helper to compute the soft norm of vector x, defined as:
+       ‖x‖ₛ = sqrt(‖x‖² + ε²) - ε. */
+  static T SoftNorm(const Vector2<T>& x, const T& eps) {
+    using std::sqrt;
+    const T x2 = x.squaredNorm();
+    const T soft_norm = sqrt(x2 + eps * eps) - eps;
+    return soft_norm;
+  }
+
+  // Computes antiderivative N(vₙ; fₑ₀) such that n(vₙ; fe0) = N'(vₙ; fₑ₀).
+  // @param dt The fixed time step size.
+  // @param vn Normal component of the contact velocity.
+  T CalcDiscreteHuntCrossleyAntiderivative(const T& dt, const T& vn) const;
+
+  // Computes discrete impulse function n(vₙ; fₑ₀) = N'(vₙ; fₑ₀).
+  // @param dt The fixed time step size.
+  // @param vn Normal component of the contact velocity.
+  T CalcDiscreteHuntCrossleyImpulse(const T& dt, const T& vn) const;
+
+  // Computes derivative n'(vₙ; fₑ₀) of the discrete impulse function.
+  // @param dt The fixed time step size.
+  // @param vn Normal component of the contact velocity.
+  T CalcDiscreteHuntCrossleyImpulseGradient(const T& dt, const T& vn) const;
+
+  Parameters parameters_;
+  ContactConfiguration<T> configuration_;
+};
+
+/* A three-equation contact constraint using SapHuntCrossleyLaw. The
+ relative velocity in the contact frame is vc = J⋅v + v_b, where v_b
+ is the prescribed surface velocity bias.
+
+ @tparam_nonsymbolic_scalar */
+template <typename T>
+class SapHuntCrossleyConstraint final : public SapConstraint<T> {
+ public:
+  /* Only DoClone() can copy this constraint. */
+  //@{
+  SapHuntCrossleyConstraint& operator=(const SapHuntCrossleyConstraint&) =
+      delete;
+  SapHuntCrossleyConstraint(SapHuntCrossleyConstraint&&) = delete;
+  SapHuntCrossleyConstraint& operator=(SapHuntCrossleyConstraint&&) = delete;
+  //@}
+
+  using Parameters = typename SapHuntCrossleyLaw<T>::Parameters;
+
   /* Constructor for a H&C contact constraint between two objects A and B. The
    contact occurs at a point C, with normal n̂ (defined to point out of A into
    B), and contact frame C.
@@ -150,7 +215,7 @@ class SapHuntCrossleyConstraint final : public SapConstraint<T> {
    @param[in] configuration Specifies the kinematical configuration of the
    contact, including position of the contact point C relative to object A and
    B, signed distance, and contact frame orientation. Objects A and B are
-   assigned indexes 0 and 1, respectively. See SapContraint::object().
+   assigned indexes 0 and 1, respectively. See SapConstraint::object().
    @param[in] J The contact Jacobian that defines the relative velocity at point
    C as v_AcBc_C = J⋅v, with v the generalized velocities of the contact
    problem.
@@ -160,9 +225,9 @@ class SapHuntCrossleyConstraint final : public SapConstraint<T> {
   SapHuntCrossleyConstraint(ContactConfiguration<T> configuration,
                             SapConstraintJacobian<T> J, Parameters parameters);
 
-  const Parameters& parameters() const { return parameters_; }
+  const Parameters& parameters() const { return law_.parameters(); }
   const ContactConfiguration<T>& configuration() const {
-    return configuration_;
+    return law_.configuration();
   }
 
  private:
@@ -170,14 +235,7 @@ class SapHuntCrossleyConstraint final : public SapConstraint<T> {
     DoClone(). */
   SapHuntCrossleyConstraint(const SapHuntCrossleyConstraint&) = default;
 
-  /* Helper to compute the soft norm of vector x, defined as:
-       ‖x‖ₛ = sqrt(‖x‖² + ε²) - ε. */
-  static T SoftNorm(const Eigen::Ref<const VectorX<T>>& x, const T& eps) {
-    using std::sqrt;
-    const T x2 = x.squaredNorm();
-    const T soft_norm = sqrt(x2 + eps * eps) - eps;
-    return soft_norm;
-  }
+  using Data = SapHuntCrossleyConstraintData<T>;
 
   // Implementations of SapConstraint NVIs.
   std::unique_ptr<AbstractValue> DoMakeData(
@@ -214,25 +272,9 @@ class SapHuntCrossleyConstraint final : public SapConstraint<T> {
                                    const Eigen::Ref<const VectorX<T>>& gamma,
                                    SpatialForce<T>* F) const final;
 
-  // Computes antiderivative N(vₙ; fₑ₀) such that n(vₙ; fe0) = N'(vₙ; fₑ₀).
-  // @param dt The fixed time step size.
-  // @param vn Normal component of the contact velocity.
-  T CalcDiscreteHuntCrossleyAntiderivative(const T& dt, const T& vn) const;
+  VectorX<T> DoGetBiasVelocity() const final { return configuration().v_b; }
 
-  // Computes discrete impulse function n(vₙ; fₑ₀) = N'(vₙ; fₑ₀).
-  // @param dt The fixed time step size.
-  // @param vn Normal component of the contact velocity.
-  T CalcDiscreteHuntCrossleyImpulse(const T& dt, const T& vn) const;
-
-  // Computes derivative n'(vₙ; fₑ₀) of the discrete impulse function.
-  // @param dt The fixed time step size.
-  // @param vn Normal component of the contact velocity.
-  T CalcDiscreteHuntCrossleyImpulseGradient(const T& dt, const T& vn) const;
-
-  VectorX<T> DoGetBiasVelocity() const final { return configuration_.v_b; }
-
-  Parameters parameters_;
-  ContactConfiguration<T> configuration_;
+  SapHuntCrossleyLaw<T> law_;
 };
 
 }  // namespace internal

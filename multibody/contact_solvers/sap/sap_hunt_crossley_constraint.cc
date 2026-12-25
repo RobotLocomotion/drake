@@ -5,6 +5,7 @@
 
 #include "drake/common/default_scalars.h"
 #include "drake/common/eigen_types.h"
+#include "drake/common/extract_double.h"
 
 namespace drake {
 namespace multibody {
@@ -12,69 +13,47 @@ namespace contact_solvers {
 namespace internal {
 
 template <typename T>
-SapHuntCrossleyConstraint<T>::SapHuntCrossleyConstraint(
-    ContactConfiguration<T> configuration, SapConstraintJacobian<T> J,
-    Parameters parameters)
-    : SapConstraint<T>(std::move(J),
-                       {configuration.objectA, configuration.objectB}),
-      parameters_(std::move(parameters)),
+SapHuntCrossleyLaw<T>::SapHuntCrossleyLaw(ContactConfiguration<T> configuration,
+                                          Parameters parameters)
+    : parameters_(std::move(parameters)),
       configuration_(std::move(configuration)) {
   DRAKE_DEMAND(parameters_.friction >= 0.0);
   DRAKE_DEMAND(parameters_.stiffness >= 0.0);
   DRAKE_DEMAND(parameters_.dissipation >= 0.0);
   DRAKE_DEMAND(parameters_.sigma >= 0.0);
   DRAKE_DEMAND(parameters_.stiction_tolerance > 0.0);
-  DRAKE_DEMAND(this->jacobian().rows() == 3);
 }
 
 template <typename T>
-std::unique_ptr<AbstractValue> SapHuntCrossleyConstraint<T>::DoMakeData(
-    const T& time_step,
-    const Eigen::Ref<const VectorX<T>>& delassus_estimation) const {
+void SapHuntCrossleyLaw<T>::Initialize(
+    const T& time_step, const Eigen::Ref<const Vector3<T>>& delassus_estimation,
+    Data* data) const {
+  DRAKE_ASSERT(data != nullptr);
   using std::max;
-
-  // Prepare our return value storage in a way that avoids extra copies.
-  Value<SapHuntCrossleyConstraintData<T>>* downcast_result{};
-  std::unique_ptr<AbstractValue> result(
-      downcast_result = new Value<SapHuntCrossleyConstraintData<T>>());
-  SapHuntCrossleyConstraintData<T>& data = downcast_result->get_mutable_value();
-
   const T& mu = parameters_.friction;
   const T& d = parameters_.dissipation;
   const double stiction_tolerance = parameters_.stiction_tolerance;
 
-  // Similar to SAP's sigma parameter.
-  const double sigma = parameters_.sigma;
-
-  // Estimate a w_rms guaranteed to be larger than zero.
-  const T w_rms = delassus_estimation.norm() / sqrt(3.0);
-
-  // Compute tangent and normal scaling from Delassus estimation, bounded with
-  // w_rms to avoid zero values.
+  // Bound the tangential estimate from below by the RMS of all three entries.
+  const T w_rms = delassus_estimation.norm() / std::sqrt(3.0);
   const T wt =
       max(0.5 * (delassus_estimation(0) + delassus_estimation(1)), w_rms);
-  const T Rt = sigma * wt;  // SAP's regularization.
+  const T Rt = parameters_.sigma * wt;  // SAP's regularization.
 
-  typename SapHuntCrossleyConstraintData<T>::InvariantData& p =
-      data.invariant_data;
+  auto& p = data->invariant_data;
   p.dt = time_step;
   const T& fe0 = configuration_.fe;
-  // Generally, we expect the velocity bias to be zero in the contact normal
-  // direction. However, we conservatively add the z-component into the normal
-  // velocity measure to future-proof the code against any change that
-  // were to introduce non-tangential bias.
-  const T& vn0 = configuration_.vn + this->GetBiasVelocity().z();
+  // Include the normal component even though most biases are tangential.
+  const T vn0 = configuration_.vn + configuration_.v_b.z();
   const T damping = max(0.0, 1.0 - d * vn0);
   const T ne0 = max(0.0, time_step * fe0);
   p.n0 = ne0 * damping;
   const T sap_stiction_tolerance = mu * Rt * p.n0;
   p.epsilon_soft = max(stiction_tolerance, sap_stiction_tolerance);
-
-  return result;
 }
 
 template <typename T>
-T SapHuntCrossleyConstraint<T>::CalcDiscreteHuntCrossleyAntiderivative(
+T SapHuntCrossleyLaw<T>::CalcDiscreteHuntCrossleyAntiderivative(
     const T& dt, const T& vn) const {
   using std::min;
 
@@ -122,8 +101,8 @@ T SapHuntCrossleyConstraint<T>::CalcDiscreteHuntCrossleyAntiderivative(
 }
 
 template <typename T>
-T SapHuntCrossleyConstraint<T>::CalcDiscreteHuntCrossleyImpulse(
-    const T& dt, const T& vn) const {
+T SapHuntCrossleyLaw<T>::CalcDiscreteHuntCrossleyImpulse(const T& dt,
+                                                         const T& vn) const {
   // Parameters:
   const T& k = parameters_.stiffness;
   const T& d = parameters_.dissipation;
@@ -141,7 +120,7 @@ T SapHuntCrossleyConstraint<T>::CalcDiscreteHuntCrossleyImpulse(
 }
 
 template <typename T>
-T SapHuntCrossleyConstraint<T>::CalcDiscreteHuntCrossleyImpulseGradient(
+T SapHuntCrossleyLaw<T>::CalcDiscreteHuntCrossleyImpulseGradient(
     const T& dt, const T& vn) const {
   // Parameters:
   const T& k = parameters_.stiffness;
@@ -163,11 +142,10 @@ T SapHuntCrossleyConstraint<T>::CalcDiscreteHuntCrossleyImpulseGradient(
 }
 
 template <typename T>
-void SapHuntCrossleyConstraint<T>::DoCalcData(
-    const Eigen::Ref<const VectorX<T>>& vc,
-    AbstractValue* abstract_data) const {
-  auto& data =
-      abstract_data->get_mutable_value<SapHuntCrossleyConstraintData<T>>();
+void SapHuntCrossleyLaw<T>::CalcData(const Eigen::Ref<const Vector3<T>>& vc,
+                                     Data* data_out) const {
+  DRAKE_ASSERT(data_out != nullptr);
+  Data& data = *data_out;
 
   // Parameters:
   const T& mu = parameters_.friction;
@@ -175,7 +153,7 @@ void SapHuntCrossleyConstraint<T>::DoCalcData(
   const T& epsilon_soft = data.invariant_data.epsilon_soft;
 
   // Computations dependent on vc.
-  data.vc = vc + this->GetBiasVelocity();
+  data.vc = vc + configuration_.v_b;
   data.vn = data.vc.z();
   data.vt = data.vc.template head<2>();
   data.vt_soft = SoftNorm(data.vt, epsilon_soft);
@@ -194,10 +172,7 @@ void SapHuntCrossleyConstraint<T>::DoCalcData(
 }
 
 template <typename T>
-T SapHuntCrossleyConstraint<T>::DoCalcCost(
-    const AbstractValue& abstract_data) const {
-  const auto& data =
-      abstract_data.get_value<SapHuntCrossleyConstraintData<T>>();
+T SapHuntCrossleyLaw<T>::CalcCost(const Data& data) const {
   switch (parameters_.model) {
     case SapHuntCrossleyApproximation::kSimilar:
       return -data.Nz;
@@ -212,10 +187,7 @@ T SapHuntCrossleyConstraint<T>::DoCalcCost(
 }
 
 template <typename T>
-void SapHuntCrossleyConstraint<T>::DoCalcImpulse(
-    const AbstractValue& abstract_data, EigenPtr<VectorX<T>> gamma) const {
-  const auto& data =
-      abstract_data.get_value<SapHuntCrossleyConstraintData<T>>();
+Vector3<T> SapHuntCrossleyLaw<T>::CalcImpulse(const Data& data) const {
   const T& mu = parameters_.friction;
   const T& n0 = data.invariant_data.n0;
   const T& n = data.nz;
@@ -224,15 +196,11 @@ void SapHuntCrossleyConstraint<T>::DoCalcImpulse(
   const T n_friction =
       parameters_.model == SapHuntCrossleyApproximation::kSimilar ? n : n0;
   const Vector2<T> gt = -mu * n_friction * t_soft;
-  *gamma << gt, n;
+  return Vector3<T>(gt.x(), gt.y(), n);
 }
 
 template <typename T>
-void SapHuntCrossleyConstraint<T>::DoCalcCostHessian(
-    const AbstractValue& abstract_data, MatrixX<T>* G) const {
-  const auto& data =
-      abstract_data.get_value<SapHuntCrossleyConstraintData<T>>();
-
+Matrix3<T> SapHuntCrossleyLaw<T>::CalcCostHessian(const Data& data) const {
   // Const data.
   const T& mu = parameters_.friction;
   const T& dt = data.invariant_data.dt;
@@ -264,28 +232,84 @@ void SapHuntCrossleyConstraint<T>::DoCalcCostHessian(
       break;
   }
 
-  G->template topLeftCorner<2, 2>() = Gt;
-  G->template topRightCorner<2, 1>() = Gtn;
-  G->template bottomLeftCorner<1, 2>() = Gtn.transpose();
-  (*G)(2, 2) = -np;
+  Matrix3<T> G;
+  G.template topLeftCorner<2, 2>() = Gt;
+  G.template topRightCorner<2, 1>() = Gtn;
+  G.template bottomLeftCorner<1, 2>() = Gtn.transpose();
+  G(2, 2) = -np;
+  return G;
+}
+
+template <typename T>
+SapHuntCrossleyLaw<double> SapHuntCrossleyLaw<T>::ToDouble() const {
+  return {configuration_.ToDouble(),
+          {parameters_.model, ExtractDoubleOrThrow(parameters_.friction),
+           ExtractDoubleOrThrow(parameters_.stiffness),
+           ExtractDoubleOrThrow(parameters_.dissipation),
+           parameters_.stiction_tolerance, parameters_.sigma}};
+}
+
+template <typename T>
+SapHuntCrossleyConstraint<T>::SapHuntCrossleyConstraint(
+    ContactConfiguration<T> configuration, SapConstraintJacobian<T> J,
+    Parameters parameters)
+    : SapConstraint<T>(std::move(J),
+                       {configuration.objectA, configuration.objectB}),
+      law_(std::move(configuration), std::move(parameters)) {
+  DRAKE_DEMAND(this->jacobian().rows() == 3);
+}
+
+template <typename T>
+std::unique_ptr<AbstractValue> SapHuntCrossleyConstraint<T>::DoMakeData(
+    const T& time_step,
+    const Eigen::Ref<const VectorX<T>>& delassus_estimation) const {
+  auto storage = std::make_unique<Value<Data>>();
+  law_.Initialize(time_step, delassus_estimation,
+                  &storage->get_mutable_value());
+  return storage;
+}
+
+template <typename T>
+void SapHuntCrossleyConstraint<T>::DoCalcData(
+    const Eigen::Ref<const VectorX<T>>& vc,
+    AbstractValue* abstract_data) const {
+  law_.CalcData(vc, &abstract_data->get_mutable_value<Data>());
+}
+
+template <typename T>
+T SapHuntCrossleyConstraint<T>::DoCalcCost(
+    const AbstractValue& abstract_data) const {
+  return law_.CalcCost(abstract_data.get_value<Data>());
+}
+
+template <typename T>
+void SapHuntCrossleyConstraint<T>::DoCalcImpulse(
+    const AbstractValue& abstract_data, EigenPtr<VectorX<T>> gamma) const {
+  *gamma = law_.CalcImpulse(abstract_data.get_value<Data>());
+}
+
+template <typename T>
+void SapHuntCrossleyConstraint<T>::DoCalcCostHessian(
+    const AbstractValue& abstract_data, MatrixX<T>* G) const {
+  *G = law_.CalcCostHessian(abstract_data.get_value<Data>());
 }
 
 template <typename T>
 void SapHuntCrossleyConstraint<T>::DoAccumulateSpatialImpulses(
     int i, const Eigen::Ref<const VectorX<T>>& gamma,
     SpatialForce<T>* F) const {
-  const math::RotationMatrix<T>& R_WC = configuration_.R_WC;
+  const math::RotationMatrix<T>& R_WC = configuration().R_WC;
   const Vector3<T> f_Bc_W = R_WC * gamma;
   const SpatialForce<T> F_Bc_W(Vector3<T>::Zero(), f_Bc_W);
 
   if (i == 0) {
     // Object A.
-    const Vector3<T> p_CAp_W = -configuration_.p_ApC_W;
+    const Vector3<T> p_CAp_W = -configuration().p_ApC_W;
     // N.B. F_Ap = F_Ac.Shift(p_CAp) = -F_Bc.Shift(p_CAp)
     *F -= F_Bc_W.Shift(p_CAp_W);
   } else {
     // Object B.
-    const Vector3<T> p_CBq_W = -configuration_.p_BqC_W;
+    const Vector3<T> p_CBq_W = -configuration().p_BqC_W;
     // N.B. F_Bq = F_Bc.Shift(p_CBq)
     *F += F_Bc_W.Shift(p_CBq_W);
     return;
@@ -295,24 +319,18 @@ void SapHuntCrossleyConstraint<T>::DoAccumulateSpatialImpulses(
 template <typename T>
 std::unique_ptr<SapConstraint<double>>
 SapHuntCrossleyConstraint<T>::DoToDouble() const {
-  SapConstraintJacobian<double> J = this->jacobian().ToDouble();
-  const auto& p = parameters();
-  SapHuntCrossleyConstraint<double>::Parameters parameters{
-      p.model,
-      ExtractDoubleOrThrow(p.friction),
-      ExtractDoubleOrThrow(p.stiffness),
-      ExtractDoubleOrThrow(p.dissipation),
-      p.stiction_tolerance,
-      p.sigma};
-  ContactConfiguration<double> configuration = configuration_.ToDouble();
+  const auto law = law_.ToDouble();
   return std::make_unique<SapHuntCrossleyConstraint<double>>(
-      std::move(configuration), std::move(J), std::move(parameters));
+      law.configuration(), this->jacobian().ToDouble(), law.parameters());
 }
 
 }  // namespace internal
 }  // namespace contact_solvers
 }  // namespace multibody
 }  // namespace drake
+
+DRAKE_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_NONSYMBOLIC_SCALARS(
+    class ::drake::multibody::contact_solvers::internal::SapHuntCrossleyLaw);
 
 DRAKE_DEFINE_CLASS_TEMPLATE_INSTANTIATIONS_ON_DEFAULT_NONSYMBOLIC_SCALARS(
     class ::drake::multibody::contact_solvers::internal::
