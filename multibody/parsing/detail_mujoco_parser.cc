@@ -284,8 +284,11 @@ class MujocoParser {
       return;
     }
 
+    const bool is_position = std::string_view(node->Name()) == "position";
+
     // Parse effort limits. For a motor, force limits are the same as control
-    // limits, so we take the min of the two.
+    // limits, so we take the min of the two. For a position actuator, the
+    // control is the desired position, so only the force limits apply.
     double effort_limit = std::numeric_limits<double>::infinity();
     Vector2d ctrl_range(0.0, 0.0), force_range(0.0, 0.0);
     bool ctrl_limited =
@@ -293,7 +296,10 @@ class MujocoParser {
     bool force_limited =
         ParseLimits(node, "forcerange", "forcelimited", &force_range);
 
-    if (ctrl_limited) {
+    if (is_position) {
+      // Drake does not support limits on the desired position.
+      WarnUnsupportedAttribute(*node, "ctrlrange");
+    } else if (ctrl_limited) {
       if (ctrl_range[0] > ctrl_range[1]) {
         Warning(
             *node,
@@ -314,8 +320,6 @@ class MujocoParser {
       }
     }
     if (force_limited) {
-      // For a motor, force limits are the same as control limits, so we take
-      // the min of the two.
       if (force_range[0] > force_range[1]) {
         Warning(
             *node,
@@ -386,7 +390,7 @@ class MujocoParser {
                                      (gear_ratio * gear_ratio));
     }
 
-    if (std::string_view(node->Name()) == "position") {
+    if (is_position) {
       multibody::PdControllerGains gains{.p = 1, .d = 0};  // MuJoCo defaults.
       double kp, kd;
       if (ParseScalarAttribute(node, "kp", &kp)) {
