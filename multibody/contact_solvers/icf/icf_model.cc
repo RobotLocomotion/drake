@@ -25,6 +25,7 @@ IcfModel<T>::IcfModel()
       coupler_constraints_pool_(this),
       distance_constraints_pool_(this),
       gain_constraints_pool_(this),
+      joint_friction_constraints_pool_(this),
       limit_constraints_pool_(this),
       patch_constraints_pool_(this),
       weld_constraints_pool_(this) {}
@@ -107,6 +108,8 @@ void IcfModel<T>::ResizeData(IcfData<T>* data) const {
        .num_couplers = coupler_constraints_pool_.num_constraints(),
        .num_distance_constraints = distance_constraints_pool_.num_constraints(),
        .num_welds = weld_constraints_pool_.num_constraints(),
+       .num_joint_frictions =
+           joint_friction_constraints_pool_.num_constraints(),
        .gain_sizes = gain_constraints_pool_.constraint_sizes(),
        .limit_sizes = limit_constraints_pool_.constraint_sizes(),
        .patch_sizes = patch_constraints_pool_.patch_sizes(),
@@ -147,6 +150,9 @@ T IcfModel<T>::CalcData(int island, IcfData<T>* data) const {
       &data->mutable_distance_constraints_data());
   cost += gain_constraints_pool_.CalcData(
       v, island_gains_.items(island), &data->mutable_gain_constraints_data());
+  cost += joint_friction_constraints_pool_.CalcData(
+      v, island_joint_frictions_.items(island),
+      &data->mutable_joint_friction_constraints_data());
   cost += limit_constraints_pool_.CalcData(
       v, island_limits_.items(island), &data->mutable_limit_constraints_data());
   cost +=
@@ -166,6 +172,8 @@ T IcfModel<T>::CalcData(int island, IcfData<T>* data) const {
       *data, island_distances_.items(island), &gradient);
   gain_constraints_pool_.AccumulateGradient(*data, island_gains_.items(island),
                                             &gradient);
+  joint_friction_constraints_pool_.AccumulateGradient(
+      *data, island_joint_frictions_.items(island), &gradient);
   limit_constraints_pool_.AccumulateGradient(
       *data, island_limits_.items(island), &gradient);
   patch_constraints_pool_.AccumulateGradient(
@@ -208,6 +216,8 @@ void IcfModel<T>::UpdateHessian(int island, const IcfData<T>& data,
       data, island_distances_.items(island), clique_to_block, hessian);
   gain_constraints_pool_.AccumulateHessian(data, island_gains_.items(island),
                                            clique_to_block, hessian);
+  joint_friction_constraints_pool_.AccumulateHessian(
+      data, island_joint_frictions_.items(island), clique_to_block, hessian);
   limit_constraints_pool_.AccumulateHessian(data, island_limits_.items(island),
                                             clique_to_block, hessian);
   patch_constraints_pool_.AccumulateHessian(data, island_patches_.items(island),
@@ -286,6 +296,8 @@ T IcfModel<T>::CalcCostAlongLine(
   const std::span<const int> couplers = island_couplers_.items(island);
   const std::span<const int> distances = island_distances_.items(island);
   const std::span<const int> gains = island_gains_.items(island);
+  const std::span<const int> joint_frictions =
+      island_joint_frictions_.items(island);
   const std::span<const int> limits = island_limits_.items(island);
   const std::span<const int> patches = island_patches_.items(island);
   const std::span<const int> welds = island_welds_.items(island);
@@ -311,6 +323,19 @@ T IcfModel<T>::CalcCostAlongLine(
     gain_constraints_pool_.CalcCostAlongLine(
         scratch.gain_constraints_data, search_direction.w, gains,
         &scratch.Gw_gain, &constraint_dcost, &constraint_d2cost);
+    cost += constraint_cost;
+    *dcost_dalpha += constraint_dcost;
+    *d2cost_dalpha2 += constraint_d2cost;
+  }
+
+  // Joint friction constraints.
+  {
+    T constraint_dcost, constraint_d2cost;
+    const T constraint_cost = joint_friction_constraints_pool_.CalcData(
+        v_alpha, joint_frictions, &scratch.joint_friction_constraints_data);
+    joint_friction_constraints_pool_.CalcCostAlongLine(
+        scratch.joint_friction_constraints_data, search_direction.w,
+        joint_frictions, &constraint_dcost, &constraint_d2cost);
     cost += constraint_cost;
     *dcost_dalpha += constraint_dcost;
     *d2cost_dalpha2 += constraint_d2cost;
@@ -520,6 +545,10 @@ void IcfModel<T>::BuildIslandMaps() {
     return island_of_clique(gain_clique[k]);
   });
 
+  build(&island_joint_frictions_, num_joint_friction_constraints(), [&](int k) {
+    return island_of_clique(joint_friction_constraints_pool_.clique(k));
+  });
+
   const std::vector<int>& limit_clique = limit_constraints_pool_.clique();
   build(&island_limits_, ssize(limit_clique), [&](int k) {
     return island_of_clique(limit_clique[k]);
@@ -681,6 +710,8 @@ void IcfModel<T>::ReduceInto(IcfModel<T>* reduced_model,
       *mapping, &reduced_model->distance_constraints_pool());
   gain_constraints_pool().ReduceInto(*mapping,
                                      &reduced_model->gain_constraints_pool());
+  joint_friction_constraints_pool().ReduceInto(
+      *mapping, &reduced_model->joint_friction_constraints_pool());
   limit_constraints_pool().ReduceInto(*mapping,
                                       &reduced_model->limit_constraints_pool());
   patch_constraints_pool().ReduceInto(*mapping,

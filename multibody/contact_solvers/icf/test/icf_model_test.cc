@@ -542,6 +542,7 @@ GTEST_TEST(IcfModel, CalcGradients) {
   AddCouplerConstraint(&model);
   AddDistanceConstraints(&model);
   AddGainConstraints(&model);
+  model.joint_friction_constraints_pool().Add(2, 3, 1.0);
   AddLimitConstraints(&model);
   AddPatchConstraints(&model);
   AddWeldConstraints(&model);
@@ -551,7 +552,7 @@ GTEST_TEST(IcfModel, CalcGradients) {
   IcfData<AutoDiffXd> data;
   model.ResizeData(&data);
   EXPECT_EQ(data.num_velocities(), nv);
-  EXPECT_EQ(model.num_constraints(), 14);
+  EXPECT_EQ(model.num_constraints(), 15);
 
   VectorXd v_values = VectorXd::LinSpaced(nv, -10.0, 10.0);
   VectorX<AutoDiffXd> v(nv);
@@ -574,6 +575,7 @@ GTEST_TEST(IcfModel, CalcDenseHessian) {
   AddCouplerConstraint(&model);
   AddDistanceConstraints(&model);
   AddGainConstraints(&model);
+  model.joint_friction_constraints_pool().Add(0, 0, 1.0);
   AddLimitConstraints(&model);
   AddPatchConstraints(&model);
   AddWeldConstraints(&model);
@@ -605,6 +607,8 @@ GTEST_TEST(IcfModel, CalcDenseHessian) {
 
   // Now we'll only update the values.
   v_values = VectorXd::LinSpaced(nv, -3.0, 7.0);
+  v_values[0] =
+      0.0;  // The friction constraint switches from sliding to sticking.
   math::InitializeAutoDiff(v_values, &v);
   model.CalcAllData(v, &data);
   ASSERT_EQ(model.partition().num_islands(), 1);
@@ -697,13 +701,15 @@ GTEST_TEST(IcfModel, CalcCostAlongLine) {
   AddCouplerConstraint(&model);
   AddDistanceConstraints(&model);
   AddGainConstraints(&model);
+  // The search crosses the stiction threshold at |v[0]| ≈ 0.033.
+  model.joint_friction_constraints_pool().Add(0, 0, 1000.0);
   AddLimitConstraints(&model);
   AddPatchConstraints(&model);
   AddWeldConstraints(&model);
   model.SetSparsityPattern();
   EXPECT_EQ(model.num_cliques(), 3);
   EXPECT_EQ(model.num_velocities(), 18);
-  EXPECT_EQ(model.num_constraints(), 14);
+  EXPECT_EQ(model.num_constraints(), 15);
 
   // Allocate data, and additional scratch.
   IcfData<AutoDiffXd> data, scratch;

@@ -31,6 +31,7 @@ struct ResizeParams {
   int num_couplers{};          // Number of coupler constraints.
   int num_distance_constraints{};  // Number of distance constraints.
   int num_welds{};                 // Number of weld constraints.
+  int num_joint_frictions{};       // Number of joint friction constraints.
   std::span<const int>
       gain_sizes;  // Number of velocities for each gain constraint.
   std::span<const int>
@@ -40,6 +41,17 @@ struct ResizeParams {
                       // size equal to the number of patches.
   int num_islands{};  // Number of islands (independent convex subproblems).
 };
+
+// Per-iteration data for one scalar joint friction constraint.
+template <typename T>
+struct JointFrictionConstraintData {
+  T gamma{};  // Impulse, −∂ℓ/∂v.
+  T G{};      // Hessian, −∂γ/∂v.
+};
+
+template <typename T>
+using JointFrictionConstraintsDataPool =
+    std::vector<JointFrictionConstraintData<T>>;
 
 /* Data for the ICF problem minᵥ ℓ(v; q₀, v₀, δt).
 
@@ -98,6 +110,7 @@ class IcfData {
     CouplerConstraintsDataPool<T> coupler_constraints_data;
     DistanceConstraintsDataPool<T> distance_constraints_data;
     GainConstraintsDataPool<T> gain_constraints_data;
+    JointFrictionConstraintsDataPool<T> joint_friction_constraints_data;
     LimitConstraintsDataPool<T> limit_constraints_data;
     PatchConstraintsDataPool<T> patch_constraints_data;
     WeldConstraintsDataPool<T> weld_constraints_data;
@@ -234,6 +247,16 @@ class IcfData {
     return gain_constraints_data_;
   }
 
+  /* Returns the data pool for joint dry friction constraints. */
+  const JointFrictionConstraintsDataPool<T>& joint_friction_constraints_data()
+      const {
+    return joint_friction_constraints_data_;
+  }
+  JointFrictionConstraintsDataPool<T>&
+  mutable_joint_friction_constraints_data() {
+    return joint_friction_constraints_data_;
+  }
+
   /* Returns the data pool for joint limit constraints. */
   const LimitConstraintsDataPool<T>& limit_constraints_data() const {
     return limit_constraints_data_;
@@ -281,6 +304,7 @@ class IcfData {
   CouplerConstraintsDataPool<T> coupler_constraints_data_;
   DistanceConstraintsDataPool<T> distance_constraints_data_;
   GainConstraintsDataPool<T> gain_constraints_data_;
+  JointFrictionConstraintsDataPool<T> joint_friction_constraints_data_;
   LimitConstraintsDataPool<T> limit_constraints_data_;
   PatchConstraintsDataPool<T> patch_constraints_data_;
   WeldConstraintsDataPool<T> weld_constraints_data_;

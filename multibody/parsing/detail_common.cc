@@ -549,14 +549,6 @@ void SetDefaultJointDryFriction(const DiagnosticPolicy& diagnostic,
           joint.name(), dry_friction, joint.num_velocities()));
       return;
     }
-    if (!plant->is_discrete()) {
-      diagnostic.Warning(fmt::format(
-          "Joint '{}' specifies a dry friction of {}, but only discrete "
-          "MultibodyPlant models support dry friction. The dry friction is "
-          "ignored.",
-          joint.name(), dry_friction));
-      return;
-    }
     joint.set_default_dry_friction(dry_friction);
   }
 }

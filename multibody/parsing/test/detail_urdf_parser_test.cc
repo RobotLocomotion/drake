@@ -450,8 +450,8 @@ TEST_F(UrdfParserTest, InvalidDryFriction) {
                                         "invalid dry friction of -1.*"));
 }
 
-// A continuous plant ignores the friction with a warning.
-TEST_F(UrdfParserTestContinuous, DryFrictionIgnoredInContinuousPlant) {
+// As with mimic joints, the integrator can be selected after parsing.
+TEST_F(UrdfParserTestContinuous, DryFrictionContinuous) {
   constexpr char kUrdf[] = R"""(
     <robot name='a'>
       <link name='parent'/>
@@ -462,13 +462,8 @@ TEST_F(UrdfParserTestContinuous, DryFrictionIgnoredInContinuousPlant) {
         <dynamics friction='10'/>
       </joint>
     </robot>)""";
-  const std::optional<ModelInstanceIndex> model =
-      AddModelFromUrdfString(kUrdf, "");
-  ASSERT_NE(model, std::nullopt);
-  EXPECT_THAT(TakeWarning(),
-              MatchesRegex(".*:8: warning: Joint 'a'.*only discrete.*"
-                           "ignored.*"));
-  EXPECT_EQ(plant_.GetJointByName("a", *model).default_dry_friction(), 0.0);
+  ASSERT_NE(AddModelFromUrdfString(kUrdf, ""), std::nullopt);
+  EXPECT_EQ(plant_.GetJointByName("a").default_dry_friction(), 10.0);
 }
 
 TEST_F(UrdfParserTest, DrakeCoulombWarning) {

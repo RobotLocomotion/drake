@@ -432,10 +432,8 @@ bool ValidateJointDryFriction(
 // Sets `dry_friction`, parsed from a model file, as the default dry friction of
 // the joint with index `joint_index` in `plant`, see
 // Joint::default_dry_friction(). A non-zero value is ignored with a warning
-// when MultibodyPlant does not support dry friction for the joint: when the
-// joint does not have exactly one degree of freedom, or when `plant` is
-// continuous. The parsers don't call this for fixed joints, which don't read
-// joint dynamics at all.
+// if the joint does not have exactly one degree of freedom. Fixed joints skip
+// joint dynamics.
 //
 // @param diagnostic   The error-reporting channel. A negative, infinite or NaN
 //                     `dry_friction` is reported as an error, see

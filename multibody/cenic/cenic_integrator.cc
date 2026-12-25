@@ -643,10 +643,12 @@ void CenicIntegrator<T>::RecordStepMemory(const IcfModel<T>& model,
   // Evaluate the constraint impulses at the solution, each from the model that
   // matches what the solve applied (each evaluation is a single constraint
   // evaluation, much cheaper than a solve):
-  // - Gain, limit and coupler constraints come from the full model. Their
-  //   regularization depends only on the diagonal of the mass matrix, which
-  //   reduction doesn't change, so the full model agrees with the reduced one.
-  //   It also keeps the actuation of locked joints.
+  // - Gain, limit, coupler and joint friction constraints come from the full
+  //   model. Their regularization depends only on the diagonal of the mass
+  //   matrix (and of the joint damping), which reduction doesn't change, so the
+  //   full model agrees with the reduced one. It also keeps the actuation of
+  //   locked joints. The friction of a locked joint is zero, since its
+  //   velocity is zero.
   // - Contact patches and weld, ball and distance constraints come from the
   //   reduced model that was solved. Reduction treats locked bodies as anchored
   //   and re-derives regularization (and contact friction) from the remaining
@@ -803,9 +805,10 @@ void CenicIntegrator<T>::RecordStepMemory(const IcfModel<T>& model,
   add_holonomic_impulses(constraint_model.ball_constraints_pool());
   add_holonomic_impulses(constraint_model.distance_constraints_pool());
 
-  // Joint limits and couplers act in generalized coordinates. Each pool's
-  // AccumulateGradient() adds ∇ℓ = -Jᵀγ, so the generalized force is -∇ℓ/δt.
-  // The pools accumulate per island, so visit every island's constraints.
+  // Joint limits, couplers and joint friction act in generalized coordinates.
+  // Each pool's AccumulateGradient() adds ∇ℓ = -Jᵀγ, so the generalized force
+  // is -∇ℓ/δt. The pools accumulate per island, so visit every island's
+  // constraints.
   const int num_islands = model.partition().num_islands();
   VectorX<T>& g = scratch_.generalized_forces;  // Done with tau_u.
   g.setZero();
@@ -814,6 +817,8 @@ void CenicIntegrator<T>::RecordStepMemory(const IcfModel<T>& model,
         data, model.island_limits().items(i), &g);
     model.coupler_constraints_pool().AccumulateGradient(
         data, model.island_couplers().items(i), &g);
+    model.joint_friction_constraints_pool().AccumulateGradient(
+        data, model.island_joint_frictions().items(i), &g);
   }
   tau -= g / dt;
 

@@ -208,6 +208,7 @@ drake_cc_library(
         "gain_constraints_pool.cc",
         "holonomic_constraints_pool.cc",
         "icf_model.cc",
+        "joint_friction_constraints_pool.cc",
         "limit_constraints_pool.cc",
         "patch_constraints_pool.cc",
         "weld_constraints_pool.cc",
@@ -220,6 +221,7 @@ drake_cc_library(
         "gain_constraints_pool.h",
         "holonomic_constraints_pool.h",
         "icf_model.h",
+        "joint_friction_constraints_pool.h",
         "limit_constraints_pool.h",
         "patch_constraints_pool.h",
         "weld_constraints_pool.h",
@@ -396,6 +398,26 @@ drake_cc_googletest(
         ":icf_solver",
         "//common/test_utilities:eigen_matrix_compare",
         "//multibody/contact_solvers/icf/test_utilities:icf_model_test_helpers",
+    ],
+)
+
+drake_cc_googletest(
+    name = "joint_friction_constraints_pool_test",
+    deps = [
+        ":icf_data",
+        ":icf_model",
+        "//common/test_utilities:limit_malloc",
+        "//multibody/contact_solvers/icf/test_utilities:icf_model_test_helpers",
+    ],
+)
+
+drake_cc_googletest(
+    name = "joint_friction_sim_test",
+    deps = [
+        ":icf_model",
+        "//multibody/cenic:cenic_integrator",
+        "//multibody/plant",
+        "//systems/analysis:simulator",
     ],
 )
 

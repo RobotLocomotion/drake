@@ -131,12 +131,14 @@ future, we intend to update this documentation to itemize what isn't supported.
 
 The `//joint/axis/dynamics/friction` element sets the dry friction of a joint
 with one degree of freedom, see drake::multibody::Joint::default_dry_friction().
-For a joint with more than one degree of freedom, or in a continuous
-MultibodyPlant model, a non-zero value is ignored, and a warning reports that
-fact. Fixed joints don't read joint dynamics, so their friction is not
-parsed. A negative, infinite or NaN value is an error, whether or not the value
-would be used. A MultibodyPlant with any non-zero joint dry friction does not
-support scalar conversion to symbolic::Expression.
+For a joint with more than one degree of freedom, a non-zero value is ignored
+with a warning. Fixed joints skip joint dynamics. A negative, infinite or NaN
+value is an error even when the value would be ignored.
+
+Use SAP or CENIC to simulate joint dry friction. Non-zero default dry friction
+prevents scalar conversion to symbolic::Expression. To ignore the parsed
+friction, use drake::multibody::Joint::set_default_dry_friction() to set it
+to zero before finalizing the plant.
 
 The URDF attribute `/robot/joint/dynamics/@friction` and the MJCF attribute
 `//joint/@frictionloss` get the same treatment.

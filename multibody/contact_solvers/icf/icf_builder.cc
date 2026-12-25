@@ -9,8 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include <fmt/ranges.h>
-
 #include "drake/geometry/scene_graph_config.h"
 #include "drake/geometry/scene_graph_inspector.h"
 #include "drake/math/rotation_matrix.h"
@@ -94,29 +92,6 @@ void IcfBuilder<T>::UpdateModel(
     const IcfLinearFeedbackGains<T>* actuation_feedback,
     const IcfLinearFeedbackGains<T>* external_feedback, IcfModel<T>* model) {
   DRAKE_ASSERT(model != nullptr);
-  // Joint dry friction is a context parameter, so ValidatePlant() cannot check
-  // it.
-  // TODO(xuchen-han): Share this check with
-  // MultibodyPlant::ThrowIfUnsupportedContinuousTimeDynamics(), e.g. through
-  // MultibodyPlantIcfAttorney, or remove it once ICF models joint dry friction.
-  // TODO(xuchen-han): Skip locked joints, as SapDriver does, since dry friction
-  // has no effect on them.
-  std::vector<std::string> joints_with_dry_friction;
-  for (JointIndex joint_index : plant_.GetJointIndices()) {
-    const Joint<T>& joint = plant_.get_joint(joint_index);
-    // Only joints with a single degree of freedom model dry friction.
-    if (joint.num_velocities() != 1) continue;
-    if (joint.GetDryFriction(context) != 0.0) {
-      joints_with_dry_friction.push_back(fmt::format("'{}'", joint.name()));
-    }
-  }
-  if (!joints_with_dry_friction.empty()) {
-    throw std::logic_error(fmt::format(
-        "The CENIC integrator does not yet support joint dry friction, but it "
-        "is specified for joint{} {} in the given MultibodyPlant.",
-        joints_with_dry_friction.size() == 1 ? "" : "s",
-        fmt::join(joints_with_dry_friction, ", ")));
-  }
   const SpanningForest& forest = GetInternalTree(plant_).forest();
   const int nv = forest.num_velocities();
 
@@ -292,9 +267,7 @@ void IcfBuilder<T>::UpdateModel(
   // Distance constraints
   SetDistanceConstraints(context, model);
 
-  // Limit constraints
-  AllocateLimitConstraints(model);
-  SetLimitConstraints(context, model);
+  SetJointLimitAndFrictionConstraints(context, model);
 
   // Gain and external force constraints
   // N.B. external forces must come first, followed by actuation
@@ -720,40 +693,36 @@ void IcfBuilder<T>::SetDistanceConstraints(const systems::Context<T>& context,
 }
 
 template <typename T>
-void IcfBuilder<T>::AllocateLimitConstraints(IcfModel<T>* model) const {
-  DRAKE_ASSERT(model != nullptr);
-
-  LimitConstraintsPool<T>& limits = model->limit_constraints_pool();
-
-  limits.Resize(plant_facts_.limited_clique_sizes);
-}
-
-template <typename T>
-void IcfBuilder<T>::SetLimitConstraints(const systems::Context<T>& context,
-                                        IcfModel<T>* model) const {
+void IcfBuilder<T>::SetJointLimitAndFrictionConstraints(
+    const systems::Context<T>& context, IcfModel<T>* model) const {
   DRAKE_ASSERT(model != nullptr);
   using std::isinf;
 
-  LimitConstraintsPool<T>& limits = model->limit_constraints_pool();
+  auto& limits = model->limit_constraints_pool();
+  limits.Resize(plant_facts_.limited_clique_sizes);
+  auto& frictions = model->joint_friction_constraints_pool();
+  frictions.Clear();
 
   for (JointIndex joint_index : plant_.GetJointIndices()) {
     const Joint<T>& joint = plant_.get_joint(joint_index);
-    // We only support limits for 1 DOF joints for which we know that q̇ = v.
-    if (joint.num_positions() == 1 && joint.num_velocities() == 1) {
-      const int velocity_start = joint.velocity_start();
-      const int clique = plant_facts_.velocity_to_clique[velocity_start];
-      DRAKE_ASSERT(clique >= 0);
-      const int clique_dof = velocity_start - plant_facts_.clique_start[clique];
+    if (joint.num_velocities() != 1) continue;
+    const int v = joint.velocity_start();
+    const int clique = plant_facts_.velocity_to_clique[v];
+    DRAKE_ASSERT(clique >= 0);
+    const int dof = v - plant_facts_.clique_start[clique];
 
-      const double ql = joint.position_lower_limits()[0];
-      const double qu = joint.position_upper_limits()[0];
-      const T& q0 = joint.GetOnePosition(context);
+    // The friction bound can change between updates. Reduction removes
+    // constraints on locked joints.
+    const T& friction = joint.GetDryFriction(context);
+    if (friction != 0.0) frictions.Add(clique, dof, friction);
 
-      if (!isinf(ql) || !isinf(qu)) {
-        // Add constraint for this dof in clique.
-        const int index = plant_facts_.clique_to_limit_constraint[clique];
-        limits.Set(index, clique, clique_dof, q0, ql, qu);
-      }
+    // Position limits also require q̇ = v.
+    if (joint.num_positions() != 1) continue;
+    const double ql = joint.position_lower_limits()[0];
+    const double qu = joint.position_upper_limits()[0];
+    if (!isinf(ql) || !isinf(qu)) {
+      const int index = plant_facts_.clique_to_limit_constraint[clique];
+      limits.Set(index, clique, dof, joint.GetOnePosition(context), ql, qu);
     }
   }
 }
