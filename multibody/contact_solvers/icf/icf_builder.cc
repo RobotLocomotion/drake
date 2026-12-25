@@ -117,7 +117,8 @@ void IcfBuilder<T>::UpdateModel(
         joints_with_dry_friction.size() == 1 ? "" : "s",
         fmt::join(joints_with_dry_friction, ", ")));
   }
-  const SpanningForest& forest = GetInternalTree(plant_).forest();
+  const MultibodyTree<T>& tree = GetInternalTree(plant_);
+  const SpanningForest& forest = tree.forest();
   const int nv = forest.num_velocities();
 
   std::unique_ptr<IcfParameters<T>> params = model->ReleaseParameters();
@@ -211,32 +212,36 @@ void IcfBuilder<T>::UpdateModel(
   const VectorX<T>& accelerations = scratch_.accelerations;
   params->k0 = plant_.CalcInverseDynamics(context, accelerations, forces);
 
-  // Compute spatial velocity Jacobians J_WB for all bodies.
-  const auto& world_frame = plant_.world_frame();
-  EigenPool<Matrix6X<T>>& J_WB = params->J_WB;
-
+  // Each tree block has six rows per mobilized body and one column per
+  // tree velocity. A clique can span only a subset of those velocities.
+  // Defer evaluating the blocks for scenes with only floating bodies.
+  const std::vector<MatrixX<T>>* blocks = nullptr;
+  const auto& pc = tree.EvalPositionKinematics(context);
   for (int b = 0; b < plant_.num_bodies(); ++b) {
+    const int clique = plant_facts_.body_to_clique[b];
+    if (clique < 0) continue;  // Anchored.
     const auto& body = plant_.get_body(BodyIndex(b));
+    auto J = params->J_WB[b];
+    if (body.is_floating_base_body()) {
+      J.setIdentity();
+      continue;
+    }
 
-    // We ignore anchored bodies.
-    if (!plant_.IsAnchored(body)) {
-      const int clique = plant_facts_.body_to_clique[b];
-      DRAKE_ASSERT(clique >= 0);
+    if (blocks == nullptr) {
+      blocks = &plant_.EvalBlockSystemJacobian(context);
+    }
+    const auto& mobod = forest.mobods(body.mobod_index());
+    const auto& branch = forest.trees(mobod.tree());
+    const int row = 6 * (mobod.index() - branch.base_mobod());
+    const int col = plant_facts_.clique_start[clique] - branch.v_start();
+    J = (*blocks)[branch.index()].block(row, col, 6, J.cols());
 
-      // A body's spatial velocity depends only on its clique's DOFs, which form
-      // a contiguous range [clique_v_start, clique_v_start + clique_nv).
-      const int clique_v_start = plant_facts_.clique_start[clique];
-      const int clique_nv = plant_facts_.clique_sizes[clique];
-
-      typename EigenPool<Matrix6X<T>>::MatrixView Jv_WBc_W = J_WB[b];
-      if (body.is_floating_base_body()) {
-        Jv_WBc_W.setIdentity();
-      } else {
-        Matrix6X<T>& J_V_WB = scratch_.J_V_WB;
-        plant_.CalcJacobianSpatialVelocity(
-            context, JacobianWrtVariable::kV, body.body_frame(),
-            Vector3<T>::Zero(), world_frame, world_frame, &J_V_WB);
-        Jv_WBc_W = J_V_WB.middleCols(clique_v_start, clique_nv);
+    // A fused link can have a different origin from its mobilized body.
+    if (body.ordinal() != mobod.active_link_ordinal()) {
+      const Vector3<T>& p_BoLo_W = pc.get_p_BoLo_W(body.ordinal());
+      for (int j = 0; j < J.cols(); ++j) {
+        J.col(j).template tail<3>() +=
+            J.col(j).template head<3>().cross(p_BoLo_W);
       }
     }
   }
@@ -244,7 +249,6 @@ void IcfBuilder<T>::UpdateModel(
   // Body mass is affected by context parameters, so needs to be refreshed
   // every step. We use each body's mass as it will be simulated, meaning
   // that primary links and their shadows share the primary's mass evenly.
-  const MultibodyTree<T>& tree = GetInternalTree(plant_);
   const FrameBodyPoseCache<T>& frame_cache = tree.EvalFrameBodyPoses(context);
   for (int b = 0; b < plant_.num_bodies(); ++b) {
     const auto& body = plant_.get_body(BodyIndex(b));
@@ -1108,9 +1112,7 @@ template <typename T>
 IcfBuilder<T>::Scratch::Scratch(const MultibodyPlant<T>& plant)
     : effort_limits(VectorX<T>::Zero(plant.num_velocities())),
       accelerations(VectorX<T>::Zero(plant.num_velocities())),
-      forces(plant) {
-  J_V_WB.resize(6, plant.num_velocities());
-}
+      forces(plant) {}
 
 template <typename T>
 IcfBuilder<T>::PlantFacts::PlantFacts(const MultibodyPlant<T>& plant) {

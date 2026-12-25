@@ -103,7 +103,6 @@ class IcfBuilder {
     explicit Scratch(const MultibodyPlant<T>& plant);
 
     VectorX<T> effort_limits;        // size nv
-    Matrix6X<T> J_V_WB;              // size 6 x nv
     const VectorX<T> accelerations;  // size nv
     MultibodyForces<T> forces;
   };
