@@ -72,14 +72,13 @@ class SapDriverTest {
   }
 
   static void PackContactSolverResults(
-      const Context<double>& context, const SapDriver<double>& driver,
       const contact_solvers::internal::SapContactProblem<double>& problem,
       int num_contacts,
       const contact_solvers::internal::SapSolverResults<double>& sap_results,
       contact_solvers::internal::ContactSolverResults<double>*
           contact_results) {
-    driver.PackContactSolverResults(context, problem, num_contacts, sap_results,
-                                    contact_results);
+    SapDriver<double>::PackContactSolverResults(problem, num_contacts,
+                                                sap_results, contact_results);
   }
 };
 
@@ -754,7 +753,8 @@ TEST_F(SpheresStackTest, DoCalcContactSolverResults) {
   // CalcContactSolverResults() loads them properly.
   const SapContactProblem<double>& sap_problem =
       EvalSapContactProblem(*plant_context_);
-  const int num_contacts = sap_problem.num_constraints();  // Only contacts.
+  const int num_contacts =
+      contact_manager_->EvalDiscreteContactPairs(*plant_context_).size();
   SapSolver<double> sap;
   sap.set_parameters(params);
   SapSolverResults<double> sap_results;
@@ -763,11 +763,8 @@ TEST_F(SpheresStackTest, DoCalcContactSolverResults) {
   ASSERT_EQ(status, SapSolverStatus::kSuccess);
 
   ContactSolverResults<double> contact_results_expected;
-  const auto& sap_driver =
-      CompliantContactManagerTester::sap_driver(*contact_manager_);
   SapDriverTest::PackContactSolverResults(
-      *plant_context_, sap_driver, sap_problem, num_contacts, sap_results,
-      &contact_results_expected);
+      sap_problem, num_contacts, sap_results, &contact_results_expected);
 
   // Verify the expected result.
   EXPECT_TRUE(CompareMatrices(contact_results.v_next,

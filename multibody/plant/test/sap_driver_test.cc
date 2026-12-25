@@ -92,14 +92,13 @@ class SapDriverTest {
   }
 
   static void PackContactSolverResults(
-      const SapDriver<double>& driver, const Context<double>& context,
       const contact_solvers::internal::SapContactProblem<double>& problem,
       int num_contacts,
       const contact_solvers::internal::SapSolverResults<double>& sap_results,
       contact_solvers::internal::ContactSolverResults<double>*
           contact_results) {
-    driver.PackContactSolverResults(context, problem, num_contacts, sap_results,
-                                    contact_results);
+    SapDriver<double>::PackContactSolverResults(problem, num_contacts,
+                                                sap_results, contact_results);
   }
 };
 
@@ -130,18 +129,6 @@ class SpheresStackTest : public SpheresStack, public ::testing::Test {
     return SapDriverTest::CalcLinearDynamicsMatrix(sap_driver(), context);
   }
 
-  void PackContactSolverResults(
-      const Context<double>& context,
-      const contact_solvers::internal::SapContactProblem<double>& problem,
-      int num_contacts,
-      const contact_solvers::internal::SapSolverResults<double>& sap_results,
-      contact_solvers::internal::ContactSolverResults<double>* contact_results)
-      const {
-    SapDriverTest::PackContactSolverResults(sap_driver(), context, problem,
-                                            num_contacts, sap_results,
-                                            contact_results);
-  }
-
   // The functions below provide access to private CompliantContactManager
   // functions for unit testing.
 
@@ -157,8 +144,6 @@ TEST_F(SpheresStackTest, EvalContactProblemCache) {
   const ContactProblemCache<double>& problem_cache =
       EvalContactProblemCache(*plant_context_);
   const SapContactProblem<double>& problem = *problem_cache.sap_problem;
-  const std::vector<drake::math::RotationMatrix<double>>& R_WC =
-      problem_cache.R_WC;
 
   const DiscreteContactData<DiscreteContactPair<double>>& contact_pairs =
       contact_manager_->EvalDiscreteContactPairs(*plant_context_);
@@ -170,7 +155,6 @@ TEST_F(SpheresStackTest, EvalContactProblemCache) {
   EXPECT_EQ(problem.num_constraints(), num_contacts);
   EXPECT_EQ(problem.num_constraint_equations(), 3 * num_contacts);
   EXPECT_EQ(problem.time_step(), plant_->time_step());
-  ASSERT_EQ(R_WC.size(), num_contacts);
 
   // Verify dynamics data.
   const VectorXd& v_star = CalcFreeMotionVelocities(*plant_context_);
@@ -211,7 +195,8 @@ TEST_F(SpheresStackTest, EvalContactProblemCache) {
     EXPECT_EQ(constraint->configuration().p_ApC_W, discrete_pair.p_ApC_W);
     EXPECT_EQ(constraint->configuration().p_BqC_W, discrete_pair.p_BqC_W);
     EXPECT_EQ(constraint->configuration().phi, discrete_pair.phi0);
-    EXPECT_EQ(constraint->configuration().R_WC.matrix(), R_WC[i].matrix());
+    EXPECT_EQ(constraint->configuration().R_WC.matrix(),
+              discrete_pair.R_WC.matrix());
   }
 }
 
@@ -307,7 +292,7 @@ TEST_F(SpheresStackTest, CalcLinearDynamicsMatrix) {
       CompareMatrices(Adense, Aexpected, kEps, MatrixCompareType::relative));
 }
 
-// Here we test the function CompliantContactManager::PackContactSolverResults()
+// Here we test the function SapDriver::PackContactSolverResults()
 // which takes SapSolverResults and packs them into ContactSolverResults as
 // consumed by MultibodyPlant.
 TEST_F(SpheresStackTest, PackContactSolverResults) {
@@ -331,8 +316,8 @@ TEST_F(SpheresStackTest, PackContactSolverResults) {
   const SapContactProblem<double>& sap_problem =
       *EvalContactProblemCache(*plant_context_).sap_problem;
   ContactSolverResults<double> contact_results;
-  PackContactSolverResults(*plant_context_, sap_problem, num_contacts,
-                           sap_results, &contact_results);
+  SapDriverTest::PackContactSolverResults(sap_problem, num_contacts,
+                                          sap_results, &contact_results);
 
   // Verify against expected values.
   VectorXd gamma(3 * num_contacts);

@@ -1,6 +1,7 @@
 #include "drake/multibody/plant/sap_driver.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <map>
 #include <memory>
@@ -10,15 +11,16 @@
 
 #include "drake/common/unused.h"
 #include "drake/multibody/contact_solvers/contact_configuration.h"
-#include "drake/multibody/contact_solvers/contact_solver_utils.h"
 #include "drake/multibody/contact_solvers/sap/sap_ball_constraint.h"
 #include "drake/multibody/contact_solvers/sap/sap_contact_problem.h"
 #include "drake/multibody/contact_solvers/sap/sap_coupler_constraint.h"
+#include "drake/multibody/contact_solvers/sap/sap_delassus.h"
 #include "drake/multibody/contact_solvers/sap/sap_distance_constraint.h"
 #include "drake/multibody/contact_solvers/sap/sap_fixed_constraint.h"
 #include "drake/multibody/contact_solvers/sap/sap_friction_cone_constraint.h"
 #include "drake/multibody/contact_solvers/sap/sap_holonomic_constraint.h"
 #include "drake/multibody/contact_solvers/sap/sap_hunt_crossley_constraint.h"
+#include "drake/multibody/contact_solvers/sap/sap_hunt_crossley_patch_constraint.h"
 #include "drake/multibody/contact_solvers/sap/sap_joint_friction_constraint.h"
 #include "drake/multibody/contact_solvers/sap/sap_limit_constraint.h"
 #include "drake/multibody/contact_solvers/sap/sap_pd_controller_constraint.h"
@@ -32,11 +34,7 @@
 #include "drake/multibody/plant/slicing_and_indexing.h"
 
 using drake::geometry::GeometryId;
-using drake::math::RotationMatrix;
-using drake::multibody::contact_solvers::internal::ContactConfiguration;
 using drake::multibody::contact_solvers::internal::ContactSolverResults;
-using drake::multibody::contact_solvers::internal::ExtractNormal;
-using drake::multibody::contact_solvers::internal::ExtractTangent;
 using drake::multibody::contact_solvers::internal::FixedConstraintKinematics;
 using drake::multibody::contact_solvers::internal::MakeContactConfiguration;
 using drake::multibody::contact_solvers::internal::MatrixBlock;
@@ -45,12 +43,15 @@ using drake::multibody::contact_solvers::internal::SapConstraint;
 using drake::multibody::contact_solvers::internal::SapConstraintJacobian;
 using drake::multibody::contact_solvers::internal::SapContactProblem;
 using drake::multibody::contact_solvers::internal::SapCouplerConstraint;
+using drake::multibody::contact_solvers::internal::SapDelassusBlock;
 using drake::multibody::contact_solvers::internal::SapDistanceConstraint;
 using drake::multibody::contact_solvers::internal::SapFixedConstraint;
 using drake::multibody::contact_solvers::internal::SapFrictionConeConstraint;
 using drake::multibody::contact_solvers::internal::SapHolonomicConstraint;
 using drake::multibody::contact_solvers::internal::SapHuntCrossleyApproximation;
 using drake::multibody::contact_solvers::internal::SapHuntCrossleyConstraint;
+using drake::multibody::contact_solvers::internal::
+    SapHuntCrossleyPatchConstraint;
 using drake::multibody::contact_solvers::internal::SapJointFrictionConstraint;
 using drake::multibody::contact_solvers::internal::SapLimitConstraint;
 using drake::multibody::contact_solvers::internal::SapPdControllerConstraint;
@@ -71,6 +72,64 @@ namespace {
 // friction constraints use the same value.
 // TODO(amcastro-tri): consider exposing this parameter.
 constexpr double kFrictionSigma = 1.0e-3;
+
+template <typename T>
+typename SapHuntCrossleyConstraint<T>::Parameters MakeHuntCrossleyParameters(
+    const MultibodyPlant<T>& plant, const DiscreteContactPair<T>& pair) {
+  SapHuntCrossleyApproximation model;
+  switch (plant.get_discrete_contact_approximation()) {
+    case DiscreteContactApproximation::kSimilar:
+      model = SapHuntCrossleyApproximation::kSimilar;
+      break;
+    case DiscreteContactApproximation::kLagged:
+      model = SapHuntCrossleyApproximation::kLagged;
+      break;
+    default:
+      DRAKE_UNREACHABLE();
+  }
+  return {.model = model,
+          .friction = pair.friction_coefficient,
+          .stiffness = pair.stiffness,
+          .dissipation = pair.damping,
+          .stiction_tolerance = plant.stiction_tolerance(),
+          .sigma = kFrictionSigma};
+}
+
+// The relative spatial velocity Jacobian at the first retained centroid O.
+// Reuse the translational rows (expressed in C) and the angular rows from
+// the cached system Jacobian. This avoids forming a plant-wide Jacobian for
+// every surface. J_W has six rows per mobod, in MobodIndex order per tree.
+template <typename T>
+SapConstraintJacobian<T> MakePatchJacobian(const DiscreteContactPair<T>& first,
+                                           const SpanningForest& forest,
+                                           const std::vector<MatrixX<T>>& J_W) {
+  const auto& graph = forest.graph();
+  const auto& A = forest.mobods(graph.link_to_mobod(BodyIndex(first.object_A)));
+  const auto& B = forest.mobods(graph.link_to_mobod(BodyIndex(first.object_B)));
+  const auto& blocks = first.jacobian;
+  auto make_block = [&](int j) {
+    const TreeIndex tree = blocks[j].tree;
+    const MobodIndex base = forest.trees(tree).base_mobod();
+    MatrixX<T> block(6, blocks[j].J.cols());
+    auto Jw_AB_W = block.template topRows<3>();
+    Jw_AB_W.setZero();
+    // A and B may share a tree. World has no tree.
+    if (!A.is_world() && A.tree() == tree) {
+      Jw_AB_W -= J_W[tree].template middleRows<3>(6 * (A.index() - base));
+    }
+    if (!B.is_world() && B.tree() == tree) {
+      Jw_AB_W += J_W[tree].template middleRows<3>(6 * (B.index() - base));
+    }
+    block.bottomRows(3).noalias() =
+        first.R_WC.matrix() * blocks[j].J.MakeDenseMatrix();
+    return block;
+  };
+  if (blocks.size() == 1) {
+    return SapConstraintJacobian<T>(blocks[0].tree, make_block(0));
+  }
+  return SapConstraintJacobian<T>(blocks[0].tree, make_block(0), blocks[1].tree,
+                                  make_block(1));
+}
 
 }  // namespace
 
@@ -214,83 +273,104 @@ void SapDriver<T>::CalcFreeMotionVelocities(const systems::Context<T>& context,
 }
 
 template <typename T>
-std::vector<RotationMatrix<T>> SapDriver<T>::AddContactConstraints(
-    const systems::Context<T>& context, SapContactProblem<T>* problem) const {
-  DRAKE_DEMAND(problem != nullptr);
+void SapDriver<T>::AddHuntCrossleyPatch(
+    const systems::Context<T>& context,
+    std::span<const DiscreteContactPair<T>> samples,
+    SapContactProblem<T>* problem) const {
+  using Patch = SapHuntCrossleyPatchConstraint<T>;
+  DRAKE_DEMAND(samples.size() > 2);
+  const auto& first = samples.front();
+  const auto& blocks = first.jacobian;
+  DRAKE_DEMAND(blocks.size() == 1 || blocks.size() == 2);
 
-  const DiscreteContactData<DiscreteContactPair<T>>& contact_pairs =
-      manager().EvalDiscreteContactPairs(context);
-  const int num_contacts = contact_pairs.size();
+  auto J = MakePatchJacobian(first, get_forest(),
+                             plant().EvalBlockSystemJacobian(context));
 
-  // Quick no-op exit.
-  if (num_contacts == 0) return std::vector<RotationMatrix<T>>();
-
-  std::vector<RotationMatrix<T>> R_WC;
-  R_WC.reserve(num_contacts);
-  for (int icontact = 0; icontact < num_contacts; ++icontact) {
-    const auto& pair = contact_pairs[icontact];
-
-    const T stiffness = pair.stiffness;
-    const T dissipation_time_scale = pair.dissipation_time_scale;
-    const T damping = pair.damping;
-    const T friction = pair.friction_coefficient;
-    const auto& jacobian_blocks = pair.jacobian;
-    const double beta = near_rigid_threshold_;
-
-    auto make_sap_parameters = [&]() {
-      return typename SapFrictionConeConstraint<T>::Parameters{
-          friction, stiffness, dissipation_time_scale, beta, kFrictionSigma};
-    };
-
-    auto make_hunt_crossley_parameters = [&]() {
-      const double vs = plant().stiction_tolerance();
-      SapHuntCrossleyApproximation model;
-      switch (plant().get_discrete_contact_approximation()) {
-        case DiscreteContactApproximation::kSimilar:
-          model = SapHuntCrossleyApproximation::kSimilar;
-          break;
-        case DiscreteContactApproximation::kLagged:
-          model = SapHuntCrossleyApproximation::kLagged;
-          break;
-        default:
-          DRAKE_UNREACHABLE();
-      }
-      return typename SapHuntCrossleyConstraint<T>::Parameters{
-          model, friction, stiffness, damping, vs, kFrictionSigma};
-    };
-
-    R_WC.push_back(pair.R_WC);
-
-    if (jacobian_blocks.size() == 1) {
-      SapConstraintJacobian<T> J(jacobian_blocks[0].tree,
-                                 std::move(jacobian_blocks[0].J));
-      if (plant().get_discrete_contact_approximation() ==
-          DiscreteContactApproximation::kSap) {
-        problem->AddConstraint(std::make_unique<SapFrictionConeConstraint<T>>(
-            MakeContactConfiguration(pair), std::move(J),
-            make_sap_parameters()));
-      } else {
-        problem->AddConstraint(std::make_unique<SapHuntCrossleyConstraint<T>>(
-            MakeContactConfiguration(pair), std::move(J),
-            make_hunt_crossley_parameters()));
-      }
-    } else {
-      SapConstraintJacobian<T> J(
-          jacobian_blocks[0].tree, std::move(jacobian_blocks[0].J),
-          jacobian_blocks[1].tree, std::move(jacobian_blocks[1].J));
-      if (plant().get_discrete_contact_approximation() ==
-          DiscreteContactApproximation::kSap) {
-        problem->AddConstraint(std::make_unique<SapFrictionConeConstraint<T>>(
-            MakeContactConfiguration(pair), std::move(J),
-            make_sap_parameters()));
-      } else {
-        problem->AddConstraint(std::make_unique<SapHuntCrossleyConstraint<T>>(
-            MakeContactConfiguration(pair), std::move(J),
-            make_hunt_crossley_parameters()));
-      }
+  // Match the individual point constraints' friction regularization.
+  // MakeReduced() removes locked rows and columns of A and columns of J.
+  // For the Delassus estimate we can equivalently zero those inverse masses.
+  const auto& unlocked =
+      manager().EvalJointLocking(context).unlocked_velocity_indices_per_tree;
+  std::array<VectorX<T>, 2> inverse_diagonal;
+  const int num_blocks = blocks.size();
+  for (int j = 0; j < num_blocks; ++j) {
+    const int tree = blocks[j].tree;
+    const auto& A = problem->dynamics_matrix().at(tree);
+    inverse_diagonal[j].setZero(A.rows());
+    for (int k : unlocked.at(tree)) {
+      inverse_diagonal[j][k] = 1.0 / A(k, k);
     }
   }
-  return R_WC;
+
+  std::vector<typename Patch::Sample> points;
+  points.reserve(samples.size());
+  SapDelassusBlock<T> W;
+  for (const auto& pair : samples) {
+    DRAKE_DEMAND(pair.jacobian.size() == blocks.size());
+    W.Reset(3);
+    for (int j = 0; j < num_blocks; ++j) {
+      DRAKE_DEMAND(pair.jacobian[j].tree == blocks[j].tree);
+      W.AddClique(pair.jacobian[j].J, inverse_diagonal[j]);
+    }
+    points.push_back({{MakeContactConfiguration(pair),
+                       MakeHuntCrossleyParameters(plant(), pair)},
+                      W.CalcRms()});
+  }
+  problem->AddConstraint(
+      std::make_unique<Patch>(std::move(points), std::move(J)));
+}
+
+template <typename T>
+void SapDriver<T>::AddContactConstraints(const systems::Context<T>& context,
+                                         SapContactProblem<T>* problem) const {
+  DRAKE_DEMAND(problem != nullptr);
+  const auto& pairs = manager().EvalDiscreteContactPairs(context);
+  const auto approximation = plant().get_discrete_contact_approximation();
+  const bool group_hydro =
+      approximation == DiscreteContactApproximation::kLagged ||
+      approximation == DiscreteContactApproximation::kSimilar;
+  auto add_one = [&](const DiscreteContactPair<T>& pair) {
+    const auto& blocks = pair.jacobian;
+    DRAKE_DEMAND(blocks.size() == 1 || blocks.size() == 2);
+    auto J = blocks.size() == 1
+                 ? SapConstraintJacobian<T>(blocks[0].tree, blocks[0].J)
+                 : SapConstraintJacobian<T>(blocks[0].tree, blocks[0].J,
+                                            blocks[1].tree, blocks[1].J);
+    if (approximation == DiscreteContactApproximation::kSap) {
+      typename SapFrictionConeConstraint<T>::Parameters p{
+          pair.friction_coefficient, pair.stiffness,
+          pair.dissipation_time_scale, near_rigid_threshold_, kFrictionSigma};
+      problem->AddConstraint(std::make_unique<SapFrictionConeConstraint<T>>(
+          MakeContactConfiguration(pair), std::move(J), p));
+    } else {
+      problem->AddConstraint(std::make_unique<SapHuntCrossleyConstraint<T>>(
+          MakeContactConfiguration(pair), std::move(J),
+          MakeHuntCrossleyParameters(plant(), pair)));
+    }
+  };
+
+  // Preserve DiscreteContactData ordering. Only rigid-body hydroelastic
+  // samples from the same ContactSurface can share a velocity map.
+  for (const auto& pair : pairs.point_contact_data()) add_one(pair);
+  std::span<const DiscreteContactPair<T>> hydro = pairs.hydro_contact_data();
+  while (!hydro.empty()) {
+    const auto& surface = hydro.front().surface_index;
+    size_t count = 1;
+    if (group_hydro && surface.has_value()) {
+      while (count < hydro.size() && hydro[count].surface_index == surface) {
+        ++count;
+      }
+    }
+    const auto samples = hydro.first(count);
+    if (count > 2) {
+      AddHuntCrossleyPatch(context, samples, problem);
+    } else {
+      // One or two samples have at most six scalar equations already.
+      for (const auto& pair : samples) add_one(pair);
+    }
+    hydro = hydro.subspan(count);
+  }
+  for (const auto& pair : pairs.deformable_contact_data()) add_one(pair);
 }
 
 template <typename T>
@@ -983,7 +1063,7 @@ void SapDriver<T>::CalcContactProblemCache(
   // types. This driver assumes this ordering of the constraints in order to
   // extract contact impulses for reporting contact results.
   // Do not change this order here!
-  cache->R_WC = AddContactConstraints(context, &problem);
+  AddContactConstraints(context, &problem);
   AddLimitConstraints(context, problem.v_star(), &problem);
   AddJointFrictionConstraints(context, &problem);
 
@@ -1027,80 +1107,59 @@ void SapDriver<T>::CalcContactProblemCache(
 
 template <typename T>
 void SapDriver<T>::PackContactSolverResults(
-    const systems::Context<T>& context, const SapContactProblem<T>& problem,
-    int num_contacts, const SapSolverResults<T>& sap_results,
-    ContactSolverResults<T>* contact_results) const {
+    const SapContactProblem<T>& problem, int num_contacts,
+    const SapSolverResults<T>& sap_results,
+    ContactSolverResults<T>* contact_results) {
   DRAKE_DEMAND(contact_results != nullptr);
   contact_results->Resize(sap_results.v.size(), num_contacts);
   contact_results->v_next = sap_results.v;
-  // The driver adds all contact constraints first and therefore we know the
-  // head of the impulses corresponds to contact impulses.
-  const Eigen::VectorBlock<const VectorX<T>> contact_impulses =
-      sap_results.gamma.head(3 * num_contacts);
-  const Eigen::VectorBlock<const VectorX<T>> contact_velocities =
-      sap_results.vc.head(3 * num_contacts);
-  const double time_step = plant().time_step();
-  ExtractNormal(contact_impulses, &contact_results->fn);
-  ExtractTangent(contact_impulses, &contact_results->ft);
-  contact_results->fn /= time_step;
-  contact_results->ft /= time_step;
-  ExtractNormal(contact_velocities, &contact_results->vn);
-  ExtractTangent(contact_velocities, &contact_results->vt);
+  const T& time_step = problem.time_step();
+
+  // Contact constraints come first, in DiscreteContactData order. Each
+  // constraint contributes one or more samples to the reported results.
+  int sample = 0;
+  auto append = [&](const Eigen::Ref<const Vector3<T>>& vc,
+                    const Eigen::Ref<const Vector3<T>>& gamma) {
+    DRAKE_DEMAND(sample < num_contacts);
+    contact_results->vn[sample] = vc.z();
+    contact_results->vt.template segment<2>(2 * sample) = vc.template head<2>();
+    contact_results->fn[sample] = gamma.z() / time_step;
+    contact_results->ft.template segment<2>(2 * sample) =
+        gamma.template head<2>() / time_step;
+    ++sample;
+  };
 
   auto& tau_contact = contact_results->tau_contact;
   tau_contact.setZero();
-  for (int i = 0; i < num_contacts; ++i) {
+  for (int i = 0; sample < num_contacts; ++i) {
     const SapConstraint<T>& c = problem.get_constraint(i);
-    {
-      const MatrixBlock<T>& Jic = c.first_clique_jacobian();
-      const auto impulse = contact_impulses.template segment<3>(3 * i);
-      VectorX<T> tau_clique = VectorX<T>::Zero(Jic.cols());
-      Jic.TransposeAndMultiplyAndAddTo(impulse, &tau_clique);
-      AddCliqueContribution(context, c.first_clique(), tau_clique,
-                            &tau_contact);
+    const int start = problem.constraint_equations_start(i);
+    const int ne = c.num_constraint_equations();
+    const auto gamma = sap_results.gamma.segment(start, ne);
+    const auto vc = sap_results.vc.segment(start, ne);
+    if (ne == 3) {
+      append(vc, gamma);
+    } else {
+      // The net spatial impulse cannot determine the individual loads.
+      // Recover them from the solved relative spatial velocity instead.
+      const auto& patch =
+          dynamic_cast<const SapHuntCrossleyPatchConstraint<T>&>(c);
+      for (int j = 0; j < patch.num_samples(); ++j) {
+        Vector3<T> v_C, gamma_C;
+        patch.CalcSampleResult(j, time_step, vc, &v_C, &gamma_C);
+        append(v_C, gamma_C);
+      }
     }
 
-    if (c.num_cliques() == 2) {
-      const MatrixBlock<T>& Jic = c.second_clique_jacobian();
-      const auto impulse = contact_impulses.template segment<3>(3 * i);
-      VectorX<T> tau_clique = VectorX<T>::Zero(Jic.cols());
-      Jic.TransposeAndMultiplyAndAddTo(impulse, &tau_clique);
-      AddCliqueContribution(context, c.second_clique(), tau_clique,
-                            &tau_contact);
+    // Jᵀγ already sums the contributions of all samples in this constraint.
+    for (int j = 0; j < c.num_cliques(); ++j) {
+      const MatrixBlock<T>& J = c.jacobian().clique_jacobian(j);
+      const int offset = problem.velocities_start(c.clique(j));
+      auto tau = tau_contact.segment(offset, J.cols());
+      J.TransposeAndMultiplyAndAddTo(gamma, &tau);
     }
   }
   tau_contact /= time_step;
-}
-
-template <typename T>
-void SapDriver<T>::AddCliqueContribution(
-    const systems::Context<T>& context, int clique,
-    const Eigen::Ref<const VectorX<T>>& clique_values,
-    EigenPtr<VectorX<T>> values) const {
-  const SpanningForest& forest = get_forest();
-  if (clique >= forest.num_trees()) {
-    const DeformableDriver<double>* deformable_driver =
-        manager().deformable_driver();
-    DRAKE_THROW_UNLESS(deformable_driver != nullptr);
-    if constexpr (std::is_same_v<T, double>) {
-      const int num_deformable_dofs = values->size() - plant().num_velocities();
-      Eigen::Ref<VectorX<T>> deformable_values =
-          values->tail(num_deformable_dofs);
-      DeformableBodyIndex body_index(clique - forest.num_trees());
-      deformable_driver->EvalParticipatingVelocityMultiplexer(context)
-          .Demultiplex(&deformable_values, body_index) += clique_values;
-    } else {
-      /* For non-double scalars, we can't have `deformable_driver != nullptr`,
-       so we won't reach here. */
-      DRAKE_UNREACHABLE();
-    }
-  } else {
-    const TreeIndex t(clique);
-    const SpanningForest::Tree& tree = forest.trees(t);
-    const int v_start = tree.v_start();
-    const int nv = tree.nv();
-    values->segment(v_start, nv) += clique_values;
-  }
 }
 
 template <typename T>
@@ -1188,8 +1247,8 @@ void SapDriver<T>::CalcContactSolverResults(
   const int num_contacts = contact_pairs.size();
   const ContactProblemCache<T>& contact_problem_cache =
       EvalContactProblemCache(context);
-  PackContactSolverResults(context, *contact_problem_cache.sap_problem,
-                           num_contacts, sap_results, results);
+  PackContactSolverResults(*contact_problem_cache.sap_problem, num_contacts,
+                           sap_results, results);
 }
 
 template <typename T>

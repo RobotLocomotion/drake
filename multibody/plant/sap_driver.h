@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -8,7 +9,6 @@
 #include "drake/common/default_scalars.h"
 #include "drake/common/drake_copyable.h"
 #include "drake/common/eigen_types.h"
-#include "drake/math/rotation_matrix.h"
 #include "drake/multibody/contact_solvers/contact_solver_results.h"
 #include "drake/multibody/contact_solvers/sap/sap_contact_problem.h"
 #include "drake/multibody/contact_solvers/sap/sap_solver.h"
@@ -55,10 +55,6 @@ struct ContactProblemCache {
 
   copyable_unique_ptr<contact_solvers::internal::SapContactProblem<T>>
       sap_problem_locked;
-
-  // TODO(amcastro-tri): consider removing R_WC from the contact problem cache
-  // and instead cache DiscreteContactPair separately.
-  std::vector<math::RotationMatrix<T>> R_WC;
 
   contact_solvers::internal::ReducedMapping mapping;
 };
@@ -141,13 +137,16 @@ class SapDriver {
   void CalcFreeMotionVelocities(const systems::Context<T>& context,
                                 VectorX<T>* v_star) const;
 
-  // Adds contact constraints for the configuration stored in `context` into
-  // `problem`. This method returns the orientation of the contact frame in the
-  // world frame for each contact constraint added to `problem`. That is, the
-  // i-th entry in the return vector corresponds to the orientation R_WC contact
-  // frame in the world frame for the i-th contact constraint added to
-  // `problem`.
-  std::vector<math::RotationMatrix<T>> AddContactConstraints(
+  // Adds a six-equation constraint for one hydroelastic surface between
+  // rigid bodies, using the dynamics and joint locks of the current step.
+  // @pre samples contains at least three points from the same surface.
+  void AddHuntCrossleyPatch(
+      const systems::Context<T>& context,
+      std::span<const DiscreteContactPair<T>> samples,
+      contact_solvers::internal::SapContactProblem<T>* problem) const;
+
+  // Adds contact constraints in discrete contact pair order.
+  void AddContactConstraints(
       const systems::Context<T>& context,
       contact_solvers::internal::SapContactProblem<T>* problem) const;
 
@@ -229,60 +228,17 @@ class SapDriver {
       const systems::Context<T>& context,
       contact_solvers::internal::SapContactProblem<T>* problem) const;
 
-  // This method takes SAP results for a given `problem` and loads forces due to
-  // contact only into `contact_results`. `contact_results` is properly resized
-  // on output.
-  // @pre contact_results is not nullptr.
-  // @pre All `num_contacts` contact constraints in `problem` were added before
-  // any other SAP constraint. This requirement is imposed by this driver which
-  // adds constraints (with AddContactConstraints()) to the contact problem
-  // before any other constraints are added. See the implementation of
-  // CalcContactProblemCache(), which is responsible for adding constraints in
-  // this particular order.
-  void PackContactSolverResults(
-      const systems::Context<T>& context,
+  // Extracts contact results in the original sample order.
+  // @pre The constraints for the first num_contacts samples precede all
+  // non-contact constraints in problem.
+  static void PackContactSolverResults(
       const contact_solvers::internal::SapContactProblem<T>& problem,
       int num_contacts,
-      const contact_solvers::internal::SapSolverResults<T>& sap_results_locked,
-      contact_solvers::internal::ContactSolverResults<T>* contact_results)
-      const;
+      const contact_solvers::internal::SapSolverResults<T>& sap_results,
+      contact_solvers::internal::ContactSolverResults<T>* contact_results);
 
-  // Adds the contribution from `clique_values` for `clique` into the full
-  // vector of generalized velocities/forces for the entire system (including
-  // both rigid and deformable dofs).
-  // @param[in] clique  Index for a clique of generalized velocities. All trees
-  //                    in the multibody system are indexed first, followed by
-  //                    all deformable bodies.
-  // @pre size of `clique_values` must be compatible with the number of dofs in
-  // `clique`.
-  void AddCliqueContribution(const systems::Context<T>& context, int clique,
-                             const Eigen::Ref<const VectorX<T>>& clique_values,
-                             EigenPtr<VectorX<T>> values) const;
-
-  // Adds the contact forces on degrees of freedom in `clique` to the given
-  // generalized contact force vector, `tau_contact`.
-  // @pre 0 <= clique < number of cliques in the SAP problem in `context`.
-  // @param[in] context           The context of the MultibodyPlant.
-  // @param[in] clique            The clique index of the degrees of freedom of
-  //                              interest.
-  // @param[in] contact_jacobian  The contact jacobian J, must have exactly 3
-  //                              rows.
-  // @param[in] impulse           The contact impulse at the contact point.
-  // @param[in, out] tau_contact  The contact force for all degrees of freedom
-  //                              in the SAP problem to be written to.
-  void AddToGeneralizedContactForce(const systems::Context<T>& context,
-                                    int clique,
-                                    const MatrixX<T>& contact_jacobian,
-                                    const Vector3<T>& impulse,
-                                    EigenPtr<VectorX<T>> tau_contact) const;
-
-  // Computes the necessary data to describe the SAP contact problem. Additional
-  // information such as the orientation of each contact frame in the world is
-  // also computed here so that it can be used at a later stage to compute
-  // contact results.
-  // All contact constraints are added before any other constraint types. This
-  // manager assumes this ordering of the constraints in order to extract
-  // contact impulses for reporting contact results.
+  // Builds the SAP problem. PackContactSolverResults relies on all contact
+  // constraints being added before any other constraint types.
   void CalcContactProblemCache(const systems::Context<T>& context,
                                ContactProblemCache<T>* cache) const;
 
