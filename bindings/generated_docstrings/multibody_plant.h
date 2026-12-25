@@ -6621,10 +6621,11 @@ Warning:
     support joint limits for simulation, these are ignored.
     MultibodyPlant prints a warning to console if joint limits are
     provided. If your simulation requires joint limits currently you
-    must use a discrete MultibodyPlant model. Joint dry friction is
-    not supported either; evaluating the dynamics throws if any joint
-    has a non-zero dry friction bound in the Context, see
-    Joint∷GetDryFriction().
+    must use a discrete MultibodyPlant model.
+
+Use CenicIntegrator to simulate joint dry friction in a continuous
+plant. Evaluating time derivatives directly throws if any joint has
+non-zero dry friction in the Context. See Joint∷GetDryFriction().
 
 Raises:
     RuntimeError if ``time_step`` is negative.)""";

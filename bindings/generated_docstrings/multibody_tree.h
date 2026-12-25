@@ -3820,7 +3820,9 @@ instance, the bound is in N⋅m for a revolute joint and in N for a
 prismatic joint.
 
 Note:
-    Only discrete MultibodyPlant models support dry friction.
+    SAP and CENIC support joint dry friction. Evaluating the plant's
+    continuous-time derivatives directly throws for non-zero dry
+    friction.
 
 Note:
     Dry friction is not supported for T = symbolic∷Expression. A

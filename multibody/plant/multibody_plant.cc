@@ -3484,9 +3484,9 @@ void MultibodyPlant<T>::ThrowIfUnsupportedContinuousTimeDynamics(
       const char* s = (joints_with_dry_friction.size() == 1 ? "" : "s");
       throw std::logic_error(fmt::format(
           "Standard continuous-time dynamics do not support joint dry "
-          "friction, but it is non-zero for joint{} {}. Use a discrete-time "
-          "plant with SAP, or set the dry friction of the joint{} to zero, see "
-          "Joint::SetDryFriction().",
+          "friction, but it is non-zero for joint{} {}. Use CENIC or a "
+          "discrete-time plant with SAP, or set the dry friction of the "
+          "joint{} to zero with Joint::SetDryFriction().",
           s, fmt::join(joints_with_dry_friction, ", "), s));
     }
   }

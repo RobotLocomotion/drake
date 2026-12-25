@@ -47,8 +47,6 @@ class IcfBuilder {
   @param external_feedback linearization data (Kₑ, bₑ) for external
          forces τₑ = -Kₑ⋅v + bₑ. May be nullptr.
   @param model The IcfModel to update.
-  @throws std::exception if any joint has a non-zero dry friction in
-          `context`, which this builder does not yet support.
 
   Note that the presence/absence of actuation_feedback and external_feedback
   affects the allocation of gain constraints. In particular, passing nullptr to
@@ -169,13 +167,9 @@ class IcfBuilder {
   void SetDistanceConstraints(const systems::Context<T>& context,
                               IcfModel<T>* model) const;
 
-  /* Resizes the model to accommodate limit constraints. */
-  void AllocateLimitConstraints(IcfModel<T>* model) const;
-
-  /* Sets limit constraints in the model.
-  @pre AllocateLimitConstraints() has already been called. */
-  void SetLimitConstraints(const systems::Context<T>& context,
-                           IcfModel<T>* model) const;
+  /* Sets position limits and dry friction for single-DoF joints. */
+  void SetJointLimitAndFrictionConstraints(const systems::Context<T>& context,
+                                           IcfModel<T>* model) const;
 
   /* Resizes the model to accommodate gain constraints. We assume that external
   force constraints come first, followed by actuator constraints. */

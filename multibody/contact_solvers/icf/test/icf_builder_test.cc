@@ -555,6 +555,29 @@ TEST_F(IcfBuilderSplitTreeTest, LockedJointInSplitTree) {
   EXPECT_TRUE(CompareMatrices(J_c2_reduced, J_c2.col(1), 0.0));
 }
 
+// The builder reads friction from the current context on every update.
+TEST_F(IcfBuilderSplitTreeTest, JointDryFriction) {
+  IcfBuilder<double> builder(plant_);
+  IcfModel<double> model;
+  const auto& joint = plant_->GetJointByName("jb3");
+  const double dt = 0.01;
+  joint.SetDryFriction(plant_context_, 0.4);
+  builder.UpdateModel(*plant_context_, dt, nullptr, nullptr, &model);
+  ASSERT_EQ(model.num_joint_friction_constraints(), 1);
+
+  // Only the selected joint is sliding.
+  Eigen::VectorXd v = Eigen::VectorXd::Zero(plant_->num_velocities());
+  v[joint.velocity_start()] = 1.0;
+  IcfData<double> data;
+  model.ResizeData(&data);
+  model.CalcAllData(v, &data);
+  EXPECT_EQ(data.joint_friction_constraints_data()[0].gamma, -dt * 0.4);
+
+  joint.SetDryFriction(plant_context_, 0.0);
+  builder.UpdateModel(*plant_context_, dt, nullptr, nullptr, &model);
+  EXPECT_EQ(model.num_joint_friction_constraints(), 0);
+}
+
 // A coupler between two branches of the same tree (which would otherwise be
 // split into separate cliques, see MultipleCliquesPerTree) is supported: the
 // coupled branches share a clique, while an uncoupled branch keeps its own.
@@ -1139,27 +1162,6 @@ GTEST_TEST(IcfBuilder, SharedJointActuatorsAllowedWithoutSampledPorts) {
   plant.Finalize();
 
   EXPECT_NO_THROW(IcfBuilder<double> builder(&plant));
-}
-
-GTEST_TEST(IcfBuilder, JointDryFrictionUnsupported) {
-  systems::DiagramBuilder<double> diagram_builder;
-  multibody::MultibodyPlantConfig plant_config{.time_step = 0.0};
-  MultibodyPlant<double>& plant =
-      multibody::AddMultibodyPlant(plant_config, &diagram_builder);
-  Parser(&plant, "Pendulum").AddModelsFromString(kRobotXml, "xml");
-  plant.Finalize();
-
-  auto diagram = diagram_builder.Build();
-  auto diagram_context = diagram->CreateDefaultContext();
-  systems::Context<double>& plant_context =
-      plant.GetMyMutableContextFromRoot(diagram_context.get());
-  plant.GetJointByName("joint2").SetDryFriction(&plant_context, 0.5);
-
-  IcfBuilder<double> builder(&plant);
-  IcfModel<double> model;
-  DRAKE_EXPECT_THROWS_MESSAGE(
-      builder.UpdateModel(plant_context, 0.01, nullptr, nullptr, &model),
-      ".*not.*support joint dry friction.*for joint 'joint2' in.*");
 }
 
 GTEST_TEST(IcfBuilder, DeformableUnsupported) {

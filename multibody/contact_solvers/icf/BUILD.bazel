@@ -412,6 +412,16 @@ drake_cc_googletest(
 )
 
 drake_cc_googletest(
+    name = "joint_friction_sim_test",
+    deps = [
+        ":icf_model",
+        "//multibody/cenic:cenic_integrator",
+        "//multibody/plant",
+        "//systems/analysis:simulator",
+    ],
+)
+
+drake_cc_googletest(
     name = "limit_constraints_pool_test",
     deps = [
         ":icf_data",
