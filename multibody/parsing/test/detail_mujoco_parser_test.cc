@@ -2002,7 +2002,8 @@ TEST_F(MujocoParserTest, Motor) {
       <motor ctrllimited="true" ctrlrange="-1 1"/>
     </default>
     <default class="mypositions">
-      <position ctrllimited="true" ctrlrange="-2 2"/>
+      <position ctrllimited="true" ctrlrange="-2 2"
+                forcelimited="true" forcerange="-5 5"/>
     </default>
   </default>
   <worldbody>
@@ -2036,6 +2037,9 @@ TEST_F(MujocoParserTest, Motor) {
     <body>
       <joint type="hinge" name="hinge9" axis="0 1 0"/>
     </body>
+    <body>
+      <joint type="hinge" name="hinge10" axis="0 1 0"/>
+    </body>
   </worldbody>
   <actuator>
     <motor joint="hinge0"/>
@@ -2052,9 +2056,12 @@ TEST_F(MujocoParserTest, Motor) {
     <motor joint="hinge5" gear="3 0 0"/>
     <position name="position0" joint="hinge6"/>
     <position name="position1" joint="hinge7" ctrllimited="true" ctrlrange="-2 2"
-           forcelimited="true" forcerange="-.4 .4" kp="4" kd="1"/>
+           forcelimited="true" forcerange="-40 40" kp="4" kd="1"/>
     <motor joint="hinge8" class="mymotors"/>
     <position joint="hinge9" class="mypositions"/>
+    <!-- the control range alone does not limit the effort -->
+    <position name="position3" joint="hinge10" ctrllimited="true"
+           ctrlrange="-3 1"/>
   </actuator>
 </mujoco>
 )""";
@@ -2066,10 +2073,15 @@ TEST_F(MujocoParserTest, Motor) {
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*motor3.*ctrlrange.*"));
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*motor3.*forcerange.*"));
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*1 value or 6 values.*gear.*"));
+  // One warning for each position actuator with a ctrlrange.
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_THAT(TakeWarning(),
+                MatchesRegex(".*ctrlrange.*position.*unsupported.*"));
+  }
 
   plant_->Finalize();
 
-  EXPECT_EQ(plant_->get_actuation_input_port().size(), 10);
+  EXPECT_EQ(plant_->get_actuation_input_port().size(), 11);
 
   JointActuatorIndex actuator_index{0};
 
@@ -2135,14 +2147,13 @@ TEST_F(MujocoParserTest, Motor) {
   EXPECT_EQ(position0.get_controller_gains().p, 1);
   EXPECT_EQ(position0.get_controller_gains().d, 0);
 
-  // Verify that the supported tags are parsed correctly (the effort limit is
-  // the mininum of the absolute value of the control range and the force
-  // range).
+  // Verify that the supported tags are parsed correctly. The effort limit comes
+  // from the force range only; the control range limits the desired position.
   const JointActuator<double>& position1 =
       plant_->get_joint_actuator(actuator_index++);
   EXPECT_EQ(position1.name(), "position1");
   EXPECT_EQ(position1.joint().name(), "hinge7");
-  EXPECT_EQ(position1.effort_limit(), 0.4);
+  EXPECT_EQ(position1.effort_limit(), 40);
   EXPECT_EQ(position1.get_controller_gains().p, 4);
   EXPECT_EQ(position1.get_controller_gains().d, 1);
 
@@ -2152,7 +2163,13 @@ TEST_F(MujocoParserTest, Motor) {
   EXPECT_EQ(position2.name(), "motor9");  // both positions and motors have
                                           // "motor{}" as the default name.
   EXPECT_EQ(position2.joint().name(), "hinge9");
-  EXPECT_EQ(position2.effort_limit(), 2);  // from the mypositions default.
+  EXPECT_EQ(position2.effort_limit(), 5);  // from the mypositions default.
+
+  const JointActuator<double>& position3 =
+      plant_->get_joint_actuator(actuator_index++);
+  EXPECT_EQ(position3.name(), "position3");
+  EXPECT_EQ(position3.joint().name(), "hinge10");
+  EXPECT_EQ(position3.effort_limit(), std::numeric_limits<double>::infinity());
 }
 
 TEST_F(MujocoParserTest, Camera) {
