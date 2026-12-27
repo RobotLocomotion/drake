@@ -328,7 +328,7 @@ class PlanarSceneGraphVisualizer(PyPlotVisualizer):
                     # far corners at +/- 50 in the x- and y- directions.
                     x = 50
                     y = 50
-                    z = -1
+                    z = 1
                     patch_G = np.vstack(
                         (
                             x * np.array([-1, -1, 1, 1, -1, -1, 1, 1]),
