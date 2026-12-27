@@ -96,7 +96,9 @@ template <typename T>
 template <typename U>
 RandomSource<T>::RandomSource(const RandomSource<U>& other)
     : RandomSource<T>(other.get_distribution(), other.get_output_port(0).size(),
-                      other.sampling_interval_sec_) {}
+                      other.sampling_interval_sec_) {
+  fixed_seed_ = other.fixed_seed_;
+}
 
 template <typename T>
 Seed RandomSource<T>::get_seed(const Context<double>& context) const {
