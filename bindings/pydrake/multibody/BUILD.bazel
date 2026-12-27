@@ -423,6 +423,15 @@ drake_jupyter_py_binary(
 )
 
 drake_py_unittest(
+    name = "jupyter_widgets_test",
+    deps = [
+        ":benchmarks_py",
+        ":jupyter_widgets_py",
+        "//bindings/pydrake/systems:framework_py",
+    ],
+)
+
+drake_py_unittest(
     name = "parsing_test",
     data = [
         "//multibody/benchmarks/acrobot:models",

@@ -164,13 +164,13 @@ def MakeJointSlidersThatPublishOnCallback(
     """
     Creates an ipywidget slider for each joint in the plant.  Unlike the
     JointSliders System, we do not expect this to be used in a Simulator.  It
-    simply updates the context and calls Publish directly from the slider
+    simply updates the context and calls ForcedPublish from the slider
     callback.
 
     Args:
         plant:        A MultibodyPlant.
-        publishing_system: The System whose Publish method will be called.  Can
-                           be the entire Diagram, but can also be a subsystem.
+        publishing_system: The System whose ForcedPublish method will be
+                           called. Can be the entire Diagram or a subsystem.
         root_context: A mutable root Context of the Diagram containing both the
                       ``plant`` and the ``publishing_system``; we will extract
                       the subcontext's using `GetMyContextFromRoot`.
@@ -228,7 +228,7 @@ def MakeJointSlidersThatPublishOnCallback(
     def _slider_callback(change, index):
         positions[index] = change.new
         plant.SetPositions(plant_context, positions)
-        publishing_system.Publish(publishing_context)
+        publishing_system.ForcedPublish(publishing_context)
         if my_callback:
             my_callback(plant_context)
 
