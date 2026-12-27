@@ -107,6 +107,39 @@ GTEST_TEST(RandomSourceTest, ToSymbolic) {
   EXPECT_FALSE(is_symbolic_convertible(*random_source));
 }
 
+GTEST_TEST(RandomSourceTest, FixedSeedScalarConversion) {
+  using Seed = RandomSource<double>::Seed;
+  constexpr Seed kFixedSeed = 12345;
+  RandomSource<double> source(RandomDistribution::kUniform, 2, 0.0025);
+  source.set_fixed_seed(kFixedSeed);
+  const Eigen::Vector2d source_value =
+      source.get_output_port(0).Eval(*source.CreateDefaultContext());
+
+  auto ad_system = source.ToAutoDiffXd();
+  auto* ad_source = dynamic_cast<RandomSource<AutoDiffXd>*>(ad_system.get());
+  ASSERT_NE(ad_source, nullptr);
+  ASSERT_TRUE(ad_source->get_fixed_seed().has_value());
+  EXPECT_EQ(*ad_source->get_fixed_seed(), kFixedSeed);
+  auto ad_context = ad_source->CreateDefaultContext();
+  const auto ad_value = ad_source->get_output_port(0).Eval(*ad_context);
+  EXPECT_EQ(ad_value[0].value(), source_value[0]);
+  EXPECT_EQ(ad_value[1].value(), source_value[1]);
+  RandomGenerator generator;
+  ad_source->SetRandomContext(ad_context.get(), &generator);
+  const auto ad_random_value = ad_source->get_output_port(0).Eval(*ad_context);
+  EXPECT_EQ(ad_random_value[0].value(), source_value[0]);
+  EXPECT_EQ(ad_random_value[1].value(), source_value[1]);
+
+  auto clone_system = source.Clone();
+  auto* clone_source = dynamic_cast<RandomSource<double>*>(clone_system.get());
+  ASSERT_NE(clone_source, nullptr);
+  ASSERT_TRUE(clone_source->get_fixed_seed().has_value());
+  EXPECT_EQ(*clone_source->get_fixed_seed(), kFixedSeed);
+  const Eigen::Vector2d clone_value = clone_source->get_output_port(0).Eval(
+      *clone_source->CreateDefaultContext());
+  EXPECT_EQ(clone_value, source_value);
+}
+
 GTEST_TEST(RandomSourceTest, UniformWhiteNoiseAutoDiff) {
   auto random_source = std::make_unique<RandomSource<AutoDiffXd>>(
       RandomDistribution::kUniform, 2, 0.0025);
