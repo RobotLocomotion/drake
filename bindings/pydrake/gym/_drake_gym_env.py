@@ -437,7 +437,7 @@ class DrakeGymEnv(gym.Env):
                 )
             return self.render_rgb_port.Eval(self.simulator.get_context()).data[
                 :, :, :3
-            ]
+            ].copy()
         else:
             raise ValueError(
                 f"Unsupported render_mode {self.render_mode!r}; "

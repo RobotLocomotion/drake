@@ -328,6 +328,23 @@ class DrakeGymTest(unittest.TestCase):
         self.assertEqual(dut.render_mode, "rgb_array_list")
         self.assertIn("rgb_array", dut.unwrapped.metadata["render_modes"])
 
+        # RenderCollection must retain each frame as the camera updates.
+        simulator = dut.unwrapped.simulator
+        port = simulator.get_system().GetInputPort("image_in")
+        context = simulator.get_mutable_context()
+        image = ImageRgba8U(4, 3)
+        image.mutable_data[:] = [1, 2, 3, 255]
+        port.FixValue(context, image)
+        dut.reset()
+        image.mutable_data[:] = [4, 5, 6, 255]
+        port.FixValue(context, image)
+        dut.step(np.zeros(1))
+        first, second = dut.render()
+        self.assertEqual(first.dtype, np.uint8)
+        self.assertEqual(first.shape, (3, 4, 3))
+        np.testing.assert_array_equal(first[0, 0], [1, 2, 3])
+        np.testing.assert_array_equal(second[0, 0], [4, 5, 6])
+
         # An env without a camera still narrows its own list.
         self.assertEqual(
             self._make_pass_through_env().metadata["render_modes"],
