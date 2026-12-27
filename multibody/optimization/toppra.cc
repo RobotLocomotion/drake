@@ -144,13 +144,13 @@ Toppra::AddJointAccelerationLimit(
     const Eigen::Ref<const Eigen::VectorXd>& lower_limit,
     const Eigen::Ref<const Eigen::VectorXd>& upper_limit,
     ToppraDiscretization discretization) {
-  const int N = gridpoints_.size() - 1;
+  const bool interpolate =
+      discretization == ToppraDiscretization::kInterpolation;
+  const int N = interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
   const int n_dof = path_.rows();
   DRAKE_DEMAND(lower_limit.size() == n_dof);
   DRAKE_DEMAND(upper_limit.size() == n_dof);
-  const int n_con = discretization == ToppraDiscretization::kInterpolation
-                        ? 2 * n_dof
-                        : n_dof;
+  const int n_con = interpolate ? 2 * n_dof : n_dof;
   Eigen::MatrixXd con_A(n_con, 2 * N);
   Eigen::MatrixXd con_lb(n_con, N);
   Eigen::MatrixXd con_ub(n_con, N);
@@ -164,7 +164,7 @@ Toppra::AddJointAccelerationLimit(
     con_lb.block(0, knot, n_dof, 1) << lower_limit;
     con_ub.block(0, knot, n_dof, 1) << upper_limit;
   }
-  if (discretization == ToppraDiscretization::kInterpolation) {
+  if (interpolate) {
     CalcInterpolationConstraint(&con_A, &con_lb, &con_ub);
   }
 
@@ -185,13 +185,13 @@ Toppra::AddJointTorqueLimit(
     const Eigen::Ref<const Eigen::VectorXd>& lower_limit,
     const Eigen::Ref<const Eigen::VectorXd>& upper_limit,
     ToppraDiscretization discretization) {
-  const int N = gridpoints_.size() - 1;
+  const bool interpolate =
+      discretization == ToppraDiscretization::kInterpolation;
+  const int N = interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
   const int n_dof = path_.rows();
   DRAKE_DEMAND(lower_limit.size() == n_dof);
   DRAKE_DEMAND(upper_limit.size() == n_dof);
-  const int n_con = discretization == ToppraDiscretization::kInterpolation
-                        ? 2 * n_dof
-                        : n_dof;
+  const int n_con = interpolate ? 2 * n_dof : n_dof;
   Eigen::MatrixXd con_A(n_con, 2 * N);
   Eigen::MatrixXd con_lb(n_con, N);
   Eigen::MatrixXd con_ub(n_con, N);
@@ -220,7 +220,7 @@ Toppra::AddJointTorqueLimit(
     con_lb.block(0, knot, n_dof, 1) << lower_limit + G;
     con_ub.block(0, knot, n_dof, 1) << upper_limit + G;
   }
-  if (discretization == ToppraDiscretization::kInterpolation) {
+  if (interpolate) {
     CalcInterpolationConstraint(&con_A, &con_lb, &con_ub);
   }
 
@@ -389,10 +389,11 @@ Toppra::AddFrameAccelerationLimit(const Frame<double>& constraint_frame,
   const Vector6d kInf_mat =
       Vector6d::Constant(std::numeric_limits<double>::infinity());
 
-  const int N = gridpoints_.size() - 1;
+  const bool interpolate =
+      discretization == ToppraDiscretization::kInterpolation;
+  const int N = interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
   const int n_dof = path_.rows();
-  const int n_con =
-      discretization == ToppraDiscretization::kInterpolation ? 12 : 6;
+  const int n_con = interpolate ? 12 : 6;
   Eigen::MatrixXd con_A(n_con, 2 * N);
   Eigen::MatrixXd con_lb(n_con, N);
   Eigen::MatrixXd con_ub(n_con, N);
@@ -428,7 +429,7 @@ Toppra::AddFrameAccelerationLimit(const Frame<double>& constraint_frame,
     con_lb.block(0, knot, 6, 1) << SampleOrDefault(t, lower_limit, -kInf_mat);
     con_ub.block(0, knot, 6, 1) << SampleOrDefault(t, upper_limit, kInf_mat);
   }
-  if (discretization == ToppraDiscretization::kInterpolation) {
+  if (interpolate) {
     CalcInterpolationConstraint(&con_A, &con_lb, &con_ub);
   }
 
@@ -452,10 +453,8 @@ void Toppra::CalcInterpolationConstraint(Eigen::MatrixXd* A,
 
   // For each gridpoint with constraint lbᵢ ≤ aᵢuᵢ + bᵢxᵢ ≤ ubᵢ, adds the
   // interpolated constraint lbᵢ₊₁ ≤ (aᵢ₊₁ + 2Δᵢbᵢ₊₁)uᵢ + bᵢ₊₁xᵢ ≤ ubᵢ₊₁ to the
-  // gridpoint. For the final gridpoint the original constraint is repeated to
-  // maintain constraint size consistency without running off the end of the
-  // path.
-  for (int knot = 1; knot < N; knot++) {
+  // gridpoint, including the path endpoint for the last interval.
+  for (int knot = 1; knot <= N; knot++) {
     const double delta = gridpoints_(knot) - gridpoints_(knot - 1);
     A->block(n_con, 2 * (knot - 1), n_con, 1)
         << A->block(0, 2 * knot, n_con, 1);
@@ -467,13 +466,10 @@ void Toppra::CalcInterpolationConstraint(Eigen::MatrixXd* A,
     upper_bound->block(n_con, knot - 1, n_con, 1)
         << upper_bound->block(0, knot, n_con, 1);
   }
-  A->block(n_con, 2 * (N - 1), n_con, 1) << A->block(0, 2 * (N - 1), n_con, 1);
-  A->block(n_con, 2 * (N - 1) + 1, n_con, 1)
-      << A->block(0, 2 * (N - 1) + 1, n_con, 1);
-  lower_bound->block(n_con, N - 1, n_con, 1)
-      << lower_bound->block(0, N - 1, n_con, 1);
-  upper_bound->block(n_con, N - 1, n_con, 1)
-      << upper_bound->block(0, N - 1, n_con, 1);
+  // Keep one set of constraints per interval.
+  A->conservativeResize(Eigen::NoChange, 2 * N);
+  lower_bound->conservativeResize(Eigen::NoChange, N);
+  upper_bound->conservativeResize(Eigen::NoChange, N);
 }
 
 std::optional<Eigen::Matrix2Xd> Toppra::ComputeBackwardPass(
