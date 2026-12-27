@@ -12,6 +12,7 @@ from pydrake.common import (
 )
 from pydrake.geometry import (
     Box,
+    HalfSpace,
     InMemoryMesh,
     Mesh,
     MeshSource,
@@ -169,6 +170,24 @@ class TestPlanarSceneGraphVisualizer(unittest.TestCase):
             visualizer.ax.get_title(),
             "t = 0.1",
         )
+
+    def test_half_space(self):
+        """The ground patch should extend below the z = 0 plane."""
+        builder = DiagramBuilder()
+        plant, scene_graph = AddMultibodyPlantSceneGraph(builder, 0.0)
+        plant.RegisterVisualGeometry(
+            plant.world_body(),
+            RigidTransform(),
+            HalfSpace(),
+            "ground",
+            np.array([0.5, 0.5, 0.5, 1.0]),
+        )
+        plant.Finalize()
+
+        visualizer = PlanarSceneGraphVisualizer(scene_graph, show=False)
+        (ground,) = visualizer.ax.patches
+        z = ground.get_path().vertices[:, 1]
+        self.assertEqual((z.min(), z.max()), (-1.0, 0.0))
 
     def test_mesh_file_parsing(self):
         """
