@@ -146,16 +146,17 @@ Toppra::AddJointAccelerationLimit(
     ToppraDiscretization discretization) {
   const bool interpolate =
       discretization == ToppraDiscretization::kInterpolation;
-  const int N = interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
+  const int num_samples =
+      interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
   const int n_dof = path_.rows();
   DRAKE_DEMAND(lower_limit.size() == n_dof);
   DRAKE_DEMAND(upper_limit.size() == n_dof);
   const int n_con = interpolate ? 2 * n_dof : n_dof;
-  Eigen::MatrixXd con_A(n_con, 2 * N);
-  Eigen::MatrixXd con_lb(n_con, N);
-  Eigen::MatrixXd con_ub(n_con, N);
+  Eigen::MatrixXd con_A(n_con, 2 * num_samples);
+  Eigen::MatrixXd con_lb(n_con, num_samples);
+  Eigen::MatrixXd con_ub(n_con, num_samples);
 
-  for (int knot = 0; knot < N; knot++) {
+  for (int knot = 0; knot < num_samples; knot++) {
     const Eigen::VectorXd qs_dot = path_.EvalDerivative(gridpoints_(knot), 1);
     const Eigen::VectorXd qs_ddot = path_.EvalDerivative(gridpoints_(knot), 2);
 
@@ -187,19 +188,20 @@ Toppra::AddJointTorqueLimit(
     ToppraDiscretization discretization) {
   const bool interpolate =
       discretization == ToppraDiscretization::kInterpolation;
-  const int N = interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
+  const int num_samples =
+      interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
   const int n_dof = path_.rows();
   DRAKE_DEMAND(lower_limit.size() == n_dof);
   DRAKE_DEMAND(upper_limit.size() == n_dof);
   const int n_con = interpolate ? 2 * n_dof : n_dof;
-  Eigen::MatrixXd con_A(n_con, 2 * N);
-  Eigen::MatrixXd con_lb(n_con, N);
-  Eigen::MatrixXd con_ub(n_con, N);
+  Eigen::MatrixXd con_A(n_con, 2 * num_samples);
+  Eigen::MatrixXd con_lb(n_con, num_samples);
+  Eigen::MatrixXd con_ub(n_con, num_samples);
   Eigen::MatrixXd M(n_dof, n_dof);
   Eigen::VectorXd Cv(n_dof);
   Eigen::VectorXd G(n_dof);
 
-  for (int knot = 0; knot < N; knot++) {
+  for (int knot = 0; knot < num_samples; knot++) {
     // The equation of motion is M(q)v̇ + C(q, v) = g(q) + τ.
     // Since v = dq/ds * ṡ and v̇ = dq/ds * s̈ + d²q/ds² * ṡ²,
     // the constraint becomes
@@ -391,16 +393,17 @@ Toppra::AddFrameAccelerationLimit(const Frame<double>& constraint_frame,
 
   const bool interpolate =
       discretization == ToppraDiscretization::kInterpolation;
-  const int N = interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
+  const int num_samples =
+      interpolate ? gridpoints_.size() : gridpoints_.size() - 1;
   const int n_dof = path_.rows();
   const int n_con = interpolate ? 12 : 6;
-  Eigen::MatrixXd con_A(n_con, 2 * N);
-  Eigen::MatrixXd con_lb(n_con, N);
-  Eigen::MatrixXd con_ub(n_con, N);
+  Eigen::MatrixXd con_A(n_con, 2 * num_samples);
+  Eigen::MatrixXd con_lb(n_con, num_samples);
+  Eigen::MatrixXd con_ub(n_con, num_samples);
   Eigen::MatrixXd J(6, n_dof);
   Vector6d dJds_times_v;
 
-  for (int knot = 0; knot < N; knot++) {
+  for (int knot = 0; knot < num_samples; knot++) {
     // The constraint equation is Jv_WF * v̇ + J̇v_WF * v = a_WF.
     // Since v = dq/ds * ṡ and v̇ = dq/ds * s̈ + d²q/ds² * ṡ²,
     // the constraint becomes

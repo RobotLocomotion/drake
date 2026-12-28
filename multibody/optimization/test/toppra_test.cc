@@ -783,6 +783,20 @@ TEST_F(PrismaticToppraTest, InterpolationAtPathEnd) {
   check(&varying, -0.5);
 }
 
+TEST_F(PrismaticToppraTest, InterpolationAtPathEndWithNonzeroSpeed) {
+  // With q(s) = s - s²/2, q̈ at s = 1 equals -ṡ².
+  const auto path =
+      PiecewisePolynomial<double>::CubicWithContinuousSecondDerivatives(
+          Eigen::Vector2d(0, 1), Eigen::RowVector2d(0, 0.5), Vector1d(1),
+          Vector1d(0));
+  const auto grid = Eigen::VectorXd::LinSpaced(5, 0, 1);
+  Toppra toppra(path, *plant_, grid);
+  toppra.AddJointAccelerationLimit(Vector1d(-1), Vector1d(1));
+
+  EXPECT_TRUE(toppra.SolvePathParameterization(0, 0.9).has_value());
+  EXPECT_FALSE(toppra.SolvePathParameterization(0, 1.1).has_value());
+}
+
 TEST_F(PrismaticToppraTest, TimeOptimalTest) {
   auto path = PiecewisePolynomial<double>::CubicWithContinuousSecondDerivatives(
       Eigen::Vector2d(0, 1), Eigen::RowVector2d(0, 1), Vector1d(0),
