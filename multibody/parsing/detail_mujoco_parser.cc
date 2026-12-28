@@ -59,6 +59,26 @@ constexpr std::array kOrientationAttributes = {
     // BR
     "quat", "axisangle", "euler", "xyaxes", "zaxis"};
 
+// The actuator shortcuts, and the attributes that they all have. Within one
+// default class, the shortcuts share these attributes; see
+// https://mujoco.readthedocs.io/en/stable/modeling.html#shortcuts.
+constexpr std::array kActuatorShortcuts = {
+    // BR
+    "general", "motor",    "position", "velocity", "intvelocity",
+    "damper",  "cylinder", "muscle",   "adhesion"};
+constexpr std::array kSharedActuatorAttributes = {
+    // BR
+    "group",      "ctrllimited", "forcelimited",  "ctrlrange",
+    "forcerange", "lengthrange", "gear",          "cranklength",
+    "joint",      "tendon",      "jointinparent", "cranksite",
+    "slidersite", "site",        "refsite",       "user"};
+
+bool Contains(const auto& names, const char* name) {
+  return std::find_if(names.cbegin(), names.cend(), [name](const char* x) {
+           return strcmp(x, name) == 0;
+         }) != names.cend();
+}
+
 class MujocoParser {
  public:
   DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(MujocoParser)
@@ -272,6 +292,9 @@ class MujocoParser {
     if (!ParseStringAttribute(node, "class", &class_name)) {
       class_name = "main";
     }
+    // The shared attributes come first so that they take precedence over the
+    // copies in the shortcut's own default; see ParseSharedActuatorDefaults().
+    ApplyDefaultAttributes("actuator", class_name, node);
     ApplyDefaultAttributes(node->Name(), class_name, node);
 
     std::string joint_name;
@@ -1368,6 +1391,53 @@ class MujocoParser {
     }
   }
 
+  // Within one default class, the actuator shortcuts (e.g., <motor> and
+  // <position>) share their mechanical attributes (e.g., `gear` and
+  // `forcerange`): a later shortcut overrides an earlier one, and a class
+  // starts from its parent's. This stores them under the element name
+  // "actuator". It must be called before ParseClassDefaults(), which adds the
+  // parent's attributes to each shortcut's element.
+  void ParseSharedActuatorDefaults(XMLElement* node,
+                                   const std::string& class_name,
+                                   const std::string& parent_default) {
+    XMLElement* shared = nullptr;
+    if (!parent_default.empty()) {
+      const auto parent = defaults_.find({"actuator", parent_default});
+      if (parent != defaults_.end()) {
+        shared = parent->second;
+      }
+    }
+    bool copied = false;
+    for (const XMLElement* e = node->FirstChildElement(); e;
+         e = e->NextSiblingElement()) {
+      if (!Contains(kActuatorShortcuts, e->Name())) {
+        continue;
+      }
+      for (const XMLAttribute* attr = e->FirstAttribute(); attr != nullptr;
+           attr = attr->Next()) {
+        if (!Contains(kSharedActuatorAttributes, attr->Name())) {
+          continue;
+        }
+        if (!copied) {
+          // Copy the parent's attributes, rather than modifying them.
+          XMLElement* copy = node->GetDocument()->NewElement("actuator");
+          if (shared != nullptr) {
+            for (const XMLAttribute* inherited = shared->FirstAttribute();
+                 inherited != nullptr; inherited = inherited->Next()) {
+              copy->SetAttribute(inherited->Name(), inherited->Value());
+            }
+          }
+          shared = copy;
+          copied = true;
+        }
+        shared->SetAttribute(attr->Name(), attr->Value());
+      }
+    }
+    if (shared != nullptr) {
+      defaults_[{"actuator", class_name}] = shared;
+    }
+  }
+
   void ParseDefault(XMLElement* node, const std::string& parent_default = "") {
     std::string class_name;
     if (!ParseStringAttribute(node, "class", &class_name)) {
@@ -1385,6 +1455,8 @@ class MujocoParser {
     auto parse_class_defaults = [&](const std::string& element_name) {
       ParseClassDefaults(node, class_name, parent_default, element_name);
     };
+
+    ParseSharedActuatorDefaults(node, class_name, parent_default);
 
     // https://mujoco.readthedocs.io/en/stable/XMLreference.html#default-r
     parse_class_defaults("geom");

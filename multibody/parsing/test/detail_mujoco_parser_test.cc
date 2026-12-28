@@ -2155,6 +2155,79 @@ TEST_F(MujocoParserTest, Motor) {
   EXPECT_EQ(position2.effort_limit(), 2);  // from the mypositions default.
 }
 
+// Within one default class, the actuator shortcuts share their mechanical
+// attributes (here, forcerange and gear), and a later shortcut overrides an
+// earlier one. Shortcut-specific attributes (here, kp) are not shared.
+TEST_F(MujocoParserTest, ActuatorShortcutsShareDefaults) {
+  std::string xml = R"""(
+<mujoco model="test">
+  <default>
+    <default class="motor_only">
+      <motor forcelimited="true" forcerange="-12 12" gear="5"/>
+    </default>
+    <default class="motor_last">
+      <position forcelimited="true" forcerange="-1 1" gear="2" kp="7"/>
+      <motor forcelimited="true" forcerange="-12 12" gear="5"/>
+      <default class="child">
+        <motor gear="3"/>
+      </default>
+    </default>
+    <default class="position_last">
+      <motor forcelimited="true" forcerange="-12 12" gear="5"/>
+      <position forcelimited="true" forcerange="-1 1" gear="2"/>
+    </default>
+  </default>
+  <worldbody>
+    <body>
+      <joint type="hinge" name="hinge0" axis="0 1 0"/>
+    </body>
+    <body>
+      <joint type="hinge" name="hinge1" axis="0 1 0"/>
+    </body>
+    <body>
+      <joint type="hinge" name="hinge2" axis="0 1 0"/>
+    </body>
+    <body>
+      <joint type="hinge" name="hinge3" axis="0 1 0"/>
+    </body>
+    <body>
+      <joint type="hinge" name="hinge4" axis="0 1 0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="motor_only" joint="hinge0" class="motor_only"/>
+    <position name="motor_last" joint="hinge1" class="motor_last"/>
+    <position name="child" joint="hinge2" class="child"/>
+    <position name="position_last" joint="hinge3" class="position_last"/>
+    <motor name="motor_position_last" joint="hinge4" class="position_last"/>
+  </actuator>
+</mujoco>
+)""";
+
+  AddModelFromString(xml, "test");
+  plant_->Finalize();
+
+  struct Expected {
+    const char* name;
+    double effort_limit;
+    double gear_ratio;
+  };
+  for (const Expected& expected :
+       {Expected{"motor_only", 12, 5}, Expected{"motor_last", 12, 5},
+        Expected{"child", 12, 3}, Expected{"position_last", 1, 2},
+        Expected{"motor_position_last", 1, 2}}) {
+    SCOPED_TRACE(expected.name);
+    const JointActuator<double>& actuator =
+        plant_->GetJointActuatorByName(expected.name);
+    EXPECT_EQ(actuator.effort_limit(), expected.effort_limit);
+    EXPECT_EQ(actuator.default_gear_ratio(), expected.gear_ratio);
+  }
+
+  // The kp of the <position> default still applies.
+  EXPECT_EQ(
+      plant_->GetJointActuatorByName("motor_last").get_controller_gains().p, 7);
+}
+
 TEST_F(MujocoParserTest, Camera) {
   std::string xml = R"""(
 <mujoco model="test">
