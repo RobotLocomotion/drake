@@ -297,8 +297,10 @@ class MujocoParser {
         ParseLimits(node, "forcerange", "forcelimited", &force_range);
 
     if (is_position) {
-      // Drake does not support limits on the desired position.
-      WarnUnsupportedAttribute(*node, "ctrlrange");
+      if (ctrl_limited) {
+        // Drake does not support limits on the desired position.
+        WarnUnsupportedAttribute(*node, "ctrlrange");
+      }
     } else if (ctrl_limited) {
       if (ctrl_range[0] > ctrl_range[1]) {
         Warning(

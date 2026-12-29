@@ -2040,6 +2040,9 @@ TEST_F(MujocoParserTest, Motor) {
     <body>
       <joint type="hinge" name="hinge10" axis="0 1 0"/>
     </body>
+    <body>
+      <joint type="hinge" name="hinge11" axis="0 1 0"/>
+    </body>
   </worldbody>
   <actuator>
     <motor joint="hinge0"/>
@@ -2062,6 +2065,9 @@ TEST_F(MujocoParserTest, Motor) {
     <!-- the control range alone does not limit the effort -->
     <position name="position3" joint="hinge10" ctrllimited="true"
            ctrlrange="-3 1"/>
+    <!-- an inactive control range is ignored without a warning -->
+    <position name="position4" joint="hinge11" ctrllimited="false"
+           ctrlrange="-3 1"/>
   </actuator>
 </mujoco>
 )""";
@@ -2073,7 +2079,7 @@ TEST_F(MujocoParserTest, Motor) {
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*motor3.*ctrlrange.*"));
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*motor3.*forcerange.*"));
   EXPECT_THAT(TakeWarning(), MatchesRegex(".*1 value or 6 values.*gear.*"));
-  // One warning for each position actuator with a ctrlrange.
+  // One warning for each position actuator with an active ctrlrange.
   for (int i = 0; i < 3; ++i) {
     EXPECT_THAT(TakeWarning(),
                 MatchesRegex(".*ctrlrange.*position.*unsupported.*"));
@@ -2081,7 +2087,7 @@ TEST_F(MujocoParserTest, Motor) {
 
   plant_->Finalize();
 
-  EXPECT_EQ(plant_->get_actuation_input_port().size(), 11);
+  EXPECT_EQ(plant_->get_actuation_input_port().size(), 12);
 
   JointActuatorIndex actuator_index{0};
 
@@ -2170,6 +2176,12 @@ TEST_F(MujocoParserTest, Motor) {
   EXPECT_EQ(position3.name(), "position3");
   EXPECT_EQ(position3.joint().name(), "hinge10");
   EXPECT_EQ(position3.effort_limit(), std::numeric_limits<double>::infinity());
+
+  const JointActuator<double>& position4 =
+      plant_->get_joint_actuator(actuator_index++);
+  EXPECT_EQ(position4.name(), "position4");
+  EXPECT_EQ(position4.joint().name(), "hinge11");
+  EXPECT_EQ(position4.effort_limit(), std::numeric_limits<double>::infinity());
 }
 
 TEST_F(MujocoParserTest, Camera) {
