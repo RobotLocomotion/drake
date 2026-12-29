@@ -746,6 +746,57 @@ class PrismaticToppraTest : public ::testing::Test {
   std::unique_ptr<MultibodyPlant<double>> plant_;
 };
 
+TEST_F(PrismaticToppraTest, InterpolationAtPathEnd) {
+  // For q(s) = s + s² and zero final speed, q̈(end) = 3 s̈(end).
+  const auto path =
+      PiecewisePolynomial<double>::CubicWithContinuousSecondDerivatives(
+          Eigen::Vector2d(0, 1), Eigen::RowVector2d(0, 2), Vector1d(1),
+          Vector1d(3));
+  const auto grid = Eigen::VectorXd::LinSpaced(5, 0, 1);
+  const auto& frame = plant_->GetBodyByName("body").body_frame();
+  const Vector6d limit = Vector6d::Ones();
+  const auto lower = PiecewisePolynomial<double>::FirstOrderHold(
+      Eigen::Vector2d(0, 1),
+      (Eigen::Matrix<double, 6, 2>() << -limit, -0.5 * limit).finished());
+  const PiecewisePolynomial<double> upper(limit);
+
+  auto check = [](Toppra* toppra, double expected) {
+    const auto result = toppra->SolvePathParameterization();
+    ASSERT_TRUE(result);
+    EXPECT_NEAR(3 * result->EvalDerivative(result->end_time(), 2)(0), expected,
+                1e-6);
+  };
+  Toppra acceleration(path, *plant_, grid);
+  acceleration.AddJointAccelerationLimit(Vector1d(-1), Vector1d(1));
+  check(&acceleration, -1);
+
+  Toppra torque(path, *plant_, grid);
+  torque.AddJointTorqueLimit(Vector1d(-1), Vector1d(1));
+  check(&torque, -1);
+
+  Toppra constant(path, *plant_, grid);
+  constant.AddFrameAccelerationLimit(frame, -limit, limit);
+  check(&constant, -1);
+
+  Toppra varying(path, *plant_, grid);
+  varying.AddFrameAccelerationLimit(frame, lower, upper);
+  check(&varying, -0.5);
+}
+
+TEST_F(PrismaticToppraTest, InterpolationAtPathEndWithNonzeroSpeed) {
+  // With q(s) = s - s²/2, q̈ at s = 1 equals -ṡ².
+  const auto path =
+      PiecewisePolynomial<double>::CubicWithContinuousSecondDerivatives(
+          Eigen::Vector2d(0, 1), Eigen::RowVector2d(0, 0.5), Vector1d(1),
+          Vector1d(0));
+  const auto grid = Eigen::VectorXd::LinSpaced(5, 0, 1);
+  Toppra toppra(path, *plant_, grid);
+  toppra.AddJointAccelerationLimit(Vector1d(-1), Vector1d(1));
+
+  EXPECT_TRUE(toppra.SolvePathParameterization(0, 0.9).has_value());
+  EXPECT_FALSE(toppra.SolvePathParameterization(0, 1.1).has_value());
+}
+
 TEST_F(PrismaticToppraTest, TimeOptimalTest) {
   auto path = PiecewisePolynomial<double>::CubicWithContinuousSecondDerivatives(
       Eigen::Vector2d(0, 1), Eigen::RowVector2d(0, 1), Vector1d(0),
@@ -823,7 +874,7 @@ TEST_F(IiwaToppraTest, ConstraintRelaxationTest) {
   // bounds. This replicates the scenario where the forward pass fails due to
   // primal feasibility tolerance gaps inherited from the backward pass.
   std::vector<Eigen::Matrix<Polynomial<double>, Eigen::Dynamic, Eigen::Dynamic>>
-      segments(1);
+      segments(2);
   Eigen::Matrix<Polynomial<double>, 7, 1> poly_mat;
   poly_mat(0, 0) = Polynomial<double>(Eigen::Vector3d(0, -999.99, 500.0));
   poly_mat(1, 0) = Polynomial<double>(Eigen::Vector3d(0, -1000.01, 500.0));
@@ -831,7 +882,13 @@ TEST_F(IiwaToppraTest, ConstraintRelaxationTest) {
     poly_mat(i, 0) = Polynomial<double>(Eigen::Vector3d::Zero());
   }
   segments[0] = poly_mat;
-  std::vector<double> breaks = {0.0, 2.0};
+  // Taper the curvature to zero so the requested end speed is feasible.
+  poly_mat(0, 0) =
+      Polynomial<double>(Eigen::Vector4d(-499.99, 0.01, 500.0, -1000.0 / 6));
+  poly_mat(1, 0) =
+      Polynomial<double>(Eigen::Vector4d(-500.01, -0.01, 500.0, -1000.0 / 6));
+  segments[1] = poly_mat;
+  std::vector<double> breaks = {0.0, 1.0, 2.0};
   PiecewisePolynomial<double> path(segments, breaks);
 
   Eigen::VectorXd gridpoints(3);
