@@ -618,6 +618,7 @@ define_bool_option("WITH_DAQP" "DAQP")
 define_bool_option("WITH_IPOPT" "Ipopt")
 define_bool_option("WITH_NLOPT" "NLopt")
 define_bool_option("WITH_OSQP" "OSQP")
+define_bool_option("WITH_SCIP" "SCIP")
 define_bool_option("WITH_SCS" "SCS")
 
 option(WITH_GUROBI "Build with support for Gurobi" OFF)
