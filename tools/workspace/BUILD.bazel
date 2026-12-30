@@ -56,8 +56,10 @@ filegroup(
         "@qdldl_internal//:drake_repository_metadata.json",
         "@qhull_internal//:drake_repository_metadata.json",
         "@ros_xacro_internal//:drake_repository_metadata.json",
+        "@scip_internal//:drake_repository_metadata.json",
         "@scs_internal//:drake_repository_metadata.json",
         "@sdformat_internal//:drake_repository_metadata.json",
+        "@soplex_internal//:drake_repository_metadata.json",
         "@spral_internal//:drake_repository_metadata.json",
         "@stable_baselines3_internal//:drake_repository_metadata.json",
         "@stduuid_internal//:drake_repository_metadata.json",
@@ -252,6 +254,12 @@ _DRAKE_EXTERNAL_PACKAGE_INSTALLS = ["@%s//:install" % p for p in [
     "//tools/workspace/osqp_internal:enabled": [
         "@osqp_internal//:install",
         "@qdldl_internal//:install",
+    ],
+    "//conditions:default": [],
+}) + select({
+    "//tools/workspace/scip_internal:enabled": [
+        "@scip_internal//:install",
+        "@soplex_internal//:install",
     ],
     "//conditions:default": [],
 }) + select({

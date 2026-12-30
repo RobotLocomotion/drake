@@ -197,6 +197,8 @@ Adjusting open-source dependencies:
   See `NloptSolver::available()` to retrieve this setting at runtime.
 * `WITH_OSQP` (default `ON`). When `ON`, enables the `OsqpSolver` in the build.
   See `OsqpSolver::available()` to retrieve this setting at runtime.
+* `WITH_SCIP` (default `ON`). When `ON`, enables the `ScipSolver` in the build.
+  See `ScipSolver::available()` to retrieve this setting at runtime.
 * `WITH_SCS` (default `ON`). When `ON`, enables the `ScsSolver` in the build.
   See `ScsSolver::available()` to retrieve this setting at runtime.
 * `WITH_LCM_RUNTIME` (default `ON`). When `OFF`, the LGPL-licensed LCM runtime
