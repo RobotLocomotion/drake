@@ -1,11 +1,13 @@
 #include "drake/solvers/scip_solver.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
 #include <gtest/gtest.h>
 
 #include "drake/common/test_utilities/expect_throws_message.h"
+#include "drake/solvers/choose_best_solver.h"
 #include "drake/solvers/mathematical_program.h"
 
 namespace drake {
@@ -192,6 +194,15 @@ GTEST_TEST(ScipSolverTest, RejectNonconvex) {
   prog.AddQuadraticCost(-x * x);
   EXPECT_FALSE(ScipSolver::ProgramAttributesSatisfied(prog));
   DRAKE_EXPECT_THROWS_MESSAGE(ScipSolver().Solve(prog), ".*non-convex.*");
+}
+
+GTEST_TEST(ScipSolverTest, AvailableSolvers) {
+  for (auto type :
+       {ProgramType::kMILP, ProgramType::kMIQP, ProgramType::kMISOCP}) {
+    const auto solvers = GetAvailableSolvers(type);
+    EXPECT_NE(std::find(solvers.begin(), solvers.end(), ScipSolver::id()),
+              solvers.end());
+  }
 }
 
 }  // namespace

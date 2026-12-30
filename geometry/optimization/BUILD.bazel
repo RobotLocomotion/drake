@@ -472,11 +472,11 @@ drake_cc_googletest(
         "//solvers:clarabel_solver",
         "//solvers:clp_solver",
         "//solvers:csdp_solver",
-        "//solvers:gurobi_solver",
         "//solvers:ipopt_solver",
         "//solvers:linear_system_solver",
         "//solvers:mosek_solver",
         "//solvers:osqp_solver",
+        "//solvers:scip_solver",
         "//solvers:scs_solver",
     ],
 )

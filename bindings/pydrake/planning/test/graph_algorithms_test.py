@@ -8,16 +8,10 @@ import scipy.sparse as sp
 from pydrake.common.test_utilities import numpy_compare
 from pydrake.solvers import (
     CommonSolverOption,
-    GurobiSolver,
-    MosekSolver,
+    GetAvailableSolvers,
+    ProgramType,
     SolverOptions,
 )
-
-
-def GurobiOrMosekSolverAvailable():
-    return (MosekSolver().available() and MosekSolver().enabled()) or (
-        GurobiSolver().available() and GurobiSolver().enabled()
-    )
 
 
 class TestGraphAlgorithms(unittest.TestCase):
@@ -92,7 +86,7 @@ class TestGraphAlgorithms(unittest.TestCase):
         self.assertEqual(len(solver.GetSolverOptions().options), 0)
 
         # Test solve max clique.
-        if GurobiOrMosekSolverAvailable():
+        if GetAvailableSolvers(ProgramType.kMILP):
             max_clique = solver.SolveMaxClique(graph)
             # Butteryfly graph has a max clique of 3.
             self.assertEqual(max_clique.sum(), 3)

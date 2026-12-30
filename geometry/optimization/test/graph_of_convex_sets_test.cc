@@ -25,11 +25,11 @@
 #include "drake/solvers/clarabel_solver.h"
 #include "drake/solvers/clp_solver.h"
 #include "drake/solvers/csdp_solver.h"
-#include "drake/solvers/gurobi_solver.h"
 #include "drake/solvers/ipopt_solver.h"
 #include "drake/solvers/linear_system_solver.h"
 #include "drake/solvers/mosek_solver.h"
 #include "drake/solvers/osqp_solver.h"
+#include "drake/solvers/scip_solver.h"
 #include "drake/solvers/scs_solver.h"
 #include "drake/solvers/solver_options.h"
 
@@ -65,17 +65,15 @@ using Vertex = GraphOfConvexSets::Vertex;
 using VertexId = GraphOfConvexSets::VertexId;
 
 using ::testing::AllOf;
+using ::testing::Contains;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
 const double kInf = std::numeric_limits<double>::infinity();
 
 namespace {
-bool MixedIntegerSolverAvailable() {
-  return (solvers::MosekSolver::is_available() &&
-          solvers::MosekSolver::is_enabled()) ||
-         (solvers::GurobiSolver::is_available() &&
-          solvers::GurobiSolver::is_enabled());
+bool MipSolverAvailable() {
+  return !solvers::GetAvailableSolvers(solvers::ProgramType::kMISOCP).empty();
 }
 }  // namespace
 
@@ -279,11 +277,11 @@ class GraphOfConvexSetsTestFixture : public ::testing::Test {
 
     log()->info("Solved convex restriction with {}",
                 restriction_result.get_solver_id().name());
-    // Confirm that we get a convex solver (not an NLP solver).
-    if (MixedIntegerSolverAvailable()) {
-      EXPECT_TRUE(
-          restriction_result.get_solver_id() == solvers::MosekSolver::id() ||
-          restriction_result.get_solver_id() == solvers::GurobiSolver::id());
+    // The restriction is continuous, so a convex solver such as Clp or
+    // Clarabel may take precedence over SCIP. Check for an NLP fallback.
+    if (MipSolverAvailable()) {
+      EXPECT_THAT(solvers::GetAvailableSolvers(solvers::ProgramType::kNLP),
+                  Not(Contains(restriction_result.get_solver_id())));
     }
     EXPECT_TRUE(restriction_result.is_success());
     EXPECT_NEAR(result.get_optimal_cost(),
@@ -590,7 +588,7 @@ TEST_F(TwoPoints, VerifyCostTranscriptionAssignment) {
 
   // The MIP should be successful as well.
   options.convex_relaxation = false;
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     result = g_.SolveShortestPath(*u_, *v_, options);
     EXPECT_TRUE(result.is_success());
     EXPECT_NEAR(result.get_optimal_cost(), 4 * kCostMIP, 1e-6);
@@ -627,7 +625,7 @@ TEST_F(TwoPoints, VerifyTranscriptionAssignmentBaseline) {
 
   // The MIP should be successful as well.
   options.convex_relaxation = false;
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     EXPECT_TRUE(g_.SolveShortestPath(*u_, *v_, options).is_success());
   }
 }
@@ -653,7 +651,7 @@ TEST_F(TwoPoints, VerifyTranscriptionAssignmentkMIP) {
                     {Transcription::kRelaxation, Transcription::kRestriction});
   u_->AddConstraint(u_->x()[0] == 0.0,
                     {Transcription::kRelaxation, Transcription::kRestriction});
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     options.convex_relaxation = false;
     EXPECT_TRUE(g_.SolveShortestPath(*u_, *v_, options).is_success());
   }
@@ -692,7 +690,7 @@ TEST_F(TwoPoints, VerifyTranscriptionAssignmentkRelaxation) {
   EXPECT_TRUE(g_.SolveShortestPath(*u_, *v_, options).is_success());
 
   // Ensure the mip fails.
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     options.convex_relaxation = false;
     EXPECT_FALSE(g_.SolveShortestPath(*u_, *v_, options).is_success());
   }
@@ -730,7 +728,7 @@ TEST_F(TwoPoints, VerifyTranscriptionAssignmentkRestriction) {
   EXPECT_TRUE(g_.SolveConvexRestriction({e_}, options).is_success());
 
   // Ensure the mip fails.
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     options.convex_relaxation = false;
     EXPECT_FALSE(g_.SolveShortestPath(*u_, *v_, options).is_success());
   }
@@ -838,7 +836,7 @@ class ThreePoints : public GraphOfConvexSetsTestFixture {
 // Confirms that we get a helpful error message when we try to solve a problem
 // and no MIP solver is available.
 TEST_F(ThreePoints, NoMixedIntegerSolverAvailable) {
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     return;
   }
 
@@ -931,7 +929,7 @@ TEST_F(ThreePoints, ConvexRelaxation) {
   EXPECT_NEAR(result.GetSolution(e_on_->phi()), 1.0, 1e-6);
   EXPECT_NEAR(result.GetSolution(e_off_->phi()), 0.0, 1e-6);
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -2318,7 +2316,7 @@ GTEST_TEST(ShortestPathTest, InfeasibleProblem) {
   EXPECT_EQ(result.get_solution_result(),
             SolutionResult::kInfeasibleConstraints);
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -2420,7 +2418,7 @@ GTEST_TEST(ShortestPathTest, PhiConstraint) {
   spp.AddEdge(v[0], v[1]);
   spp.AddEdge(v[0], v[2]);
   Edge* edge_13 = spp.AddEdge(v[1], v[3]);
-  spp.AddEdge(v[2], v[3]);
+  Edge* edge_23 = spp.AddEdge(v[2], v[3]);
 
   // |xu - xv|₂²
   Matrix<double, 4, 4> A = Matrix<double, 4, 4>::Identity();
@@ -2443,17 +2441,22 @@ GTEST_TEST(ShortestPathTest, PhiConstraint) {
     if (result.get_solver_id() == solvers::IpoptSolver::id()) {
       return;  // See IpoptTest for details.
     }
-    EXPECT_TRUE(result.is_success());
-    EXPECT_TRUE(CompareMatrices(edge_13->GetSolutionPhiXu(result).value(),
-                                0.5 * Vector2d(1, -1), 1e-6));
-    EXPECT_TRUE(CompareMatrices(edge_13->GetSolutionPhiXv(result).value(),
-                                0.5 * Vector2d(2, 0), 1e-6));
-    // Gurobi's error is *slightly* larger than 1e-6. This puts in a healthy
-    // margin to account for it.
-    EXPECT_NEAR(edge_13->GetSolutionCost(result).value(), 1.0, 1.1e-6);
-    EXPECT_NEAR(result.GetSolution(edge_13->phi()), 0.5, 1e-6);
-    EXPECT_TRUE(CompareMatrices(v[1]->GetSolution(result).value(),
-                                Vector2d(1, -1), 1e-6));
+    ASSERT_TRUE(result.is_success());
+    // Both paths have the same cost. Any split is optimal, so check the
+    // path carrying more flow to avoid dividing by a near-zero flow.
+    const double phi_13 = result.GetSolution(edge_13->phi());
+    const double phi_23 = result.GetSolution(edge_23->phi());
+    EXPECT_NEAR(phi_13 + phi_23, 1, 1e-6);
+    const Edge* edge = phi_13 >= phi_23 ? edge_13 : edge_23;
+    const double phi = result.GetSolution(edge->phi());
+    const Vector2d xu(1, edge == edge_13 ? -1 : 1);
+    EXPECT_TRUE(CompareMatrices(edge->GetSolutionPhiXu(result).value(),
+                                phi * xu, 1e-6));
+    EXPECT_TRUE(CompareMatrices(edge->GetSolutionPhiXv(result).value(),
+                                phi * Vector2d(2, 0), 1e-6));
+    EXPECT_NEAR(edge->GetSolutionCost(result).value(), 2 * phi, 1.1e-6);
+    EXPECT_TRUE(
+        CompareMatrices(edge->u().GetSolution(result).value(), xu, 1e-6));
   }
 
   // Confirm that variables for edges that are turned off are properly set.
@@ -2610,8 +2613,8 @@ GTEST_TEST(ShortestPathTest, RoundedSolution) {
   spp.AddEdge(p4, p3);
 
   // Edges pointing towards source
-  spp.AddEdge(p3, p1);
-  spp.AddEdge(p4, p2);
+  const Edge* back_31 = spp.AddEdge(p3, p1);
+  const Edge* back_42 = spp.AddEdge(p4, p2);
 
   // |xu - xv|₂
   Matrix<double, 2, 4> A;
@@ -2652,34 +2655,31 @@ GTEST_TEST(ShortestPathTest, RoundedSolution) {
     EXPECT_LT(relaxed_result.get_optimal_cost(),
               rounded_result.get_optimal_cost());
 
-    const auto& edges = spp.Edges();
-    for (size_t ii = 0; ii < edges.size(); ++ii) {
-      if (ii < 6) {
-        // Some solvers do not balance the two paths as closely as other
-        // solvers. I am not sure why these solvers perform badly on this
-        // problem.
-        const double tol =
-            (relaxed_result.get_solver_id() == solvers::GurobiSolver::id())
-                ? 1e-1
-            : (relaxed_result.get_solver_id() == solvers::CsdpSolver::id())
-                ? 1e-2
-            : (relaxed_result.get_solver_id() == solvers::ClarabelSolver::id())
-                ? 1e-1  // We tried to tighten the optimality/feasibility
-                        // tolerance of Clarabel but the optimal solution still
-                        // match with the balanced solution very precisely.
-                : 1e-5;
-        EXPECT_NEAR(relaxed_result.GetSolution(edges[ii]->phi()), 0.5, tol);
-      } else if (ii < 10) {
-        EXPECT_LT(relaxed_result.GetSolution(edges[ii]->phi()), 0.5);
-        EXPECT_GT(relaxed_result.GetSolution(edges[ii]->phi()), 0);
-      } else {
-        EXPECT_NEAR(relaxed_result.GetSolution(edges[ii]->phi()), 0, 1e-6);
+    // The relaxation has multiple optimal flows. Check conservation at
+    // each vertex without assuming an equal split between symmetric paths.
+    for (const auto* vertex : spp.Vertices()) {
+      double net_flow = 0;
+      for (const auto* e : vertex->outgoing_edges()) {
+        net_flow += relaxed_result.GetSolution(e->phi());
       }
-      EXPECT_TRUE(rounded_result.GetSolution(edges[ii]->phi()) == 0 ||
-                  rounded_result.GetSolution(edges[ii]->phi()) == 1);
+      for (const auto* e : vertex->incoming_edges()) {
+        net_flow -= relaxed_result.GetSolution(e->phi());
+      }
+      const double expected =
+          vertex == source ? 1 : (vertex == target ? -1 : 0);
+      EXPECT_NEAR(net_flow, expected, 1e-6);
+    }
+    EXPECT_NEAR(relaxed_result.GetSolution(back_31->phi()), 0, 1e-6);
+    EXPECT_NEAR(relaxed_result.GetSolution(back_42->phi()), 0, 1e-6);
+    for (const auto* e : spp.Edges()) {
+      const double phi = relaxed_result.GetSolution(e->phi());
+      EXPECT_GE(phi, -1e-6);
+      EXPECT_LE(phi, 1 + 1e-6);
+      const double rounded_phi = rounded_result.GetSolution(e->phi());
+      EXPECT_TRUE(rounded_phi == 0 || rounded_phi == 1);
     }
 
-    if (!MixedIntegerSolverAvailable()) {
+    if (!MipSolverAvailable()) {
       return;
     }
 
@@ -3064,7 +3064,7 @@ GTEST_TEST(ShortestPathTest, NoPath) {
   DRAKE_EXPECT_THROWS_MESSAGE(spp.GetSolutionPath(*source, *target, result),
                               ".*is_success.*");
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -3100,7 +3100,7 @@ GTEST_TEST(ShortestPathTest, NoPathDetachedSource) {
   EXPECT_EQ(result.get_solution_result(),
             SolutionResult::kInfeasibleConstraints);
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -3136,7 +3136,7 @@ GTEST_TEST(ShortestPathTest, NoPathDetachedTarget) {
   EXPECT_EQ(result.get_solution_result(),
             SolutionResult::kInfeasibleConstraints);
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -3215,7 +3215,7 @@ GTEST_TEST(ShortestPathTest, TobiasToyExample) {
     e->AddCost((e->xu() - e->xv()).squaredNorm());
   }
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -3337,6 +3337,9 @@ GTEST_TEST(ShortestPathTest, Figure9) {
 
   GraphOfConvexSetsOptions options;
   options.convex_relaxation = true;
+  // Resolve the small change in path length near the optimal y-coordinate.
+  options.solver_options.SetOption(solvers::ScipSolver::id(),
+                                   "numerics/feastol", 1e-9);
   auto result = spp.SolveShortestPath(*source, *target, options);
   ASSERT_TRUE(result.is_success());
 
@@ -3360,7 +3363,7 @@ GTEST_TEST(ShortestPathTest, Figure9) {
   //
   // CSDP crashes when fed an infeasible problem so don't test behaviour under
   // CSDP when problem is not integer feasible.
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
