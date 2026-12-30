@@ -9,7 +9,6 @@ licenses(["notice"])  # Apache-2.0
 
 package(default_visibility = ["//visibility:public"])
 
-# Floating-point simplex only. Use Drake's fmt instead of the bundled copy.
 cmake_configure_file(
     name = "configure",
     src = "src/soplex/config.h.in",
@@ -17,6 +16,7 @@ cmake_configure_file(
     cmakelists = ["version.cmake"],
     defines = [
         "CMAKE_BUILD_TYPE=Release",
+        # Use Drake's fmt dependency.
         "SOPLEX_WITH_SYSTEM_FMT",
     ],
 )
@@ -30,6 +30,7 @@ cc_library(
     name = "soplex",
     srcs = glob(
         ["src/soplex/*.cpp"],
+        # Only use the floating-point simplex solver.
         exclude = ["src/soplex/slufactor_rational.cpp"],
     ),
     hdrs = glob([

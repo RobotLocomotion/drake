@@ -10,8 +10,6 @@ licenses(["notice"])  # Apache-2.0
 
 package(default_visibility = ["//visibility:public"])
 
-# Use SoPlex for LP relaxations. Disable optional plugins
-# requiring additional dependencies, including symmetry detection.
 cmake_configure_file(
     name = "configure",
     src = "src/scip/config.h.in",
@@ -21,6 +19,7 @@ cmake_configure_file(
         "CMAKE_BUILD_TYPE=Release",
         "SCIP_ROUNDING_FE",
         "SCIP_THREADSAFE",
+        # Use the dummy task-processing interface to avoid a threading backend.
         "TPI_NONE",
     ],
 )
@@ -86,13 +85,14 @@ cc_wrap_static_archive_hidden(
     static_archive_name = "scip_lpi",
 )
 
-# Matches src/CMakeLists.txt for the C API, without optional NLP solvers.
 cc_library(
     name = "scip",
+    # Follow upstream src/CMakeLists.txt for the SCIP C API.
     srcs = glob(
         ["src/scip/*.c"],
         exclude = [
             "src/scip/*_xyz.c",
+            # These optional NLP interfaces require additional solvers.
             "src/scip/nlpi_conopt.c",
             "src/scip/nlpi_filtersqp.c",
             "src/scip/nlpi_worhp.c",
@@ -105,6 +105,7 @@ cc_library(
         "src/scip/certificate.cpp",
         "src/scip/presol_milp.cpp",
         "src/scip/rational.cpp",
+        # Disable symmetry detection to avoid an extra dependency.
         "src/symmetry/compute_symmetry_none.cpp",
         "src/tclique/tclique_branch.c",
         "src/tclique/tclique_coloring.c",
