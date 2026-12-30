@@ -57,6 +57,7 @@ filegroup(
         "@qhull_internal//:drake_repository_metadata.json",
         "@ros_xacro_internal//:drake_repository_metadata.json",
         "@scip_internal//:drake_repository_metadata.json",
+        "@scipsdp_internal//:drake_repository_metadata.json",
         "@scs_internal//:drake_repository_metadata.json",
         "@sdformat_internal//:drake_repository_metadata.json",
         "@soplex_internal//:drake_repository_metadata.json",
@@ -259,6 +260,7 @@ _DRAKE_EXTERNAL_PACKAGE_INSTALLS = ["@%s//:install" % p for p in [
 }) + select({
     "//tools/workspace/scip_internal:enabled": [
         "@scip_internal//:install",
+        "@scipsdp_internal//:install",
         "@soplex_internal//:install",
     ],
     "//conditions:default": [],

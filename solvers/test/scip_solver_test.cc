@@ -87,6 +87,58 @@ GTEST_TEST(ScipSolverTest, RotatedLorentzCone) {
   EXPECT_NEAR(result.get_optimal_cost(), 0, kTol);
 }
 
+GTEST_TEST(ScipSolverTest, MixedIntegerSemidefinite) {
+  MathematicalProgram prog;
+  const auto b = prog.NewBinaryVariables<2>();
+  const auto X = prog.NewSymmetricContinuousVariables<3>();
+  prog.AddPositiveSemidefiniteConstraint(X);
+  for (int i = 0; i < 3; ++i) {
+    prog.AddLinearEqualityConstraint(X(i, i) == 1);
+  }
+  prog.AddLinearEqualityConstraint(X(0, 1) == 0.8 * b[0]);
+  prog.AddLinearEqualityConstraint(X(0, 2) == 0.8 * b[1]);
+  prog.AddLinearEqualityConstraint(X(1, 2) == 0);
+  prog.AddLinearCost(-2 * b[0] - b[1]);
+  // Both binaries being one satisfies every 2x2 minor, but det(X) < 0.
+  EXPECT_EQ(ChooseBestSolver(prog), ScipSolver::id());
+  const ScipSolver solver;
+  const auto result = solver.Solve(prog);
+  ASSERT_TRUE(result.is_success());
+  EXPECT_NEAR(result.get_optimal_cost(), -2, kTol);
+  EXPECT_NEAR(result.GetSolution(b[0]), 1, kTol);
+  EXPECT_NEAR(result.GetSolution(b[1]), 0, kTol);
+  EXPECT_TRUE(
+      prog.CheckSatisfied(prog.GetAllConstraints(), result.get_x_val(), kTol));
+  prog.AddLinearConstraint(b[0] + b[1] >= 2);
+  EXPECT_EQ(solver.Solve(prog).get_solution_result(),
+            SolutionResult::kInfeasibleConstraints);
+}
+
+GTEST_TEST(ScipSolverTest, LinearMatrixInequality) {
+  MathematicalProgram prog;
+  const auto b = prog.NewBinaryVariables<1>();
+  const auto t = prog.NewContinuousVariables<1>();
+  prog.AddBoundingBoxConstraint(0, 10, t);
+  // By the Schur complement, t >= (1 + b)^2 + 1. Split b across two
+  // entries of the binding to exercise repeated variables.
+  Eigen::Matrix3d F0;
+  F0 << 0, 1, 1, 1, 1, 0, 1, 0, 1;
+  Eigen::Matrix3d Ft = Eigen::Matrix3d::Zero();
+  Ft(0, 0) = 1;
+  Eigen::Matrix3d Fb = Eigen::Matrix3d::Zero();
+  Fb(0, 1) = Fb(1, 0) = 1;
+  prog.AddLinearMatrixInequalityConstraint({F0, 0.25 * Fb, Ft, 0.75 * Fb},
+                                           {b, t, b});
+  prog.AddLinearCost(t[0] - 4 * b[0]);
+  const auto result = ScipSolver().Solve(prog);
+  ASSERT_TRUE(result.is_success());
+  EXPECT_NEAR(result.GetSolution(b[0]), 1, kTol);
+  EXPECT_NEAR(result.GetSolution(t[0]), 5, kTol);
+  EXPECT_NEAR(result.get_optimal_cost(), 1, kTol);
+  EXPECT_TRUE(
+      prog.CheckSatisfied(prog.GetAllConstraints(), result.get_x_val(), kTol));
+}
+
 GTEST_TEST(ScipSolverTest, NormCostAndQuadraticConstraint) {
   MathematicalProgram prog;
   const auto x = prog.NewContinuousVariables<1>();
@@ -197,8 +249,8 @@ GTEST_TEST(ScipSolverTest, RejectNonconvex) {
 }
 
 GTEST_TEST(ScipSolverTest, AvailableSolvers) {
-  for (auto type :
-       {ProgramType::kMILP, ProgramType::kMIQP, ProgramType::kMISOCP}) {
+  for (auto type : {ProgramType::kMILP, ProgramType::kMIQP,
+                    ProgramType::kMISOCP, ProgramType::kMISDP}) {
     const auto solvers = GetAvailableSolvers(type);
     EXPECT_NE(std::find(solvers.begin(), solvers.end(), ScipSolver::id()),
               solvers.end());

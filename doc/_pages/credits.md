@@ -160,6 +160,7 @@ all of their maintainers, whose work is essential to Drake's success:
   * [nlopt](https://github.com/stevengj/nlopt)
   * [osqp](https://github.com/osqp)
   * [SCIP](https://github.com/scipopt/scip)
+  * [SCIP-SDP](https://github.com/scipopt/SCIP-SDP)
   * [scs](https://github.com/cvxgrp/scs)
   * [SoPlex](https://github.com/scipopt/soplex)
   * [spral](https://ralna.github.io/spral/)

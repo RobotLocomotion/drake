@@ -55,6 +55,7 @@ load("//tools/workspace/qdldl_internal:repository.bzl", "qdldl_internal_reposito
 load("//tools/workspace/qhull_internal:repository.bzl", "qhull_internal_repository")  # noqa
 load("//tools/workspace/ros_xacro_internal:repository.bzl", "ros_xacro_internal_repository")  # noqa
 load("//tools/workspace/scip_internal:repository.bzl", "scip_internal_repository")
+load("//tools/workspace/scipsdp_internal:repository.bzl", "scipsdp_internal_repository")  # noqa
 load("//tools/workspace/scs_internal:repository.bzl", "scs_internal_repository")
 load("//tools/workspace/sdformat_internal:repository.bzl", "sdformat_internal_repository")  # noqa
 load("//tools/workspace/snopt:repository.bzl", "snopt_repository")
@@ -128,6 +129,7 @@ def _add_internal_repositories():
     qhull_internal_repository(name = "qhull_internal", mirrors = mirrors)
     ros_xacro_internal_repository(name = "ros_xacro_internal", mirrors = mirrors)  # noqa
     scip_internal_repository(name = "scip_internal", mirrors = mirrors)
+    scipsdp_internal_repository(name = "scipsdp_internal", mirrors = mirrors)
     scs_internal_repository(name = "scs_internal", mirrors = mirrors)
     sdformat_internal_repository(name = "sdformat_internal", mirrors = mirrors)
     soplex_internal_repository(name = "soplex_internal", mirrors = mirrors)

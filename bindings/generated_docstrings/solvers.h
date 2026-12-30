@@ -10212,9 +10212,15 @@ Precondition:
         const char* doc =
 R"""(An interface to `SCIP <https://www.scipopt.org/>`_ for mixed-integer
 convex optimization. Supports binary and continuous variables, linear
-and convex quadratic costs and constraints, L2 norm costs, and Lorentz
-and rotated Lorentz cone constraints. Dual solutions and variable
-scaling are unsupported.
+and convex quadratic costs and constraints, L2 norm costs, Lorentz and
+rotated Lorentz cones, positive semidefinite constraints and linear
+matrix inequalities. Dual solutions and variable scaling are
+unsupported.
+
+For semidefinite constraints Drake uses
+[SCIP-SDP](https://github.com/scipopt/SCIP-SDP) with LP outer
+approximation. The plugin adds cutting planes that separate violated
+semidefinite constraints. SDP relaxations are disabled.
 
 SCIP is built with SoPlex for LP relaxations. To disable it, use the
 Bazel flag ``--//tools/flags:with_scip=false`` or the CMake option

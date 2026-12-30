@@ -1076,6 +1076,7 @@ drake_cc_variant_library(
         ":specific_options",
         "//common:scope_exit",
         "@scip_internal//:scip",
+        "@scipsdp_internal//:scipsdp",
     ],
 )
 

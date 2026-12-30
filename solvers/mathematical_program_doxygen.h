@@ -215,7 +215,7 @@
  *    <td align="center">♦</td>
  *    <td align="center">♦</td>
  *    <td align="center">♦</td>
- *    <td></td>
+ *    <td align="center">♦</td>
  * </tr>
  * <tr><td>
  * @ref drake::solvers::MixedIntegerBranchAndBound "naive branch-and-bound"

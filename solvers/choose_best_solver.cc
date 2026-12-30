@@ -246,7 +246,9 @@ void GetAvailableSolversHelper(
           // Dispreferred (cannot handle free variables).
           CsdpSolver,
           // Dispreferred (ADMM, low accuracy).
-          ScsSolver>(result);
+          ScsSolver,
+          // Prefer dedicated SDP solvers over LP outer approximation.
+          ScipSolver>(result);
       // Dispreferred (generic nonlinear solvers). I strongly
       // suggest NOT to use these solvers for SDP. These gradient-based
       // solvers ignore the convexity of the problem, and also these solvers
@@ -283,6 +285,12 @@ void GetAvailableSolversHelper(
       return;
     }
     case ProgramType::kMISDP: {
+      if (!conservative) {
+        // Drake can reformulate small matrix blocks for MOSEK as linear or
+        // rotated Lorentz cone constraints.
+        AddSolverIfAvailable<MosekSolver>(result);
+      }
+      AddSolverIfAvailable<ScipSolver>(result);
       return;
     }
     case ProgramType::kQuadraticCostConicConstraint: {
@@ -296,8 +304,7 @@ void GetAvailableSolversHelper(
           // Dispreferred solver (ADMM, low accuracy).
           ScsSolver>(result);
       if (!conservative) {
-        // SCIP supports second-order cones but not semidefinite or
-        // exponential cones.
+        // SCIP does not support exponential cones.
         AddSolverIfAvailable<ScipSolver>(result);
       }
       return;
@@ -364,18 +371,13 @@ SolverId ChooseBestSolver(const MathematicalProgram& prog) {
     }
     case ProgramType::kMILP:
     case ProgramType::kMIQP:
-    case ProgramType::kMISOCP: {
+    case ProgramType::kMISOCP:
+    case ProgramType::kMISDP: {
       return ChooseFirstMatchingSolver(
           prog, solver_ids,
           ", please manually instantiate MixedIntegerBranchAndBound and solve "
           "the problem if the problem size is small, typically with less than "
           "a dozen of binary variables.");
-    }
-    case ProgramType::kMISDP: {
-      throw std::runtime_error(
-          "ChooseBestSolver():MISDP problems are not well-supported yet. You "
-          "can try Drake's implementation MixedIntegerBranchAndBound for small "
-          "sized MISDPs.");
     }
   }
   DRAKE_UNREACHABLE();

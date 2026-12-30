@@ -43,6 +43,7 @@ bool CheckAttributes(const MathematicalProgram& prog,
           ProgramAttribute::kQuadraticConstraint,
           ProgramAttribute::kLorentzConeConstraint,
           ProgramAttribute::kRotatedLorentzConeConstraint,
+          ProgramAttribute::kPositiveSemidefiniteConstraint,
           ProgramAttribute::kBinaryVariable});
   return internal::CheckConvexSolverAttributes(
       prog, solver_capabilities.access(), "ScipSolver", explanation);

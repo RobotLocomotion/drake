@@ -78,7 +78,7 @@ class ChooseBestSolverTest : public ::testing::Test {
     }
     DRAKE_EXPECT_THROWS_MESSAGE(
         ChooseBestSolver(prog_),
-        "There is no available solver for the optimization program");
+        "There is no available solver for the optimization program.*");
   }
 
  protected:
@@ -206,7 +206,43 @@ TEST_F(ChooseBestSolverTest, PositiveSemidefiniteConstraint) {
   prog_.AddPositiveSemidefiniteConstraint(
       (Matrix2<symbolic::Variable>() << x_(0), x_(1), x_(1), x_(2)).finished());
   CheckBestSolver({mosek_solver_.get(), clarabel_solver_.get(),
-                   csdp_solver_.get(), scs_solver_.get()});
+                   csdp_solver_.get(), scs_solver_.get(), scip_solver_.get()});
+  CheckGetAvailableSolvers(prog_);
+}
+
+TEST_F(ChooseBestSolverTest, MixedIntegerSemidefinite) {
+  prog_.NewBinaryVariables<1>();
+  prog_.AddPositiveSemidefiniteConstraint(
+      prog_.NewSymmetricContinuousVariables<3>());
+  if (ScipSolver::is_available()) {
+    CheckBestSolver(ScipSolver::id());
+  } else {
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        ChooseBestSolver(prog_),
+        "There is no available solver for the optimization program, please "
+        "manually instantiate MixedIntegerBranchAndBound.*");
+  }
+  CheckGetAvailableSolvers(prog_);
+  // With a quadratic objective this falls back to the kUnknown solver list,
+  // where MOSEK would otherwise be considered before SCIP.
+  prog_.AddQuadraticCost(x_[0] * x_[0]);
+  CheckBestSolver({scip_solver_.get()});
+}
+
+TEST_F(ChooseBestSolverTest, MosekLowDimensionalMisdpAccepted) {
+  prog_.NewBinaryVariables<1>();
+  prog_.AddLinearMatrixInequalityConstraint(x_[0] *
+                                            Eigen::Matrix2d::Identity());
+  EXPECT_TRUE(MosekSolver::ProgramAttributesSatisfied(prog_));
+  prog_.AddLinearCost(x_[0]);
+  CheckBestSolver({mosek_solver_.get(), scip_solver_.get()});
+  const auto cost = prog_.AddQuadraticCost(x_[0] * x_[0]);
+  CheckBestSolver({mosek_solver_.get(), scip_solver_.get()});
+  prog_.RemoveCost(cost);
+
+  prog_.AddLinearMatrixInequalityConstraint(x_[1] *
+                                            Eigen::Matrix3d::Identity());
+  EXPECT_FALSE(MosekSolver::ProgramAttributesSatisfied(prog_));
   CheckGetAvailableSolvers(prog_);
 }
 

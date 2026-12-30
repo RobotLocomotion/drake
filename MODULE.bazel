@@ -369,6 +369,7 @@ use_repo(
     "qdldl_internal",
     "qhull_internal",
     "scip_internal",
+    "scipsdp_internal",
     "scs_internal",
     "sdformat_internal",
     "soplex_internal",
