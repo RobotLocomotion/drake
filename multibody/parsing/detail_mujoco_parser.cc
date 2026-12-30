@@ -20,6 +20,7 @@
 #include "drake/geometry/proximity/obb.h"
 #include "drake/geometry/proximity/obj_to_surface_mesh.h"
 #include "drake/geometry/shape_specification.h"
+#include "drake/geometry/utilities.h"
 #include "drake/lcm/drake_lcm.h"
 #include "drake/math/rigid_transform.h"
 #include "drake/math/rotation_matrix.h"
@@ -1738,7 +1739,7 @@ class MujocoParser {
     WarnUnsupportedElement(*node, "lengthrange");
   }
 
-  void ParseContact(XMLElement* node) {
+  void ParseContactPairs(XMLElement* node) {
     if (!plant_->geometry_source_is_registered()) {
       // No need to parse contacts if there is no SceneGraph registered.
       return;
@@ -1756,8 +1757,19 @@ class MujocoParser {
     // MultibodyPlant guarantees that the numeric values match.
     int frame_group = model_instance_;
 
-    auto geom_id_from_name = [&inspector, &geom_ids,
+    auto geom_id_from_name = [this, &inspector, &geom_ids,
                               frame_group](const std::string& name) {
+      // MultibodyPlant Register__Geometry methods automatically change the
+      // geometry name to model_instance_name::geometry_name, except in the
+      // default model instance (see GetScopedName() in multibody_plant.cc), and
+      // GeometryInstance then trims the result. Cope with both changes here.
+      const std::string scoped_name =
+          geometry::internal::CanonicalizeStringName(
+              model_instance_ == default_model_instance()
+                  ? name
+                  : fmt::format("{}::{}",
+                                plant_->GetModelInstanceName(model_instance_),
+                                name));
       for (GeometryId id : geom_ids) {
         // Only match geometry loaded from the current model instance.
         int candidate_frame_group =
@@ -1766,11 +1778,7 @@ class MujocoParser {
           continue;
         }
 
-        // MultibodyPlant Register__Geometry methods automatically change the
-        // geometry name to model_instance_name::geometry_name (in
-        // MultibodyPlant::GetScopedName). Cope with that change here.
-        const std::string candidate_name = inspector.GetName(id);
-        if (candidate_name.ends_with(name)) {
+        if (inspector.GetName(id) == scoped_name) {
           return id;
         }
       }
@@ -1859,6 +1867,16 @@ class MujocoParser {
           geometry::GeometrySet({geom1_id}),
           geometry::GeometrySet({geom2_id})));
     }
+  }
+
+  void ParseContactExcludes(XMLElement* node) {
+    if (!plant_->geometry_source_is_registered()) {
+      // No need to parse contacts if there is no SceneGraph registered.
+      return;
+    }
+
+    geometry::CollisionFilterManager manager =
+        scene_graph_->collision_filter_manager();
 
     for (XMLElement* exclude_node = node->FirstChildElement("exclude");
          exclude_node;
@@ -2166,11 +2184,18 @@ class MujocoParser {
       ParseActuator(actuator_node);
     }
 
-    // Parses the model's contact elements.
+    // Parses the model's contact elements. In MuJoCo, a contact pair always
+    // takes precedence over a body exclusion, no matter the order in which they
+    // were declared, so we need to apply all of the exclusions first.
     for (XMLElement* contact_node = node->FirstChildElement("contact");
          contact_node;
          contact_node = contact_node->NextSiblingElement("contact")) {
-      ParseContact(contact_node);
+      ParseContactExcludes(contact_node);
+    }
+    for (XMLElement* contact_node = node->FirstChildElement("contact");
+         contact_node;
+         contact_node = contact_node->NextSiblingElement("contact")) {
+      ParseContactPairs(contact_node);
     }
 
     // Parses the model's equality elements.
