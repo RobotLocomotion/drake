@@ -325,9 +325,13 @@ def _enumerate_field_types(schema):
 
     # Dataclasses offer a public API for introspection.
     if dataclasses.is_dataclass(schema):
-        return {
-            field.name: field.type for field in dataclasses.fields(schema)
-        }
+        fields = dataclasses.fields(schema)
+        if any(isinstance(field.type, str) for field in fields):
+            # Resolve postponed annotations, but keep only dataclass fields
+            # (e.g., not ClassVar or InitVar annotations).
+            hints = typing.get_type_hints(schema)
+            return {field.name: hints[field.name] for field in fields}
+        return {field.name: field.type for field in fields}
 
     # Drake's DefAttributesUsingSerialize offers (hidden) introspection.
     fields = getattr(schema, "__fields__", None)
@@ -779,7 +783,8 @@ def yaml_load_typed(
             a ``Mapping[str, ...]`` where the mapping's value type is one of
             those two categories. If a non-None ``defaults`` is provided, then
             ``schema`` can be ``None`` and will use ``type(defaults)`` in that
-            case.
+            case. For string annotations, use trusted dataclasses whose types
+            ``typing.get_type_hints`` can resolve.
         data: The string of YAML data to be loaded. Exactly one of either
             ``data`` or ``filename`` must be provided.
         filename: The filename of YAML data to be loaded. Exactly one of either
@@ -1056,7 +1061,8 @@ def yaml_dump_typed(
             ``type(data)``. This either must be a ``dataclass``, a C++ class
             bound using pybind11 and ``DefAttributesUsingSerialize``, or a
             ``Mapping[str, ...]`` where the mapping's value type is one of
-            those two categories.
+            those two categories. For string annotations, use trusted
+            dataclasses whose types ``typing.get_type_hints`` can resolve.
         child_name: If provided, dumps using given name as the document root,
             with the ``data`` nested underneath.
         defaults: If provided, then only data that differs from the given

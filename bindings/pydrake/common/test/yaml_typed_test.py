@@ -1223,6 +1223,21 @@ class TestYamlTypedReadAcceptance(unittest.TestCase):
     and should be roughly kept in sync with the test cases in that file.
     """
 
+    def test_string_annotations(self):
+        # Postponed annotations leave strings in the dataclass fields.
+        @dc.dataclass
+        class Options:
+            label: typing.ClassVar[str] = "example"
+            nested: "InnerStruct" = dc.field(default_factory=InnerStruct)
+            indices: "list[int]" = dc.field(default_factory=list)
+
+        data = "nested: {inner_value: 2.5}\nindices: [3, 5]\n"
+        expected = Options(nested=InnerStruct(inner_value=2.5), indices=[3, 5])
+        self.assertEqual(yaml_load_typed(schema=Options, data=data), expected)
+        dumped = yaml_dump_typed(expected)
+        self.assertNotIn("label", dumped)
+        self.assertEqual(yaml_load_typed(schema=Options, data=dumped), expected)
+
     def test_load_string(self):
         data = dedent("""
         value:
