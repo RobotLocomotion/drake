@@ -96,6 +96,7 @@ drake_cc_package_library(
         ":program_attribute",
         ":projected_gradient_descent_solver",
         ":rotation_constraint",
+        ":scip_solver",
         ":scs_clarabel_common",
         ":scs_solver",
         ":sdpa_free_format",
@@ -187,6 +188,7 @@ drake_cc_library(
         ":mosek_solver",
         ":nlopt_solver",
         ":osqp_solver",
+        ":scip_solver",
         ":scs_solver",
         ":snopt_solver",
         "@abseil_cpp_internal//absl/container:inlined_vector",
@@ -645,6 +647,7 @@ drake_cc_library(
         ":mosek_solver",
         ":nlopt_solver",
         ":osqp_solver",
+        ":scip_solver",
         ":scs_solver",
         ":snopt_solver",
         ":solver_type_converter",
@@ -1055,6 +1058,30 @@ drake_cc_variant_library(
 )
 
 drake_cc_variant_library(
+    name = "scip_solver",
+    opt_in_condition = "//tools/workspace/scip_internal:enabled",
+    srcs_always = ["scip_solver_common.cc"],
+    srcs_enabled = ["scip_solver.cc"],
+    srcs_disabled = ["no_scip.cc"],
+    hdrs = ["scip_solver.h"],
+    deps = [
+        ":solver_base",
+    ],
+    implementation_deps_always = [
+        ":aggregate_costs_constraints",
+        ":mathematical_program",
+    ],
+    implementation_deps_enabled = [
+        ":clarabel_solver",
+        ":mathematical_program_result",
+        ":specific_options",
+        "//common:scope_exit",
+        "@scip_internal//:scip",
+        "@scipsdp_internal//:scipsdp",
+    ],
+)
+
+drake_cc_variant_library(
     name = "daqp_solver",
     opt_in_condition = "//tools/workspace/daqp_internal:enabled",
     srcs_always = ["daqp_solver_common.cc"],
@@ -1450,6 +1477,18 @@ drake_cc_googletest(
 )
 
 drake_cc_googletest(
+    name = "scip_solver_test",
+    opt_in_condition = "//tools/workspace/scip_internal:enabled",
+    deps = [
+        ":choose_best_solver",
+        ":clarabel_solver",
+        ":mathematical_program",
+        ":scip_solver",
+        "//common/test_utilities:expect_throws_message",
+    ],
+)
+
+drake_cc_googletest(
     name = "daqp_solver_test",
     opt_in_condition = "//tools/workspace/daqp_internal:enabled",
     deps = [
@@ -1486,6 +1525,7 @@ drake_cc_googletest(
         ":mosek_solver_disabled",
         ":nlopt_solver_disabled",
         ":osqp_solver_disabled",
+        ":scip_solver_disabled",
         ":scs_solver_disabled",
         ":snopt_solver_disabled",
         "//common/test_utilities:expect_throws_message",
@@ -2090,6 +2130,7 @@ drake_cc_googletest(
         ":clarabel_solver",
         ":clp_solver",
         ":csdp_solver",
+        ":daqp_solver",
         ":equality_constrained_qp_solver",
         ":get_program_type",
         ":gurobi_solver",
@@ -2099,6 +2140,7 @@ drake_cc_googletest(
         ":mosek_solver",
         ":nlopt_solver",
         ":osqp_solver",
+        ":scip_solver",
         ":scs_solver",
         ":snopt_solver",
         "//common/test_utilities:expect_throws_message",
@@ -2138,6 +2180,7 @@ drake_cc_googletest(
         ":nlopt_solver",
         ":osqp_solver",
         ":quadratic_program_examples",
+        ":scip_solver",
         ":scs_solver",
         ":snopt_solver",
         ":solve",

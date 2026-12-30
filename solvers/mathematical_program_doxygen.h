@@ -211,6 +211,12 @@
  *    <td align="center">♦</td>
  *    <td></td>
  * </tr>
+ * <tr><td><a href="https://www.scipopt.org/">SCIP</a></td>
+ *    <td align="center">♦</td>
+ *    <td align="center">♦</td>
+ *    <td align="center">♦</td>
+ *    <td align="center">♦</td>
+ * </tr>
  * <tr><td>
  * @ref drake::solvers::MixedIntegerBranchAndBound "naive branch-and-bound"
  * </td>

@@ -2,6 +2,7 @@
 #include "drake/solvers/mosek_solver.h"
 /* clang-format on */
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -36,6 +37,24 @@ namespace {
 // case, the explanation can be nullptr in which case it is ignored.
 bool CheckAttributes(const MathematicalProgram& prog,
                      std::string* explanation) {
+  // MOSEK cannot combine integer and semidefinite variables. Drake lowers
+  // 1x1 and 2x2 blocks to linear and rotated cone constraints, respectively.
+  if (prog.required_capabilities().contains(
+          ProgramAttribute::kBinaryVariable)) {
+    const auto needs_sdp = [](const auto& binding) {
+      return binding.evaluator()->matrix_rows() > 2;
+    };
+    const auto& psd = prog.positive_semidefinite_constraints();
+    const auto& lmi = prog.linear_matrix_inequality_constraints();
+    if (std::any_of(psd.begin(), psd.end(), needs_sdp) ||
+        std::any_of(lmi.begin(), lmi.end(), needs_sdp)) {
+      if (explanation != nullptr) {
+        *explanation =
+            "Mosek does not support mixed-integer semidefinite programs.";
+      }
+      return false;
+    }
+  }
   static const never_destroyed<ProgramAttributes> solver_capabilities(
       std::initializer_list<ProgramAttribute>{
           ProgramAttribute::kLinearEqualityConstraint,

@@ -13,6 +13,7 @@
 #include "drake/solvers/mosek_solver.h"
 #include "drake/solvers/nlopt_solver.h"
 #include "drake/solvers/osqp_solver.h"
+#include "drake/solvers/scip_solver.h"
 #include "drake/solvers/scs_solver.h"
 #include "drake/solvers/snopt_solver.h"
 #include "drake/solvers/test/mathematical_program_test_util.h"
@@ -153,6 +154,9 @@ double OptimizationProgram::GetSolverSolutionDefaultCompareTolerance(
   }
   if (solver_id == OsqpSolver::id()) {
     return 1E-4;
+  }
+  if (solver_id == ScipSolver::id()) {
+    return 1E-5;
   }
   if (solver_id == ScsSolver::id()) {
     return 1E-3;  // Scs is not very accurate.

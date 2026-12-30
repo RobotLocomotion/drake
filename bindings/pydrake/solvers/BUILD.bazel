@@ -67,6 +67,7 @@ drake_pybind_library(
         "solvers_py_nlopt.cc",
         "solvers_py_options.cc",
         "solvers_py_osqp.cc",
+        "solvers_py_scip.cc",
         "solvers_py_scs.cc",
         "solvers_py_sdpa_free_format.cc",
         "solvers_py_semidefinite_relaxation.cc",
@@ -208,6 +209,17 @@ drake_py_unittest(
     args = select({
         "//tools/workspace/osqp_internal:enabled": [],
         "//conditions:default": ["TestOsqpSolver.unavailable"],
+    }),
+    deps = [
+        ":solvers",
+    ],
+)
+
+drake_py_unittest(
+    name = "scip_solver_test",
+    args = select({
+        "//tools/workspace/scip_internal:enabled": [],
+        "//conditions:default": ["TestScipSolver.unavailable"],
     }),
     deps = [
         ":solvers",
