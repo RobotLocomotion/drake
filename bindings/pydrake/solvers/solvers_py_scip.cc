@@ -23,7 +23,11 @@ void DefineSolversScip(py::module_ m) {
       .def_ro("solve_time", &ScipSolverDetails::solve_time,
           doc.ScipSolverDetails.solve_time.doc)
       .def_ro("objective_bound", &ScipSolverDetails::objective_bound,
-          doc.ScipSolverDetails.objective_bound.doc);
+          doc.ScipSolverDetails.objective_bound.doc)
+      .def_ro("clarabel_solves", &ScipSolverDetails::clarabel_solves,
+          doc.ScipSolverDetails.clarabel_solves.doc)
+      .def_ro("clarabel_cuts", &ScipSolverDetails::clarabel_cuts,
+          doc.ScipSolverDetails.clarabel_cuts.doc);
   AddValueInstantiation<ScipSolverDetails>(m);
 }
 

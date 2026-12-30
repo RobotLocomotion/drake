@@ -17,6 +17,10 @@ struct ScipSolverDetails {
   double solve_time{};
   /** Best lower bound on the objective at termination. */
   double objective_bound{};
+  /** Number of continuous conic relaxations attempted with Clarabel. */
+  int clarabel_solves{};
+  /** Number of supporting inequalities submitted to SCIP from Clarabel. */
+  int clarabel_cuts{};
 };
 
 /** An interface to [SCIP](https://www.scipopt.org/) for mixed-integer convex
@@ -32,6 +36,19 @@ relaxations are disabled.
 
 SCIP is built with SoPlex for LP relaxations. To disable it, use the Bazel flag
 `--//tools/flags:with_scip=false` or the CMake option `-DWITH_SCIP=OFF`.
+
+For mixed-integer second-order cone programs, set the integer SCIP parameter
+`relaxing/clarabel/freq` to 0 to solve the continuous conic relaxation at
+the root, or 1 to solve it at every node. A positive frequency n selects
+depths divisible by n. The default is -1 (disabled). This option requires
+a build with Clarabel. The relaxation supports linear costs and constraints,
+L2 norm costs and both kinds of Lorentz cone. Programs with quadratic or
+semidefinite terms use the standard SCIP path.
+
+Clarabel supplies supporting inequalities to SCIP's LP relaxation and
+candidate solutions for SCIP to check. SCIP retains responsibility for
+computing bounds and pruning nodes. A presolve or heuristic may finish the
+problem before Clarabel is called.
 
 Use SCIP parameter names in SolverOptions, e.g., `limits/time` (double,
 seconds) or `limits/nodes` (int). Pass Boolean values as 0 or 1 and character

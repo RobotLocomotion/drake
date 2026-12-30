@@ -1072,6 +1072,7 @@ drake_cc_variant_library(
         ":mathematical_program",
     ],
     implementation_deps_enabled = [
+        ":clarabel_solver",
         ":mathematical_program_result",
         ":specific_options",
         "//common:scope_exit",
@@ -1480,6 +1481,7 @@ drake_cc_googletest(
     opt_in_condition = "//tools/workspace/scip_internal:enabled",
     deps = [
         ":choose_best_solver",
+        ":clarabel_solver",
         ":mathematical_program",
         ":scip_solver",
         "//common/test_utilities:expect_throws_message",

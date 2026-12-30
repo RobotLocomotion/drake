@@ -1,6 +1,7 @@
 import unittest
 
 from pydrake.solvers import (
+    ClarabelSolver,
     MathematicalProgram,
     ScipSolver,
     ScipSolverDetails,
@@ -34,6 +35,26 @@ class TestScipSolver(unittest.TestCase):
         self.assertAlmostEqual(
             details.objective_bound, result.get_optimal_cost(), places=5
         )
+        self.assertEqual(details.clarabel_solves, 0)
+        self.assertEqual(details.clarabel_cuts, 0)
+
+    @unittest.skipUnless(ClarabelSolver().available(), "Requires Clarabel")
+    def test_clarabel_relaxation(self):
+        prog = MathematicalProgram()
+        b = prog.NewBinaryVariables(1)[0]
+        t = prog.NewContinuousVariables(1)[0]
+        prog.AddLorentzConeConstraint([t, 2 * b - 0.75, 1.0])
+        prog.AddLinearCost(t)
+        options = SolverOptions()
+        options.SetOption(ScipSolver.id(), "presolving/maxrounds", 0)
+        options.SetOption(ScipSolver.id(), "presolving/maxrestarts", 0)
+        options.SetOption(ScipSolver.id(), "relaxing/clarabel/freq", 0)
+        result = ScipSolver().Solve(prog, None, options)
+        self.assertTrue(result.is_success())
+        self.assertAlmostEqual(result.get_optimal_cost(), 1.25, places=5)
+        details = result.get_solver_details()
+        self.assertEqual(details.clarabel_solves, 1)
+        self.assertGreater(details.clarabel_cuts, 0)
 
     def test_misdp(self):
         prog = MathematicalProgram()

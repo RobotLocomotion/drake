@@ -8,6 +8,7 @@
 
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/solvers/choose_best_solver.h"
+#include "drake/solvers/clarabel_solver.h"
 #include "drake/solvers/mathematical_program.h"
 
 namespace drake {
@@ -85,6 +86,104 @@ GTEST_TEST(ScipSolverTest, RotatedLorentzCone) {
   EXPECT_NEAR(result.GetSolution(b), 1, kTol);
   EXPECT_NEAR(result.GetSolution(t), 2, kTol);
   EXPECT_NEAR(result.get_optimal_cost(), 0, kTol);
+}
+
+GTEST_TEST(ScipSolverTest, ClarabelRelaxation) {
+  MathematicalProgram prog;
+  // Mix the variable order and include an objective offset. The optimum of
+  // the relaxation is fractional, so SCIP still needs to enforce integrality.
+  const auto x = prog.NewContinuousVariables<1>()[0];
+  const auto b = prog.NewBinaryVariables<1>()[0];
+  const auto t = prog.NewContinuousVariables<1>()[0];
+  prog.AddBoundingBoxConstraint(-2, 2, x);
+  prog.AddLinearEqualityConstraint(x == 2 * b - 0.75);
+  prog.AddLorentzConeConstraint(Vector3<Expression>(t, x, 1));
+  prog.AddLinearCost(2 * t - 5);
+  const ScipSolver solver;
+  SolverOptions options;
+  options.SetOption(solver.id(), "presolving/maxrounds", 0);
+  options.SetOption(solver.id(), "presolving/maxrestarts", 0);
+  options.SetOption(solver.id(), "relaxing/clarabel/freq", 1);
+  options.SetOption(solver.id(), "limits/time", 10.);
+  if (!ClarabelSolver::is_available()) {
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        solver.Solve(prog, {}, options),
+        "Unknown SCIP parameter: relaxing/clarabel/freq");
+    return;
+  }
+  const auto result = solver.Solve(prog, {}, options);
+  ASSERT_TRUE(result.is_success());
+  EXPECT_NEAR(result.get_optimal_cost(), -2.5, kTol);
+  EXPECT_NEAR(result.GetSolution(b), 0, kTol);
+  const auto& details = result.get_solver_details<ScipSolver>();
+  EXPECT_GT(details.clarabel_solves, 0);
+  EXPECT_GT(details.clarabel_cuts, 0);
+  EXPECT_NEAR(details.objective_bound, -2.5, kTol);
+  EXPECT_EQ(solver.Solve(prog).get_solver_details<ScipSolver>().clarabel_solves,
+            0);
+}
+
+GTEST_TEST(ScipSolverTest, ClarabelRotatedAndNormCost) {
+  if (!ClarabelSolver::is_available()) GTEST_SKIP();
+  MathematicalProgram prog;
+  const auto b = prog.NewBinaryVariables<1>();
+  const auto t = prog.NewContinuousVariables<1>()[0];
+  prog.AddRotatedLorentzConeConstraint(Vector3<Expression>(t, 2, b[0] + 1));
+  prog.AddLinearCost(t - 2 * b[0]);
+  prog.AddL2NormCost(Eigen::Vector2d(1, 0), Eigen::Vector2d(-0.75, 1), b);
+  SolverOptions options;
+  options.SetOption(ScipSolver::id(), "presolving/maxrounds", 0);
+  options.SetOption(ScipSolver::id(), "relaxing/clarabel/freq", 0);
+  options.SetOption(ScipSolver::id(), "heuristics/locks/freq", -1);
+  const auto result = ScipSolver().Solve(prog, {}, options);
+  ASSERT_TRUE(result.is_success());
+  EXPECT_NEAR(result.GetSolution(b)[0], 1, kTol);
+  EXPECT_NEAR(result.get_optimal_cost(), std::sqrt(1.0625), kTol);
+  EXPECT_GE(result.get_solver_details<ScipSolver>().clarabel_cuts, 2);
+
+  // Quadratic terms disable this optional relaxation.
+  prog.AddQuadraticCost(pow(b[0] - 1, 2));
+  const auto quadratic = ScipSolver().Solve(prog, {}, options);
+  ASSERT_TRUE(quadratic.is_success());
+  EXPECT_NEAR(quadratic.get_optimal_cost(), std::sqrt(1.0625), kTol);
+  EXPECT_EQ(quadratic.get_solver_details<ScipSolver>().clarabel_solves, 0);
+}
+
+GTEST_TEST(ScipSolverTest, ClarabelNodeFrequency) {
+  if (!ClarabelSolver::is_available()) GTEST_SKIP();
+  // A vertex cover of a five-cycle needs at least three selected vertices.
+  // The minimum norm is sqrt(1 + 3(0.6)^2 + 2(0.4)^2).
+  MathematicalProgram prog;
+  const auto b = prog.NewBinaryVariables<5>();
+  const auto t = prog.NewContinuousVariables<1>()[0];
+  VectorX<Expression> z(7);
+  z[0] = t;
+  z[1] = 1;
+  for (int i = 0; i < b.size(); ++i) {
+    prog.AddLinearConstraint(b[i] + b[(i + 1) % b.size()] >= 1);
+    z[i + 2] = b[i] - 0.4;
+  }
+  prog.AddLorentzConeConstraint(z);
+  prog.AddLinearCost(t);
+  // Keep the root relaxation fractional and avoid restarts.
+  SolverOptions options;
+  const ScipSolver solver;
+  options.SetOption(solver.id(), "presolving/maxrounds", 0);
+  options.SetOption(solver.id(), "presolving/maxrestarts", 0);
+  options.SetOption(solver.id(), "separating/maxroundsroot", 0);
+  options.SetOption(solver.id(), "separating/maxrounds", 0);
+  for (int freq : {0, 1}) {
+    options.SetOption(solver.id(), "relaxing/clarabel/freq", freq);
+    const auto result = solver.Solve(prog, {}, options);
+    ASSERT_TRUE(result.is_success());
+    EXPECT_NEAR(result.get_optimal_cost(), std::sqrt(2.4), kTol);
+    const auto& details = result.get_solver_details<ScipSolver>();
+    if (freq == 0) {
+      EXPECT_EQ(details.clarabel_solves, 1);
+    } else {
+      EXPECT_GT(details.clarabel_solves, 1);
+    }
+  }
 }
 
 GTEST_TEST(ScipSolverTest, MixedIntegerSemidefinite) {

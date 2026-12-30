@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -18,6 +20,7 @@
 #include "drake/common/scope_exit.h"
 #include "drake/common/text_logging.h"
 #include "drake/solvers/aggregate_costs_constraints.h"
+#include "drake/solvers/clarabel_solver.h"
 #include "drake/solvers/mathematical_program.h"
 #include "drake/solvers/mathematical_program_result.h"
 #include "drake/solvers/specific_options.h"
@@ -187,13 +190,237 @@ class QuadraticTerms {
 
 enum class Cone { kLorentz, kRotated, kNormCost };
 
+// An optional SCIP relaxator. Reuse a continuous copy of the lifted MISOCP
+// throughout the tree. Only its variable bounds change at each node.
+// TODO(Alexandre.Amice): Build the relaxation from Drake's linear rows and
+// lifted cones in one step, then attach the fully initialized callback to SCIP.
+class ClarabelRelaxation {
+ public:
+  DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(ClarabelRelaxation);
+  ClarabelRelaxation() = default;
+
+  // Register the native frequency and priority parameters before SetOptions.
+  // Defer allocating the model until we know that it will be used.
+  static SCIP_RELAX* Register(SCIP* scip) {
+    if (!ClarabelSolver::is_available() || !ClarabelSolver::is_enabled()) {
+      return nullptr;
+    }
+    SCIP_RELAX* plugin{};
+    Check(SCIPincludeRelaxBasic(
+        scip, &plugin, "clarabel", "Clarabel conic relaxation",
+        /*priority=*/10, /*freq=*/-1, Execute, nullptr));
+    return plugin;
+  }
+
+  static std::unique_ptr<ClarabelRelaxation> MakeIfEnabled(
+      SCIP* scip, SCIP_RELAX* plugin, const MathematicalProgram& prog) {
+    if (!plugin || SCIPrelaxGetFreq(plugin) < 0 ||
+        SCIPgetNOrigBinVars(scip) == 0 ||
+        (prog.lorentz_cone_constraints().empty() &&
+         prog.rotated_lorentz_cone_constraints().empty() &&
+         prog.l2norm_costs().empty()) ||
+        !prog.quadratic_costs().empty() ||
+        !prog.quadratic_constraints().empty() ||
+        !prog.positive_semidefinite_constraints().empty() ||
+        !prog.linear_matrix_inequality_constraints().empty()) {
+      return nullptr;
+    }
+    auto relaxation = std::make_unique<ClarabelRelaxation>();
+    SCIPrelaxSetData(plugin,
+                     reinterpret_cast<SCIP_RELAXDATA*>(relaxation.get()));
+    return relaxation;
+  }
+
+  // Capture the cone coordinates before SCIP presolves the problem.
+  void RecordCone(const std::vector<SCIP_VAR*>& vars, Cone kind) {
+    cones_.push_back({vars, kind, std::nullopt});
+  }
+
+  void Initialize(SCIP* scip, ScipSolverDetails* details) {
+    details_ = details;
+    const int n = SCIPgetNOrigVars(scip);
+    vars_.assign(SCIPgetOrigVars(scip), SCIPgetOrigVars(scip) + n);
+    const auto x = program_.NewContinuousVariables(n);
+    Eigen::VectorXd cost(n);
+    for (int i = 0; i < n; ++i) {
+      cost[i] = SCIPvarGetObj(vars_[i]);
+    }
+    program_.AddLinearCost(cost, SCIPgetOrigObjoffset(scip), x);
+
+    // Include the linking equations z = A*x + b and all other linear rows.
+    // The nonlinear constraints are exactly the cones recorded by AddCone.
+    SCIP_CONSHDLR* linear = SCIPfindConshdlr(scip, "linear");
+    for (int i = 0; i < SCIPgetNOrigConss(scip); ++i) {
+      SCIP_CONS* cons = SCIPgetOrigConss(scip)[i];
+      if (SCIPconsGetHdlr(cons) != linear) {
+        continue;
+      }
+      const int size = SCIPgetNVarsLinear(scip, cons);
+      if (size == 0) continue;
+      VectorXDecisionVariable columns(size);
+      for (int j = 0; j < size; ++j) {
+        columns[j] = x[SCIPvarGetProbindex(SCIPgetVarsLinear(scip, cons)[j])];
+      }
+      const Eigen::Map<const Eigen::RowVectorXd> row(
+          SCIPgetValsLinear(scip, cons), size);
+      const double lb = FromScipBound(scip, SCIPgetLhsLinear(scip, cons));
+      const double ub = FromScipBound(scip, SCIPgetRhsLinear(scip, cons));
+      if (lb == ub) {
+        program_.AddLinearEqualityConstraint(row, lb, columns);
+      } else {
+        program_.AddLinearConstraint(row, lb, ub, columns);
+      }
+    }
+    for (auto& cone : cones_) {
+      VectorXDecisionVariable z(cone.vars.size());
+      for (int i = 0; i < z.size(); ++i) {
+        z[i] = x[SCIPvarGetProbindex(cone.vars[i])];
+      }
+      if (cone.kind == Cone::kRotated) {
+        cone.binding = program_.AddRotatedLorentzConeConstraint(z);
+      } else {
+        cone.binding = program_.AddLorentzConeConstraint(z);
+      }
+    }
+    bounds_ = program_.AddBoundingBoxConstraint(0, 0, x).evaluator();
+  }
+
+ private:
+  struct ConeData {
+    std::vector<SCIP_VAR*> vars;
+    Cone kind{Cone::kLorentz};
+    std::optional<Binding<Constraint>> binding;
+  };
+
+  // Dual multipliers need only give us a direction. Repair each one to lie
+  // in the dual cone before adding the globally valid inequality yᵀz >= 0.
+  // Thus SCIP's LP establishes the bound, even when Clarabel's answer is
+  // approximate or presolve has rescaled the objective.
+  static SCIP_RETCODE AddCut(SCIP* scip, ConeData* cone, Eigen::VectorXd y,
+                             SCIP_RESULT* result, int* count) {
+    const bool rotated = cone->kind == Cone::kRotated;
+    const int head = rotated ? 2 : 1;
+    if (!y.allFinite() || y.head(head).minCoeff() <= SCIPepsilon(scip)) {
+      return SCIP_OKAY;
+    }
+    y /= y.head(head).maxCoeff();
+    if (SCIPisZero(scip, y.head(head).minCoeff())) return SCIP_OKAY;
+    // For z₀ z₁ >= ||z_tail||² the dual has 4 y₀ y₁ >= ||y_tail||².
+    const double radius = rotated ? 2 * std::sqrt(y[0] * y[1]) : 1;
+    auto tail = y.tail(y.size() - head);
+    const double norm = tail.stableNorm();
+    if (!std::isfinite(norm) || SCIPisZero(scip, norm)) return SCIP_OKAY;
+    tail *= std::min(1., radius * (1 - SCIPepsilon(scip)) / norm);
+    SCIP_ROW* row{};
+    SCIP_CALL(SCIPcreateEmptyRowUnspec(scip, &row, "clarabel", 0,
+                                       SCIPinfinity(scip), false, false, true));
+    ScopeExit release([&] {
+      SCIPreleaseRow(scip, &row);
+    });
+    SCIP_CALL(
+        SCIPaddVarsToRow(scip, row, y.size(), cone->vars.data(), y.data()));
+    if (SCIPisCutApplicable(scip, row)) {
+      SCIP_Bool infeasible{};
+      SCIP_CALL(SCIPaddRow(scip, row, true, &infeasible));
+      ++*count;
+      *result = infeasible ? SCIP_CUTOFF : SCIP_SEPARATED;
+    }
+    return SCIP_OKAY;
+  }
+
+  SCIP_RETCODE Solve(SCIP* scip, SCIP_RESULT* result) {
+    const int n = vars_.size();
+    Eigen::VectorXd lb(n), ub(n);
+    for (int i = 0; i < n; ++i) {
+      SCIP_VAR* var = SCIPvarGetTransVar(vars_[i]);
+      if (var == nullptr) return SCIP_OKAY;
+      lb[i] = FromScipBound(scip, SCIPcomputeVarLbLocal(scip, var));
+      ub[i] = FromScipBound(scip, SCIPcomputeVarUbLocal(scip, var));
+      if (lb[i] > ub[i]) return SCIP_OKAY;
+    }
+    bounds_->set_bounds(lb, ub);
+    SolverOptions options;
+    options.SetOption(CommonSolverOption::kMaxThreads, 1);
+    double limit{};
+    SCIP_CALL(SCIPgetRealParam(scip, "limits/time", &limit));
+    if (!SCIPisInfinity(scip, limit)) {
+      const double remaining = limit - SCIPgetSolvingTime(scip);
+      if (remaining <= 0) return SCIP_OKAY;
+      options.SetOption(ClarabelSolver::id(), "time_limit", remaining);
+    }
+    ++details_->clarabel_solves;
+    const auto solution = solver_.Solve(program_, {}, options);
+    if (!solution.is_success() || !solution.get_x_val().allFinite()) {
+      // A failed or infeasible relaxation is not a certificate of cutoff.
+      return SCIP_OKAY;
+    }
+    *result = SCIP_SUCCESS;
+    for (auto& cone : cones_) {
+      SCIP_CALL(AddCut(scip, &cone, solution.GetDualSolution(*cone.binding),
+                       result, &details_->clarabel_cuts));
+      if (*result == SCIP_CUTOFF) return SCIP_OKAY;
+    }
+
+    // Let SCIP validate integrality and feasibility in the original model
+    // before accepting an incumbent (including all auxiliary variables).
+    // SCIPgetOrigVars lists the binary variables first.
+    const int num_binary = SCIPgetNOrigBinVars(scip);
+    for (int i = 0; i < num_binary; ++i) {
+      if (!SCIPisFeasIntegral(scip, solution.get_x_val()[i])) return SCIP_OKAY;
+    }
+    SCIP_SOL* candidate{};
+    SCIP_CALL(SCIPcreateOrigSol(scip, &candidate, nullptr));
+    ScopeExit release([&] {
+      SCIPfreeSol(scip, &candidate);
+    });
+    for (int i = 0; i < n; ++i) {
+      SCIP_CALL(
+          SCIPsetSolVal(scip, candidate, vars_[i], solution.get_x_val()[i]));
+    }
+    SCIP_Bool stored{};
+    SCIP_CALL(
+        SCIPtrySol(scip, candidate, false, false, true, true, true, &stored));
+    return SCIP_OKAY;
+  }
+
+  static SCIP_DECL_RELAXEXEC(Execute) {
+    *result = SCIP_DIDNOTRUN;
+    // The approximate primal objective is unsafe for pruning. Convey
+    // the dual information through valid cuts for SCIP to price in its LP.
+    *lowerbound = -SCIPinfinity(scip);
+    auto* self = reinterpret_cast<ClarabelRelaxation*>(SCIPrelaxGetData(relax));
+    if (!self || SCIPinProbing(scip) || SCIPinDive(scip)) {
+      return SCIP_OKAY;
+    }
+    // Adding a row can cause SCIP to call us again at the same node.
+    // Our model omits LP cuts, so solving it again could repeat forever.
+    const SCIP_Longint node = SCIPgetNTotalNodes(scip);
+    if (self->last_node_ == node || SCIPisStopped(scip)) return SCIP_OKAY;
+    self->last_node_ = node;
+    try {
+      return self->Solve(scip, result);
+    } catch (const std::exception& e) {
+      log()->error("SCIP Clarabel relaxation failed: {}", e.what());
+      return SCIP_ERROR;
+    }
+  }
+
+  SCIP_Longint last_node_{-1};
+  ScipSolverDetails* details_{};
+  MathematicalProgram program_;
+  const ClarabelSolver solver_;
+  std::vector<SCIP_VAR*> vars_;
+  std::vector<ConeData> cones_;
+  std::shared_ptr<BoundingBoxConstraint> bounds_;
+};
+
 // Introduce z = A*x + b. For a norm cost, introduce a separate epigraph
 // variable t. For a cone constraint the leading entry (or pair) of z plays
 // this role. The rotated cone requires both leading entries to be nonnegative.
 void AddCone(SCIP* scip, const std::vector<SCIP_VAR*>& x,
              const std::vector<int>& indices,
              const Eigen::SparseMatrix<double>& A, const Eigen::VectorXd& b,
-             Cone cone) {
+             Cone cone, ClarabelRelaxation* relaxation) {
   const double inf = SCIPinfinity(scip);
   const int head =
       cone == Cone::kNormCost ? 0 : (cone == Cone::kRotated ? 2 : 1);
@@ -223,7 +450,9 @@ void AddCone(SCIP* scip, const std::vector<SCIP_VAR*>& x,
                                           z.data() + head, nullptr, nullptr, 0,
                                           t, 1, 0));
     AddConstraint(scip, cons);
+    if (relaxation && head == 0) z.insert(z.begin(), t);
   }
+  if (relaxation) relaxation->RecordCone(z, cone);
 }
 
 // SCIP-SDP represents sum_i x_i A_i - A_0 ⪰ 0 using the nonzero
@@ -323,7 +552,8 @@ void AddSemidefiniteConstraints(SCIP* scip, const MathematicalProgram& prog,
 }
 
 void AddConstraints(SCIP* scip, const MathematicalProgram& prog,
-                    const std::vector<SCIP_VAR*>& x) {
+                    const std::vector<SCIP_VAR*>& x,
+                    ClarabelRelaxation* relaxation) {
   for (const auto& binding : prog.GetAllLinearConstraints()) {
     const auto& c = *binding.evaluator();
     AddRows(scip, x, prog.FindDecisionVariableIndices(binding.variables()),
@@ -345,17 +575,17 @@ void AddConstraints(SCIP* scip, const MathematicalProgram& prog,
   for (const auto& binding : prog.lorentz_cone_constraints()) {
     const auto& c = *binding.evaluator();
     AddCone(scip, x, prog.FindDecisionVariableIndices(binding.variables()),
-            c.A(), c.b(), Cone::kLorentz);
+            c.A(), c.b(), Cone::kLorentz, relaxation);
   }
   for (const auto& binding : prog.rotated_lorentz_cone_constraints()) {
     const auto& c = *binding.evaluator();
     AddCone(scip, x, prog.FindDecisionVariableIndices(binding.variables()),
-            c.A(), c.b(), Cone::kRotated);
+            c.A(), c.b(), Cone::kRotated, relaxation);
   }
   for (const auto& binding : prog.l2norm_costs()) {
     const auto& c = *binding.evaluator();
     AddCone(scip, x, prog.FindDecisionVariableIndices(binding.variables()),
-            c.get_sparse_A(), c.b(), Cone::kNormCost);
+            c.get_sparse_A(), c.b(), Cone::kNormCost, relaxation);
   }
 }
 
@@ -422,6 +652,8 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
     static const logging::Warn log_once(
         "ScipSolver doesn't support variable scaling.");
   }
+  // The plugin borrows the relaxation until SCIPfree.
+  std::unique_ptr<ClarabelRelaxation> relaxation;
   SCIP* scip{};
   Check(SCIPcreate(&scip));
   ScopeExit cleanup([&] {
@@ -440,6 +672,7 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
   } else {
     Check(SCIPincludeDefaultPlugins(scip));
   }
+  SCIP_RELAX* plugin = ClarabelRelaxation::Register(scip);
   SetOptions(scip, options);
   Check(SCIPcreateProbBasic(scip, "Drake"));
   auto& details = result->SetSolverDetailsType<ScipSolverDetails>();
@@ -485,7 +718,9 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
     terms.AddLinear(t, -1);
     terms.AddConstraintTo(scip, -SCIPinfinity(scip), 0);
   }
-  AddConstraints(scip, prog, x);
+  relaxation = ClarabelRelaxation::MakeIfEnabled(scip, plugin, prog);
+  AddConstraints(scip, prog, x, relaxation.get());
+  if (relaxation) relaxation->Initialize(scip, &details);
   AddSemidefiniteConstraints(scip, prog, x);
   AddInitialGuess(scip, x, initial_guess);
   Check(SCIPsolve(scip));

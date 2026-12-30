@@ -10226,6 +10226,20 @@ SCIP is built with SoPlex for LP relaxations. To disable it, use the
 Bazel flag ``--//tools/flags:with_scip=false`` or the CMake option
 ``-DWITH_SCIP=OFF``.
 
+For mixed-integer second-order cone programs, set the integer SCIP
+parameter ``relaxing/clarabel/freq`` to 0 to solve the continuous
+conic relaxation at the root, or 1 to solve it at every node. A
+positive frequency n selects depths divisible by n. The default is -1
+(disabled). This option requires a build with Clarabel. The relaxation
+supports linear costs and constraints, L2 norm costs and both kinds of
+Lorentz cone. Programs with quadratic or semidefinite terms use the
+standard SCIP path.
+
+Clarabel supplies supporting inequalities to SCIP's LP relaxation and
+candidate solutions for SCIP to check. SCIP retains responsibility for
+computing bounds and pruning nodes. A presolve or heuristic may finish
+the problem before Clarabel is called.
+
 Use SCIP parameter names in SolverOptions, e.g., ``limits/time``
 (double, seconds) or ``limits/nodes`` (int). Pass Boolean values as 0
 or 1 and character values as single-character strings. Reaching a
@@ -10276,6 +10290,18 @@ SolutionResult∷kSolutionFound.)""";
 R"""(Statistics available via
 MathematicalProgramResult∷get_solver_details() after
 ScipSolver∷Solve().)""";
+        // Symbol: drake::solvers::ScipSolverDetails::clarabel_cuts
+        struct /* clarabel_cuts */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc =
+R"""(Number of supporting inequalities submitted to SCIP from Clarabel.)""";
+        } clarabel_cuts;
+        // Symbol: drake::solvers::ScipSolverDetails::clarabel_solves
+        struct /* clarabel_solves */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc =
+R"""(Number of continuous conic relaxations attempted with Clarabel.)""";
+        } clarabel_solves;
         // Symbol: drake::solvers::ScipSolverDetails::objective_bound
         struct /* objective_bound */ {
           // Source: drake/solvers/scip_solver.h
