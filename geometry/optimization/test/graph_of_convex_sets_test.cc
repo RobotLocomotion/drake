@@ -507,6 +507,12 @@ TEST_F(TwoPoints, ReportCorrectSolverId) {
   EXPECT_TRUE(result.is_success());
   EXPECT_EQ(result.get_solver_id(), options.restriction_solver->solver_id());
 
+  // Without a restriction solver, it should use options.solver.
+  GraphOfConvexSetsOptions fallback_options;
+  fallback_options.solver = &clp;
+  result = g_.SolveConvexRestriction({e_}, fallback_options);
+  EXPECT_EQ(result.get_solver_id(), clp.solver_id());
+
   // With the rounding on, the reported solver should be the restriction solver
   options.max_rounded_paths = 1;
   result = g_.SolveShortestPath(*u_, *v_, options);

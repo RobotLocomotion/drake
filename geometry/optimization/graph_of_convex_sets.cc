@@ -2295,6 +2295,8 @@ MathematicalProgramResult GraphOfConvexSets::SolveConvexRestriction(
   std::unique_ptr<solvers::SolverInterface> default_solver;
   if (options.restriction_solver) {
     solver = options.restriction_solver;
+  } else if (options.solver) {
+    solver = options.solver;
   } else {
     default_solver = solvers::MakeSolver(solvers::ChooseBestSolver(*prog));
     solver = default_solver.get();
