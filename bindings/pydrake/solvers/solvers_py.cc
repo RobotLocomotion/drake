@@ -40,6 +40,7 @@ top-level documentation for :py:mod:`pydrake.math`.
   internal::DefineSolversNlopt(m);
   internal::DefineSolversOsqp(m);
   internal::DefineSolversProjectedGradientDescent(m);
+  internal::DefineSolversScip(m);
   internal::DefineSolversScs(m);
   internal::DefineSolversSnopt(m);
   internal::DefineSolversUnrevisedLemke(m);
