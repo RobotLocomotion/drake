@@ -2378,6 +2378,59 @@ TEST_F(MujocoParserTest, ContactPairNameSuffix) {
   }
 }
 
+// The registered name of a geometry has no model prefix in the default model
+// instance, and loses the leading whitespace of the model name. A contact pair
+// must find the geometry in both cases.
+TEST_F(MujocoParserTest, ContactPairNameScoping) {
+  const std::string xml = R"""(
+<mujoco model="test">
+  <default>
+    <geom type="sphere" size="1"/>
+  </default>
+  <worldbody>
+    <body name="finger">
+      <freejoint/>
+      <geom name="pad"/>
+    </body>
+    <body name="object">
+      <freejoint/>
+      <geom name="ball"/>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="finger" body2="object"/>
+    <pair geom1="pad" geom2="ball"/>
+  </contact>
+</mujoco>
+)""";
+
+  internal::CollisionFilterGroupResolver resolver{plant_};
+  ParsingWorkspace w{options_,  package_map_, diagnostic_policy_,
+                     &builder_, plant_,       &resolver,
+                     NoSelect};
+  wrapper_.MergeModel({DataSource::kContents, &xml}, "test",
+                      default_model_instance(), w);
+  resolver.Resolve(diagnostic_policy_);
+  const std::optional<ModelInstanceIndex> padded =
+      AddModelFromString(xml, " padded");
+  ASSERT_TRUE(padded.has_value());
+
+  const SceneGraphInspector<double>& inspector =
+      scene_graph_->model_inspector();
+  for (const ModelInstanceIndex& instance :
+       {default_model_instance(), *padded}) {
+    SCOPED_TRACE(plant_->GetModelInstanceName(instance));
+    auto get_geometry = [&](const std::string& body) {
+      return inspector.GetGeometries(
+          plant_->GetBodyFrameIdOrThrow(
+              plant_->GetBodyByName(body, instance).index()),
+          Role::kProximity)[0];
+    };
+    EXPECT_FALSE(inspector.CollisionFiltered(get_geometry("finger"),
+                                             get_geometry("object")));
+  }
+}
+
 // A contact pair takes precedence over the exclusion of its bodies, no matter
 // how the elements are ordered or grouped.
 TEST_F(MujocoParserTest, ContactPairOverridesExclude) {

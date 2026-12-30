@@ -20,6 +20,7 @@
 #include "drake/geometry/proximity/obb.h"
 #include "drake/geometry/proximity/obj_to_surface_mesh.h"
 #include "drake/geometry/shape_specification.h"
+#include "drake/geometry/utilities.h"
 #include "drake/lcm/drake_lcm.h"
 #include "drake/math/rigid_transform.h"
 #include "drake/math/rotation_matrix.h"
@@ -1759,10 +1760,16 @@ class MujocoParser {
     auto geom_id_from_name = [this, &inspector, &geom_ids,
                               frame_group](const std::string& name) {
       // MultibodyPlant Register__Geometry methods automatically change the
-      // geometry name to model_instance_name::geometry_name (in
-      // MultibodyPlant::GetScopedName). Cope with that change here.
-      const std::string scoped_name = fmt::format(
-          "{}::{}", plant_->GetModelInstanceName(model_instance_), name);
+      // geometry name to model_instance_name::geometry_name, except in the
+      // default model instance (see GetScopedName() in multibody_plant.cc), and
+      // GeometryInstance then trims the result. Cope with both changes here.
+      const std::string scoped_name =
+          geometry::internal::CanonicalizeStringName(
+              model_instance_ == default_model_instance()
+                  ? name
+                  : fmt::format("{}::{}",
+                                plant_->GetModelInstanceName(model_instance_),
+                                name));
       for (GeometryId id : geom_ids) {
         // Only match geometry loaded from the current model instance.
         int candidate_frame_group =
