@@ -1,0 +1,60 @@
+# -*- bazel -*-
+
+load("@drake//tools/install:install.bzl", "install")
+load("@drake//tools/skylark:cc.bzl", "cc_library")
+load("@drake//tools/workspace:generate_file.bzl", "generate_file")
+
+licenses(["notice"])  # Apache-2.0
+
+package(default_visibility = ["//visibility:public"])
+
+generate_file(
+    name = "src/scipsdpgithash.c",
+    content = '#define SCIPSDP_GITHASH "unknown"\n',
+)
+
+# Build the SCIP 10 plugins with SDPS=none. SCIP-SDP separates violated
+# semidefinite constraints using LAPACK and solves LP relaxations with SoPlex.
+cc_library(
+    name = "scipsdp",
+    srcs = glob(
+        ["src/scipsdp/*.c"],
+        exclude = [
+            "src/scipsdp/main.c",
+            "src/scipsdp/prop_sdpsymmetry.c",
+            "src/scipsdp/sdpsymmetry.c",
+            "src/scipsdp/sorttpllex.c",
+        ],
+    ) + [
+        "src/sdpi/lapack_interface.c",
+        "src/sdpi/sdpi.c",
+        "src/sdpi/sdpiclock.c",
+        "src/sdpi/sdpisolver_none.c",
+        "src/sdpi/sdpsolchecker.c",
+        "src/sdpi/solveonevarsdp.c",
+    ],
+    hdrs = glob(["src/*/*.h"]) + [
+        "src/scipsdp/sorttpllex.c",
+        ":src/scipsdpgithash.c",
+    ],
+    copts = [
+        "-DNDEBUG",
+        "-fvisibility=hidden",
+        "-w",
+    ],
+    includes = ["src"],
+    isystem = True,
+    linkstatic = True,
+    deps = [
+        "@blas",
+        "@lapack",
+        "@scip_internal//:scip",
+    ],
+)
+
+install(
+    name = "install",
+    docs = ["LICENSE"],
+)
+
+exports_files(["drake_repository_metadata.json"])

@@ -11,6 +11,7 @@
 #include "drake/solvers/mosek_solver.h"
 #include "drake/solvers/nlopt_solver.h"
 #include "drake/solvers/osqp_solver.h"
+#include "drake/solvers/scip_solver.h"
 #include "drake/solvers/scs_solver.h"
 #include "drake/solvers/snopt_solver.h"
 
@@ -51,6 +52,7 @@ using AllSolvers = ::testing::Types<  //
     MosekSolver,                      //
     NloptSolver,                      //
     OsqpSolver,                       //
+    ScipSolver,                       //
     ScsSolver,                        //
     SnoptSolver>;
 INSTANTIATE_TYPED_TEST_SUITE_P(All, DisabledSolverTest, AllSolvers);

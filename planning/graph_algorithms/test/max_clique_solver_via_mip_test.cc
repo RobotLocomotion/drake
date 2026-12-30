@@ -9,8 +9,7 @@
 #include "drake/common/test_utilities/eigen_matrix_compare.h"
 #include "drake/common/test_utilities/expect_throws_message.h"
 #include "drake/planning/graph_algorithms/test/common_graphs.h"
-#include "drake/solvers/gurobi_solver.h"
-#include "drake/solvers/mosek_solver.h"
+#include "drake/solvers/choose_best_solver.h"
 
 namespace drake {
 namespace planning {
@@ -29,10 +28,7 @@ void TestMaxCliqueViaMip(
   MaxCliqueSolverViaMip solver{};
 
   // If mixed integer solver is available, find the max clique.
-  if ((solvers::MosekSolver::is_available() &&
-       solvers::MosekSolver::is_enabled()) ||
-      (solvers::GurobiSolver::is_available() &&
-       solvers::GurobiSolver::is_enabled())) {
+  if (!solvers::GetAvailableSolvers(solvers::ProgramType::kMILP).empty()) {
     VectorX<bool> max_clique_inds = solver.SolveMaxClique(adjacency_matrix);
     EXPECT_EQ(max_clique_inds.cast<int>().sum(), expected_size);
     bool solution_match_found = false;

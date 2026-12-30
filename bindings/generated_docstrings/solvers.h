@@ -51,6 +51,7 @@
 // #include "drake/solvers/program_attribute.h"
 // #include "drake/solvers/projected_gradient_descent_solver.h"
 // #include "drake/solvers/rotation_constraint.h"
+// #include "drake/solvers/scip_solver.h"
 // #include "drake/solvers/scs_clarabel_common.h"
 // #include "drake/solvers/scs_solver.h"
 // #include "drake/solvers/sdpa_free_format.h"
@@ -10205,6 +10206,93 @@ Precondition:
           const char* doc = R"""(Getter for b.)""";
         } b;
       } RotatedLorentzConeConstraint;
+      // Symbol: drake::solvers::ScipSolver
+      struct /* ScipSolver */ {
+        // Source: drake/solvers/scip_solver.h
+        const char* doc =
+R"""(An interface to `SCIP <https://www.scipopt.org/>`_ for mixed-integer
+convex optimization. Supports binary and continuous variables, linear
+and convex quadratic costs and constraints, L2 norm costs, Lorentz and
+rotated Lorentz cones, positive semidefinite constraints and linear
+matrix inequalities. Dual solutions and variable scaling are
+unsupported.
+
+For semidefinite constraints Drake uses
+[SCIP-SDP](https://github.com/scipopt/SCIP-SDP) with LP outer
+approximation. The plugin adds cutting planes that separate violated
+semidefinite constraints. SDP relaxations are disabled.
+
+SCIP is built with SoPlex for LP relaxations. To disable it, use the
+Bazel flag ``--//tools/flags:with_scip=false`` or the CMake option
+``-DWITH_SCIP=OFF``.
+
+Use SCIP parameter names in SolverOptions, e.g., ``limits/time``
+(double, seconds) or ``limits/nodes`` (int). Pass Boolean values as 0
+or 1 and character values as single-character strings. Reaching a
+time, node, primal, or dual limit returns
+SolutionResult∷kIterationLimit and the best feasible solution, if any.
+Reaching a requested gap tolerance counts as
+SolutionResult∷kSolutionFound.)""";
+        // Symbol: drake::solvers::ScipSolver::Details
+        struct /* Details */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""()""";
+        } Details;
+        // Symbol: drake::solvers::ScipSolver::ProgramAttributesSatisfied
+        struct /* ProgramAttributesSatisfied */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""()""";
+        } ProgramAttributesSatisfied;
+        // Symbol: drake::solvers::ScipSolver::ScipSolver
+        struct /* ctor */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""()""";
+        } ctor;
+        // Symbol: drake::solvers::ScipSolver::UnsatisfiedProgramAttributes
+        struct /* UnsatisfiedProgramAttributes */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""()""";
+        } UnsatisfiedProgramAttributes;
+        // Symbol: drake::solvers::ScipSolver::id
+        struct /* id */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""()""";
+        } id;
+        // Symbol: drake::solvers::ScipSolver::is_available
+        struct /* is_available */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""()""";
+        } is_available;
+        // Symbol: drake::solvers::ScipSolver::is_enabled
+        struct /* is_enabled */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""()""";
+        } is_enabled;
+      } ScipSolver;
+      // Symbol: drake::solvers::ScipSolverDetails
+      struct /* ScipSolverDetails */ {
+        // Source: drake/solvers/scip_solver.h
+        const char* doc =
+R"""(Statistics available via
+MathematicalProgramResult∷get_solver_details() after
+ScipSolver∷Solve().)""";
+        // Symbol: drake::solvers::ScipSolverDetails::objective_bound
+        struct /* objective_bound */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc =
+R"""(Best lower bound on the objective at termination.)""";
+        } objective_bound;
+        // Symbol: drake::solvers::ScipSolverDetails::solve_time
+        struct /* solve_time */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""(Time spent solving, in seconds.)""";
+        } solve_time;
+        // Symbol: drake::solvers::ScipSolverDetails::status
+        struct /* status */ {
+          // Source: drake/solvers/scip_solver.h
+          const char* doc = R"""(SCIP's termination status name.)""";
+        } status;
+      } ScipSolverDetails;
       // Symbol: drake::solvers::ScsSolver
       struct /* ScsSolver */ {
         // Source: drake/solvers/scs_solver.h
@@ -10877,6 +10965,8 @@ NloptSolver∷LocalOptimizerParamPrefix().
 "GUROBI" -- Parameter name and values as specified in Gurobi Reference
 Manual
 https://docs.gurobi.com/projects/optimizer/en/13.0/reference/parameters.html
+
+"SCIP" -- See ScipSolver for parameter types and examples.
 
 "SCS" -- Parameter name and values as specified in the struct
 SCS_SETTINGS in SCS header file

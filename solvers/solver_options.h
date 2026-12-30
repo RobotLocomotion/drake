@@ -44,6 +44,8 @@ by NloptSolver::ParamPrefix() and NloptSolver::LocalOptimizerParamPrefix().
 "GUROBI" -- Parameter name and values as specified in Gurobi Reference Manual
 https://docs.gurobi.com/projects/optimizer/en/13.0/reference/parameters.html
 
+"SCIP" -- See ScipSolver for parameter types and examples.
+
 "SCS" -- Parameter name and values as specified in the struct SCS_SETTINGS in
 SCS header file https://github.com/cvxgrp/scs/blob/master/include/scs.h Note
 that the SCS code on github master might be more up-to-date than the version

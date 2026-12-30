@@ -1,5 +1,6 @@
 #include "drake/solvers/choose_best_solver.h"
 
+#include <limits>
 #include <memory>
 #include <set>
 #include <unordered_set>
@@ -11,6 +12,7 @@
 #include "drake/solvers/clarabel_solver.h"
 #include "drake/solvers/clp_solver.h"
 #include "drake/solvers/csdp_solver.h"
+#include "drake/solvers/daqp_solver.h"
 #include "drake/solvers/equality_constrained_qp_solver.h"
 #include "drake/solvers/get_program_type.h"
 #include "drake/solvers/gurobi_solver.h"
@@ -21,6 +23,7 @@
 #include "drake/solvers/mosek_solver.h"
 #include "drake/solvers/nlopt_solver.h"
 #include "drake/solvers/osqp_solver.h"
+#include "drake/solvers/scip_solver.h"
 #include "drake/solvers/scs_solver.h"
 #include "drake/solvers/snopt_solver.h"
 
@@ -39,11 +42,13 @@ class ChooseBestSolverTest : public ::testing::Test {
         mosek_solver_{std::make_unique<MosekSolver>()},
         gurobi_solver_{std::make_unique<GurobiSolver>()},
         osqp_solver_{std::make_unique<OsqpSolver>()},
+        daqp_solver_{std::make_unique<DaqpSolver>()},
         moby_lcp_solver_{std::make_unique<MobyLcpSolver>()},
         snopt_solver_{std::make_unique<SnoptSolver>()},
         ipopt_solver_{std::make_unique<IpoptSolver>()},
         nlopt_solver_{std::make_unique<NloptSolver>()},
         csdp_solver_{std::make_unique<CsdpSolver>()},
+        scip_solver_{std::make_unique<ScipSolver>()},
         scs_solver_{std::make_unique<ScsSolver>()} {}
 
   ~ChooseBestSolverTest() {}
@@ -65,26 +70,15 @@ class ChooseBestSolverTest : public ::testing::Test {
   }
 
   void CheckBestSolver(const std::vector<SolverInterface*>& solvers) {
-    bool is_any_solver_available = false;
-    for (const auto solver : solvers) {
-      if (solver->available()) {
-        is_any_solver_available = true;
-        break;
+    for (const auto* solver : solvers) {
+      if (solver->available() && solver->enabled()) {
+        CheckBestSolver(solver->solver_id());
+        return;
       }
     }
-    if (!is_any_solver_available) {
-      DRAKE_EXPECT_THROWS_MESSAGE(
-          ChooseBestSolver(prog_),
-          "There is no available solver for the optimization program");
-    } else {
-      const SolverId solver_id = ChooseBestSolver(prog_);
-      for (const auto solver : solvers) {
-        if (solver->available()) {
-          EXPECT_EQ(solver_id, solver->solver_id());
-          return;
-        }
-      }
-    }
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        ChooseBestSolver(prog_),
+        "There is no available solver for the optimization program.*");
   }
 
  protected:
@@ -97,11 +91,13 @@ class ChooseBestSolverTest : public ::testing::Test {
   std::unique_ptr<MosekSolver> mosek_solver_;
   std::unique_ptr<GurobiSolver> gurobi_solver_;
   std::unique_ptr<OsqpSolver> osqp_solver_;
+  std::unique_ptr<DaqpSolver> daqp_solver_;
   std::unique_ptr<MobyLcpSolver> moby_lcp_solver_;
   std::unique_ptr<SnoptSolver> snopt_solver_;
   std::unique_ptr<IpoptSolver> ipopt_solver_;
   std::unique_ptr<NloptSolver> nlopt_solver_;
   std::unique_ptr<CsdpSolver> csdp_solver_;
+  std::unique_ptr<ScipSolver> scip_solver_;
   std::unique_ptr<ScsSolver> scs_solver_;
 };
 
@@ -135,6 +131,11 @@ void CheckGetAvailableSolvers(const MathematicalProgram& prog) {
     const auto solver = MakeSolver(solver_id);
     if (solver->available() && solver->enabled() &&
         solver->AreProgramAttributesSatisfied(prog)) {
+      if (solver_id == ScipSolver::id() &&
+          prog_type == ProgramType::kQuadraticCostConicConstraint) {
+        // SCIP supports only a subset of the nonlinear cones.
+        continue;
+      }
       if ((solver_id == SnoptSolver::id() || solver_id == IpoptSolver::id() ||
            solver_id == NloptSolver::id()) &&
           (prog_type == ProgramType::kQuadraticCostConicConstraint)) {
@@ -156,9 +157,9 @@ TEST_F(ChooseBestSolverTest, LPsolver) {
   prog_.AddLinearConstraint(x_(0) + 2 * x_(1) >= 1);
   prog_.AddLinearCost(x_(0) + x_(1));
   CheckBestSolver({gurobi_solver_.get(), mosek_solver_.get(), clp_solver_.get(),
-                   clarabel_solver_.get(), snopt_solver_.get(),
-                   ipopt_solver_.get(), nlopt_solver_.get(), csdp_solver_.get(),
-                   scs_solver_.get()});
+                   clarabel_solver_.get(), scip_solver_.get(),
+                   snopt_solver_.get(), ipopt_solver_.get(),
+                   nlopt_solver_.get(), csdp_solver_.get(), scs_solver_.get()});
   CheckGetAvailableSolvers(prog_);
 }
 
@@ -167,8 +168,9 @@ TEST_F(ChooseBestSolverTest, QPsolver) {
   prog_.AddQuadraticCost(x_(0) * x_(0));
   CheckBestSolver({mosek_solver_.get(), gurobi_solver_.get(),
                    clarabel_solver_.get(), osqp_solver_.get(),
-                   snopt_solver_.get(), ipopt_solver_.get(),
-                   nlopt_solver_.get(), scs_solver_.get(), clp_solver_.get()});
+                   daqp_solver_.get(), scip_solver_.get(), snopt_solver_.get(),
+                   ipopt_solver_.get(), nlopt_solver_.get(), scs_solver_.get(),
+                   clp_solver_.get()});
   CheckGetAvailableSolvers(prog_);
 }
 
@@ -176,13 +178,13 @@ TEST_F(ChooseBestSolverTest, LorentzCone) {
   prog_.AddLorentzConeConstraint(x_.cast<symbolic::Expression>());
   CheckBestSolver({mosek_solver_.get(), gurobi_solver_.get(),
                    clarabel_solver_.get(), csdp_solver_.get(),
-                   scs_solver_.get(), snopt_solver_.get(), ipopt_solver_.get(),
-                   nlopt_solver_.get()});
+                   scs_solver_.get(), scip_solver_.get(), snopt_solver_.get(),
+                   ipopt_solver_.get(), nlopt_solver_.get()});
   prog_.AddRotatedLorentzConeConstraint(x_.cast<symbolic::Expression>());
   CheckBestSolver({mosek_solver_.get(), gurobi_solver_.get(),
                    clarabel_solver_.get(), csdp_solver_.get(),
-                   scs_solver_.get(), snopt_solver_.get(), ipopt_solver_.get(),
-                   nlopt_solver_.get()});
+                   scs_solver_.get(), scip_solver_.get(), snopt_solver_.get(),
+                   ipopt_solver_.get(), nlopt_solver_.get()});
 
   prog_.AddPolynomialCost(pow(x_(0), 3));
   CheckBestSolver(
@@ -204,7 +206,43 @@ TEST_F(ChooseBestSolverTest, PositiveSemidefiniteConstraint) {
   prog_.AddPositiveSemidefiniteConstraint(
       (Matrix2<symbolic::Variable>() << x_(0), x_(1), x_(1), x_(2)).finished());
   CheckBestSolver({mosek_solver_.get(), clarabel_solver_.get(),
-                   csdp_solver_.get(), scs_solver_.get()});
+                   csdp_solver_.get(), scs_solver_.get(), scip_solver_.get()});
+  CheckGetAvailableSolvers(prog_);
+}
+
+TEST_F(ChooseBestSolverTest, MixedIntegerSemidefinite) {
+  prog_.NewBinaryVariables<1>();
+  prog_.AddPositiveSemidefiniteConstraint(
+      prog_.NewSymmetricContinuousVariables<3>());
+  if (ScipSolver::is_available()) {
+    CheckBestSolver(ScipSolver::id());
+  } else {
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        ChooseBestSolver(prog_),
+        "There is no available solver for the optimization program, please "
+        "manually instantiate MixedIntegerBranchAndBound.*");
+  }
+  CheckGetAvailableSolvers(prog_);
+  // With a quadratic objective this falls back to the kUnknown solver list,
+  // where MOSEK would otherwise be considered before SCIP.
+  prog_.AddQuadraticCost(x_[0] * x_[0]);
+  CheckBestSolver({scip_solver_.get()});
+}
+
+TEST_F(ChooseBestSolverTest, MosekLowDimensionalMisdpAccepted) {
+  prog_.NewBinaryVariables<1>();
+  prog_.AddLinearMatrixInequalityConstraint(x_[0] *
+                                            Eigen::Matrix2d::Identity());
+  EXPECT_TRUE(MosekSolver::ProgramAttributesSatisfied(prog_));
+  prog_.AddLinearCost(x_[0]);
+  CheckBestSolver({mosek_solver_.get(), scip_solver_.get()});
+  const auto cost = prog_.AddQuadraticCost(x_[0] * x_[0]);
+  CheckBestSolver({mosek_solver_.get(), scip_solver_.get()});
+  prog_.RemoveCost(cost);
+
+  prog_.AddLinearMatrixInequalityConstraint(x_[1] *
+                                            Eigen::Matrix3d::Identity());
+  EXPECT_FALSE(MosekSolver::ProgramAttributesSatisfied(prog_));
   CheckGetAvailableSolvers(prog_);
 }
 
@@ -212,6 +250,14 @@ TEST_F(ChooseBestSolverTest, QuadraticCostConicConstraint) {
   prog_.AddLorentzConeConstraint(x_.head<3>().cast<symbolic::Expression>());
   prog_.AddQuadraticCost(x_(0) * x_(0));
   CheckGetAvailableSolvers(prog_);
+}
+
+TEST_F(ChooseBestSolverTest, ConvexQuadraticConstraint) {
+  prog_.AddQuadraticConstraint(pow(x_[0], 2),
+                               -std::numeric_limits<double>::infinity(), 1);
+  EXPECT_EQ(GetProgramType(prog_), ProgramType::kNLP);
+  CheckBestSolver({scip_solver_.get(), snopt_solver_.get(), ipopt_solver_.get(),
+                   nlopt_solver_.get()});
 }
 
 TEST_F(ChooseBestSolverTest, Nlp) {
@@ -231,10 +277,12 @@ TEST_F(ChooseBestSolverTest, ExponentialConeConstraint) {
 TEST_F(ChooseBestSolverTest, BinaryVariable) {
   prog_.NewBinaryVariables<1>();
   prog_.AddLinearConstraint(x_(0) + x_(1) == 1);
-  if (GurobiSolver::is_available()) {
+  if (GurobiSolver::is_available() && GurobiSolver::is_enabled()) {
     CheckBestSolver(GurobiSolver::id());
-  } else if (MosekSolver::is_available()) {
+  } else if (MosekSolver::is_available() && MosekSolver::is_enabled()) {
     CheckBestSolver(MosekSolver::id());
+  } else if (ScipSolver::is_available()) {
+    CheckBestSolver(ScipSolver::id());
   } else {
     DRAKE_EXPECT_THROWS_MESSAGE(
         ChooseBestSolver(prog_),
@@ -271,6 +319,7 @@ TEST_F(ChooseBestSolverTest, MakeSolver) {
   CheckMakeSolver(*snopt_solver_);
   CheckMakeSolver(*ipopt_solver_);
   CheckMakeSolver(*nlopt_solver_);
+  CheckMakeSolver(*scip_solver_);
   CheckMakeSolver(*scs_solver_);
   DRAKE_EXPECT_THROWS_MESSAGE(MakeSolver(SolverId("foo")),
                               "MakeSolver: no matching solver foo");

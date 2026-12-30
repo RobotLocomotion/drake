@@ -20,9 +20,8 @@ namespace graph_algorithms {
  * xᵢ + xⱼ ≤ 1 if (i,j) is not in the edge
  * xᵢ ∈ {0,1}.
  *
- * Note: This solver requires the availability of a Mixed-Integer Linear
- * Programming solver (e.g. Gurobi and/or Mosek). We recommend enabling those
- * solvers if possible (https://drake.mit.edu/bazel.html#proprietary_solvers).
+ * Requires a mixed-integer linear programming solver such as SCIP, Gurobi,
+ * or Mosek. Drake selects an available solver automatically.
  *
  * @throws std::exception if no Mixed-Integer Linear Programming solver is
  * available.

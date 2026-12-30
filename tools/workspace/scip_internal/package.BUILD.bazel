@@ -1,0 +1,138 @@
+# -*- bazel -*-
+
+load("@drake//tools/install:install.bzl", "install")
+load("@drake//tools/skylark:cc.bzl", "cc_library")
+load("@drake//tools/skylark:cc_hidden.bzl", "cc_wrap_static_archive_hidden")
+load("@drake//tools/workspace:cmake_configure_file.bzl", "cmake_configure_file")
+load("@drake//tools/workspace:generate_file.bzl", "generate_file")
+
+licenses(["notice"])  # Apache-2.0
+
+package(default_visibility = ["//visibility:public"])
+
+# Use SoPlex for LP relaxations. Disable optional plugins
+# requiring additional dependencies, including symmetry detection.
+cmake_configure_file(
+    name = "configure",
+    src = "src/scip/config.h.in",
+    out = "src/scip/config.h",
+    cmakelists = ["version.cmake"],
+    defines = [
+        "CMAKE_BUILD_TYPE=Release",
+        "SCIP_ROUNDING_FE",
+        "SCIP_THREADSAFE",
+        "TPI_NONE",
+    ],
+)
+
+generate_file(
+    name = "src/scip/buildflags.h",
+    content = """
+#define SCIP_BUILDFLAGS "Drake"
+#define SCIP_LPS "spx"
+#define SCIP_IPOPT "off"
+#define SCIP_CONOPT "off"
+""",
+)
+
+generate_file(
+    name = "src/scip/githash.c",
+    content = '#define SCIP_GITHASH "unknown"\n',
+)
+
+generate_file(
+    name = "src/scip/scip_export.h",
+    content = "#define SCIP_EXPORT\n",
+)
+
+# Keep optional bundled libraries out of Drake's dependency graph.
+_HEADERS = glob([
+    "src/blockmemshell/*.h",
+    "src/dijkstra/*.h",
+    "src/lpi/*.h",
+    "src/lpiexact/*.h",
+    "src/scip/*.h",
+    "src/scip/*.hpp",
+    "src/symmetry/*.h",
+    "src/tclique/*.h",
+    "src/tpi/*.h",
+    "src/xml/*.h",
+]) + [
+    "src/scip/sorttpl.c",
+    ":configure",
+    ":src/scip/buildflags.h",
+    ":src/scip/githash.c",
+    ":src/scip/scip_export.h",
+]
+
+# lpi_spx.cpp forces default visibility for SoPlex and the LP interface.
+# Hide just this archive so neither library leaks symbols into libdrake.
+cc_library(
+    name = "scip_lpi",
+    srcs = ["src/lpi/lpi_spx.cpp"],
+    hdrs = _HEADERS,
+    copts = [
+        "-DNDEBUG",
+        "-w",
+    ],
+    includes = ["src"],
+    linkstatic = True,
+    visibility = ["//visibility:private"],
+    deps = ["@soplex_internal//:soplex"],
+)
+
+cc_wrap_static_archive_hidden(
+    name = "lpi_hidden",
+    static_archive_name = "scip_lpi",
+)
+
+# Matches src/CMakeLists.txt for the C API, without optional NLP solvers.
+cc_library(
+    name = "scip",
+    srcs = glob(
+        ["src/scip/*.c"],
+        exclude = [
+            "src/scip/*_xyz.c",
+            "src/scip/nlpi_conopt.c",
+            "src/scip/nlpi_filtersqp.c",
+            "src/scip/nlpi_worhp.c",
+            "src/scip/sorttpl.c",
+        ],
+    ) + [
+        "src/blockmemshell/memory.c",
+        "src/dijkstra/dijkstra.c",
+        "src/lpiexact/lpiexact_none.c",
+        "src/scip/certificate.cpp",
+        "src/scip/presol_milp.cpp",
+        "src/scip/rational.cpp",
+        "src/symmetry/compute_symmetry_none.cpp",
+        "src/tclique/tclique_branch.c",
+        "src/tclique/tclique_coloring.c",
+        "src/tclique/tclique_graph.c",
+        "src/tpi/tpi_none.c",
+        "src/xml/xmlparse.c",
+    ],
+    hdrs = _HEADERS,
+    copts = [
+        "-DNDEBUG",
+        "-fvisibility=hidden",
+        "-w",
+    ],
+    includes = ["src"],
+    isystem = True,
+    linkstatic = True,
+    deps = [
+        ":lpi_hidden",
+        "@soplex_internal//:soplex",
+    ],
+)
+
+install(
+    name = "install",
+    docs = [
+        "LICENSE",
+        "src/tclique/LICENSE",
+    ],
+)
+
+exports_files(["drake_repository_metadata.json"])
