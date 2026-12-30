@@ -1,0 +1,62 @@
+# -*- bazel -*-
+
+load("@drake//tools/install:install.bzl", "install")
+load("@drake//tools/skylark:cc.bzl", "cc_library")
+load("@drake//tools/workspace:cmake_configure_file.bzl", "cmake_configure_file")
+load("@drake//tools/workspace:generate_file.bzl", "generate_file")
+
+licenses(["notice"])  # Apache-2.0
+
+package(default_visibility = ["//visibility:public"])
+
+cmake_configure_file(
+    name = "configure",
+    src = "src/soplex/config.h.in",
+    out = "src/soplex/config.h",
+    cmakelists = ["version.cmake"],
+    defines = [
+        "CMAKE_BUILD_TYPE=Release",
+        # Use Drake's fmt dependency.
+        "SOPLEX_WITH_SYSTEM_FMT",
+    ],
+)
+
+generate_file(
+    name = "src/soplex/git_hash.cpp",
+    content = '#define SPX_GITHASH "unknown"\n',
+)
+
+cc_library(
+    name = "soplex",
+    srcs = glob(
+        ["src/soplex/*.cpp"],
+        # Only use the floating-point simplex solver.
+        exclude = ["src/soplex/slufactor_rational.cpp"],
+    ),
+    hdrs = glob([
+        "src/soplex/*.h",
+        "src/soplex/*.hpp",
+    ]) + [
+        "src/soplex.h",
+        "src/soplex.hpp",
+        ":configure",
+        ":src/soplex/git_hash.cpp",
+    ],
+    copts = [
+        "-DNDEBUG",
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+        "-w",
+    ],
+    includes = ["src"],
+    isystem = True,
+    linkstatic = True,
+    deps = ["@fmt"],
+)
+
+install(
+    name = "install",
+    docs = ["LICENSE"],
+)
+
+exports_files(["drake_repository_metadata.json"])

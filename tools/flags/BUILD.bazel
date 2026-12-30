@@ -307,6 +307,11 @@ bool_flag(
 )
 
 bool_flag(
+    name = "with_scip",
+    build_setting_default = True,
+)
+
+bool_flag(
     name = "with_scs",
     build_setting_default = True,
 )

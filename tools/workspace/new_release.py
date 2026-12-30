@@ -95,6 +95,8 @@ _COHORTS = (
     {"uwebsockets_internal", "usockets_internal"},
     # sympy depends on mpmath; be sure to keep them aligned.
     {"sympy_py_internal", "mpmath_py_internal"},
+    # SCIP uses SoPlex; be sure to keep them aligned.
+    {"scip_internal", "soplex_internal"},
 )
 
 
