@@ -1,5 +1,6 @@
 import pydrake.symbolic as mut  # ruff: isort: skip
 
+import itertools
 import unittest
 
 import numpy as np
@@ -165,6 +166,23 @@ class TestSympy(unittest.TestCase):
 
         # The two evaluations must match.
         self.assertAlmostEqual(drake_value, sympy_value, delta=1e-15)
+
+    def test_nested_min_max(self):
+        # SymPy flattens nested calls into, e.g., Max(x, y, z), but the Drake
+        # functions only accept two arguments.
+        x, y, z = [Variable(name) for name in ["x", "y", "z"]]
+        for item in [
+            mut.min(mut.min(x, y), z),
+            mut.max(mut.max(x, y), z),
+            mut.max(x, mut.max(y, mut.max(z, 0.25))),
+        ]:
+            with self.subTest(item=item):
+                memo = dict()
+                converted = mut.to_sympy(item, memo=memo)
+                readback = mut.from_sympy(converted, memo=memo)
+                for values in itertools.permutations([0.1, 0.2, 0.3]):
+                    env = dict(zip([x, y, z], values, strict=True))
+                    self.assertEqual(readback.Evaluate(env), item.Evaluate(env))
 
     def test_constant_to_sympy(self):
         converted = mut.to_sympy(Expression(2))

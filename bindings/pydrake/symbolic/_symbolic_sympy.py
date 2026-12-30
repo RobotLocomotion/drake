@@ -202,6 +202,21 @@ class _DrakePrinter(MpmathPrinter):
     def _print_Not(self, expr):
         return self._print_drake_logical_op(expr, "not")
 
+    def _print_drake_binary_function(self, expr, function):
+        """Nests calls to `function`, which only accepts two arguments, to
+        cover all of the arguments of the given SymPy expression.
+        """
+        *args, result = [self._print(arg) for arg in expr.args]
+        for arg in reversed(args):
+            result = f"{function}({arg}, {result})"
+        return result
+
+    def _print_Max(self, expr):
+        return self._print_drake_binary_function(expr, "max")
+
+    def _print_Min(self, expr):
+        return self._print_drake_binary_function(expr, "min")
+
     def _print_Piecewise(self, expr):
         """Undo the effect of _make_sympy_if_then_else, by converting a list of
         `((cond1, expr1), (cond2, expr2), ...)` pairs into a nested chain of
