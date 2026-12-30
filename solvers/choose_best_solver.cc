@@ -21,6 +21,7 @@
 #include "drake/solvers/mosek_solver.h"
 #include "drake/solvers/nlopt_solver.h"
 #include "drake/solvers/osqp_solver.h"
+#include "drake/solvers/scip_solver.h"
 #include "drake/solvers/scs_solver.h"
 #include "drake/solvers/snopt_solver.h"
 
@@ -73,7 +74,7 @@ class StaticSolverInterface {
 };
 
 // The list of all solvers compiled in Drake.
-constexpr std::array<StaticSolverInterface, 14> kKnownSolvers{
+constexpr std::array<StaticSolverInterface, 15> kKnownSolvers{
     StaticSolverInterface::Make<ClarabelSolver>(),
     StaticSolverInterface::Make<ClpSolver>(),
     StaticSolverInterface::Make<CsdpSolver>(),
@@ -86,6 +87,7 @@ constexpr std::array<StaticSolverInterface, 14> kKnownSolvers{
     StaticSolverInterface::Make<MosekSolver>(),
     StaticSolverInterface::Make<NloptSolver>(),
     StaticSolverInterface::Make<OsqpSolver>(),
+    StaticSolverInterface::Make<ScipSolver>(),
     StaticSolverInterface::Make<ScsSolver>(),
     StaticSolverInterface::Make<SnoptSolver>()};
 
@@ -149,6 +151,7 @@ void GetAvailableSolversHelper(
     ProgramType prog_type, bool conservative,
     absl::InlinedVector<SolverId, kNumberOfSolvers>* result) {
   result->clear();
+  // Prefer SCIP over generic nonlinear solvers when it supports the model.
   switch (prog_type) {
     case ProgramType::kLP: {
       if (!conservative) {
@@ -165,7 +168,7 @@ void GetAvailableSolversHelper(
           // Clp is slower than Gurobi and Mosek (with the barrier method).
           // Clarabel is also a very good open-source solver. I found that
           // Clarabel is slightly less accurate than Clp.
-          GurobiSolver, MosekSolver, ClpSolver, ClarabelSolver,
+          GurobiSolver, MosekSolver, ClpSolver, ClarabelSolver, ScipSolver,
           // Dispreferred (generic nonlinear solvers).
           // I generally find SNOPT faster than IPOPT. Nlopt is less reliable.
           SnoptSolver, IpoptSolver, NloptSolver,
@@ -201,7 +204,7 @@ void GetAvailableSolversHelper(
           // QPs, but it does not exploit sparsity. It is listed after the
           // sparse solvers so that it is not chosen automatically for large
           // problems.
-          DaqpSolver,
+          DaqpSolver, ScipSolver,
           // Dispreferred (generic nonlinear solvers). I find SNOPT often
           // faster than IPOPT. NLOPT is less reliable.
           SnoptSolver, IpoptSolver, NloptSolver,
@@ -224,6 +227,8 @@ void GetAvailableSolversHelper(
           CsdpSolver,
           // Dispreferred (ADMM, low accuracy).
           ScsSolver,
+          // SCIP uses LP outer approximation for second-order cones.
+          ScipSolver,
           // Dispreferred (generic nonlinear solvers).
           // I strongly suggest NOT to use these solvers for SOCP. These
           // gradient-based solvers ignore the convexity of the problem, and
@@ -274,7 +279,7 @@ void GetAvailableSolversHelper(
       // According to http://plato.asu.edu/ftp/misocp.html, Gurobi is a lot
       // faster than Mosek for MISOCP. The benchmark doesn't compare Mosek
       // against Gurobi for MILP and MIQP.
-      AddSolversIfAvailable<GurobiSolver, MosekSolver>(result);
+      AddSolversIfAvailable<GurobiSolver, MosekSolver, ScipSolver>(result);
       return;
     }
     case ProgramType::kMISDP: {
@@ -290,9 +295,18 @@ void GetAvailableSolversHelper(
           ClarabelSolver,
           // Dispreferred solver (ADMM, low accuracy).
           ScsSolver>(result);
+      if (!conservative) {
+        // SCIP supports second-order cones but not semidefinite or
+        // exponential cones.
+        AddSolverIfAvailable<ScipSolver>(result);
+      }
       return;
     }
     case ProgramType::kNLP: {
+      if (!conservative) {
+        // GetProgramType classifies convex quadratic constraints as NLP.
+        AddSolverIfAvailable<ScipSolver>(result);
+      }
       // I find SNOPT often faster than IPOPT. NLOPT is less reliable.
       AddSolversIfAvailable<SnoptSolver, IpoptSolver, NloptSolver>(result);
       return;
@@ -318,8 +332,8 @@ void GetAvailableSolversHelper(
         AddSolversIfAvailable<LinearSystemSolver, EqualityConstrainedQPSolver,
                               MosekSolver, GurobiSolver, ClarabelSolver,
                               OsqpSolver, DaqpSolver, ClpSolver, MobyLcpSolver,
-                              SnoptSolver, IpoptSolver, NloptSolver, CsdpSolver,
-                              ScsSolver>(result);
+                              ScipSolver, SnoptSolver, IpoptSolver, NloptSolver,
+                              CsdpSolver, ScsSolver>(result);
       }
       return;
     }

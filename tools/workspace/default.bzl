@@ -54,9 +54,11 @@ load("//tools/workspace/python:repository.bzl", "python_repository")
 load("//tools/workspace/qdldl_internal:repository.bzl", "qdldl_internal_repository")  # noqa
 load("//tools/workspace/qhull_internal:repository.bzl", "qhull_internal_repository")  # noqa
 load("//tools/workspace/ros_xacro_internal:repository.bzl", "ros_xacro_internal_repository")  # noqa
+load("//tools/workspace/scip_internal:repository.bzl", "scip_internal_repository")
 load("//tools/workspace/scs_internal:repository.bzl", "scs_internal_repository")
 load("//tools/workspace/sdformat_internal:repository.bzl", "sdformat_internal_repository")  # noqa
 load("//tools/workspace/snopt:repository.bzl", "snopt_repository")
+load("//tools/workspace/soplex_internal:repository.bzl", "soplex_internal_repository")  # noqa
 load("//tools/workspace/spral_internal:repository.bzl", "spral_internal_repository")  # noqa
 load("//tools/workspace/stable_baselines3_internal:repository.bzl", "stable_baselines3_internal_repository")  # noqa
 load("//tools/workspace/stduuid_internal:repository.bzl", "stduuid_internal_repository")  # noqa
@@ -125,8 +127,10 @@ def _add_internal_repositories():
     qdldl_internal_repository(name = "qdldl_internal", mirrors = mirrors)
     qhull_internal_repository(name = "qhull_internal", mirrors = mirrors)
     ros_xacro_internal_repository(name = "ros_xacro_internal", mirrors = mirrors)  # noqa
+    scip_internal_repository(name = "scip_internal", mirrors = mirrors)
     scs_internal_repository(name = "scs_internal", mirrors = mirrors)
     sdformat_internal_repository(name = "sdformat_internal", mirrors = mirrors)
+    soplex_internal_repository(name = "soplex_internal", mirrors = mirrors)
     spral_internal_repository(name = "spral_internal", mirrors = mirrors)
     stable_baselines3_internal_repository(name = "stable_baselines3_internal", mirrors = mirrors)  # noqa
     stduuid_internal_repository(name = "stduuid_internal", mirrors = mirrors)

@@ -12,6 +12,7 @@
 #include "drake/solvers/mosek_solver.h"
 #include "drake/solvers/nlopt_solver.h"
 #include "drake/solvers/osqp_solver.h"
+#include "drake/solvers/scip_solver.h"
 #include "drake/solvers/scs_solver.h"
 #include "drake/solvers/snopt_solver.h"
 #include "drake/solvers/solve.h"
@@ -335,6 +336,13 @@ TEST_P(SolveInParallelIntegrationTest, Osqp) {
   QuadraticProgram1 qp{CostForm::kNonSymbolic, ConstraintForm::kNonSymbolic};
   for (const auto& result : Run(OsqpSolver::id(), *qp.prog())) {
     qp.CheckSolution(result);
+  }
+}
+
+TEST_P(SolveInParallelIntegrationTest, Scip) {
+  LinearProgram2 lp{CostForm::kNonSymbolic, ConstraintForm::kNonSymbolic};
+  for (const auto& result : Run(ScipSolver::id(), *lp.prog())) {
+    lp.CheckSolution(result);
   }
 }
 

@@ -117,8 +117,7 @@ drake_cc_googletest(
         ":max_clique_solver_via_mip",
         "//common/test_utilities:eigen_matrix_compare",
         "//common/test_utilities:expect_throws_message",
-        "//solvers:gurobi_solver",
-        "//solvers:mosek_solver",
+        "//solvers:choose_best_solver",
     ],
 )
 

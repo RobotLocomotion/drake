@@ -77,6 +77,9 @@ void DefineSolversOsqp(py::module_ m);
  * solvers_py_projected_gradient_descent.cc. */
 void DefineSolversProjectedGradientDescent(py::module_ m);
 
+/* Defines the SCIP bindings. See solvers_py_scip.cc. */
+void DefineSolversScip(py::module_ m);
+
 /* Defines the SCS bindings. See solvers_py_scs.cc. */
 void DefineSolversScs(py::module_ m);
 
