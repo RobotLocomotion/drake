@@ -1591,6 +1591,11 @@ TEST_F(MujocoParserTest, Joint) {
       <joint type="hinge" name="hinge2" damping="0.6" pos=".1 .2 .3"
              axis="0 1 0"/>
     </body>
+    <body name="three_hinges" pos="1 2 3" euler="30 45 60">
+      <joint type="hinge" name="three_hinges_x" pos=".1 .2 .3" axis="1 0 0"/>
+      <joint type="hinge" name="three_hinges_y" pos=".4 -.5 .6" axis="0 1 0"/>
+      <joint type="hinge" name="three_hinges_z" pos="-.7 .8 .9" axis="0 0 1"/>
+    </body>
     <body name="default_joint">
       <!-- provides code coverage for defaults logic. -->
       <joint/>
@@ -1763,6 +1768,30 @@ TEST_F(MujocoParserTest, Joint) {
   EXPECT_TRUE(plant_->GetBodyByName("two_hinges")
                   .EvalPoseInWorld(*context)
                   .IsNearlyEqualTo(X_WB_moved, 1e-14));
+
+  // Three joints with different positions also cover a dummy body whose parent
+  // is another dummy body.
+  const RigidBody<double>& three_hinges = plant_->GetBodyByName("three_hinges");
+  EXPECT_TRUE(
+      three_hinges.EvalPoseInWorld(*context).IsNearlyEqualTo(X_WB, 1e-14));
+  plant_->GetJointByName<RevoluteJoint>("three_hinges_x")
+      .set_angle(context.get(), 0.4);
+  plant_->GetJointByName<RevoluteJoint>("three_hinges_y")
+      .set_angle(context.get(), -0.7);
+  plant_->GetJointByName<RevoluteJoint>("three_hinges_z")
+      .set_angle(context.get(), 0.9);
+  // Rotates by R about the point p, in the body frame.
+  auto rotate_about = [](const RotationMatrixd& R, const Vector3d& p) {
+    return RigidTransformd(p) * RigidTransformd(R) * RigidTransformd(-p);
+  };
+  const RigidTransformd X_WB_three_moved =
+      X_WB *
+      rotate_about(RotationMatrixd::MakeXRotation(0.4), Vector3d{.1, .2, .3}) *
+      rotate_about(RotationMatrixd::MakeYRotation(-0.7),
+                   Vector3d{.4, -.5, .6}) *
+      rotate_about(RotationMatrixd::MakeZRotation(0.9), Vector3d{-.7, .8, .9});
+  EXPECT_TRUE(three_hinges.EvalPoseInWorld(*context).IsNearlyEqualTo(
+      X_WB_three_moved, 1e-14));
 
   EXPECT_TRUE(
       plant_->GetBodyByName("weld").EvalPoseInWorld(*context).IsNearlyEqualTo(
