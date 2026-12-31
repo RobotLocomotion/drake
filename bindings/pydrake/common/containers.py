@@ -1,5 +1,6 @@
 """Provides extensions for containers of Drake-related objects."""
 
+from collections import abc as _abc
 import copy
 import keyword
 import re
@@ -24,6 +25,19 @@ class _EqualityProxyBase:
         raise NotImplementedError("Abstract method")
 
     value = property(_get_value)
+
+
+class _ItemsView(_abc.ItemsView):
+    def __iter__(self):
+        # Avoid looking up each key again. In particular, iteration should
+        # not need to compare keys when their hashes collide.
+        return zip(self._mapping, self._mapping.values())
+
+    def __contains__(self, item):
+        # Match dict.items() for objects that are not key-value pairs.
+        if not isinstance(item, tuple) or len(item) != 2:
+            return False
+        return super().__contains__(item)
 
 
 class _DictKeyWrap(dict):
@@ -62,7 +76,7 @@ class _DictKeyWrap(dict):
         return dict.__contains__(self, self._key_wrap(key))
 
     def __iter__(self):
-        return self.keys()
+        return (self._key_unwrap(key) for key in dict.keys(self))
 
     def __reversed__(self):
         return (self._key_unwrap(key) for key in dict.__reversed__(self))
@@ -136,10 +150,10 @@ class _DictKeyWrap(dict):
         return self
 
     def items(self):
-        return zip(self.keys(), self.values())
+        return _ItemsView(self)
 
     def keys(self):
-        return (self._key_unwrap(key) for key in dict.keys(self))
+        return _abc.KeysView(self)
 
     def raw(self):
         """Returns a plain ``dict`` with the original keys.
@@ -163,7 +177,10 @@ class EqualToDict(_DictKeyWrap):
 
     Iteration, ``keys()``, ``items()``, ``reversed()``, ``repr()``,
     ``popitem()`` and ``copy()`` provide the original key objects, not the
-    internal proxies. The mapping methods ``get``, ``pop``, ``setdefault``,
+    internal proxies. Membership in the live ``keys()`` and ``items()`` views
+    compares keys using ``EqualTo``. Use ``iter(d.keys())`` or
+    ``iter(d.items())`` to obtain an iterator over a view.
+    The mapping methods ``get``, ``pop``, ``setdefault``,
     ``update`` and the operators ``|`` and ``|=`` look keys up using
     ``EqualTo``; ``|`` returns an ``EqualToDict``.
 

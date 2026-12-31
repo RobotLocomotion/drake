@@ -159,6 +159,8 @@ class TestEqualToDict(unittest.TestCase):
         d.update([(x, 1.0), (x_copy, 2.0)])
         self.assertEqual(len(d), 1)
         self.assertEqual(d[x_copy], 2.0)
+        self.assertIn(x_copy, d.keys())
+        self.assertIn((x_copy, 2.0), d.items())
 
     def test_equal_to_dict_update_forms(self):
         c = Item(3)
@@ -215,6 +217,30 @@ class TestEqualToDict(unittest.TestCase):
         self.assertNotIn("Proxy", repr(d))
         self.assertTrue(repr(d).startswith("EqualToDict({"))
         self.assertIn(repr(a), repr(d))
+
+    def test_equal_to_dict_view_membership(self):
+        k1 = CollidingItem(1)
+        k2 = CollidingItem(2)
+        d = EqualToDict([(k1, "a"), (k2, "b")])
+        keys = d.keys()
+        items = d.items()
+        # A scan using Python equality would try to convert a symbolic
+        # comparison to bool, even when testing for a missing key.
+        self.assertIn(CollidingItem(2), keys)
+        self.assertNotIn(CollidingItem(3), keys)
+        self.assertIn((CollidingItem(1), "a"), items)
+        self.assertNotIn((CollidingItem(1), "b"), items)
+        self.assertNotIn((CollidingItem(3), "a"), items)
+        self.assertNotIn((k1,), items)
+
+        # Keep the views across updates and iterate more than once.
+        self.assertEqual(list(keys), [k1, k2])
+        self.assertEqual(list(items), [(k1, "a"), (k2, "b")])
+        del d[k1]
+        d[k2] = "new"
+        self.assertEqual(len(keys), 1)
+        self.assertEqual(list(keys), [k2])
+        self.assertEqual(list(items), [(k2, "new")])
 
     def test_equal_to_dict_or(self):
         d = EqualToDict({a: "a"})
