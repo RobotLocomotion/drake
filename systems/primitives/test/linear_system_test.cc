@@ -145,6 +145,51 @@ TEST_F(LinearSystemTest, ConvertScalarType) {
   }));
 }
 
+TEST_F(LinearSystemTest, DefaultAndRandomStateScalarConversion) {
+  const Eigen::Vector2d x0{1.2, 3.4};
+  const Eigen::Matrix2d Sigma_x0 = Eigen::Vector2d(0.567, 0.89).asDiagonal();
+  dut_->configure_default_state(x0);
+  dut_->configure_random_state(Sigma_x0);
+
+  auto context = dut_->CreateDefaultContext();
+  EXPECT_TRUE(CompareMatrices(
+      context->get_continuous_state_vector().CopyToVector(), x0, 0.0));
+
+  const testing::AssertionResult autodiff_ok =
+      is_autodiffxd_convertible(*dut_, [&](const auto& converted) {
+        EXPECT_TRUE(CompareMatrices(converted.get_default_state(), x0, 0.0));
+        EXPECT_TRUE(CompareMatrices(converted.get_random_state_covariance(),
+                                    Sigma_x0, 1e-16));
+        auto converted_context = converted.CreateDefaultContext();
+        EXPECT_TRUE(CompareMatrices(
+            converted_context->get_continuous_state_vector().CopyToVector(), x0,
+            0.0));
+      });
+  EXPECT_TRUE(autodiff_ok);
+
+  const testing::AssertionResult symbolic_ok =
+      is_symbolic_convertible(*dut_, [&](const auto& converted) {
+        EXPECT_TRUE(CompareMatrices(
+            symbolic::Evaluate(converted.get_default_state()), x0, 0.0));
+        EXPECT_TRUE(CompareMatrices(converted.get_random_state_covariance(),
+                                    Sigma_x0, 1e-16));
+        auto converted_context = converted.CreateDefaultContext();
+        EXPECT_TRUE(CompareMatrices(
+            symbolic::Evaluate(converted_context->get_continuous_state_vector()
+                                   .CopyToVector()),
+            x0, 0.0));
+      });
+  EXPECT_TRUE(symbolic_ok);
+
+  auto clone = dut_->Clone();
+  const auto* clone_linear =
+      dynamic_cast<const LinearSystem<double>*>(clone.get());
+  ASSERT_NE(clone_linear, nullptr);
+  EXPECT_TRUE(CompareMatrices(clone_linear->get_default_state(), x0, 0.0));
+  EXPECT_TRUE(CompareMatrices(clone_linear->get_random_state_covariance(),
+                              Sigma_x0, 1e-16));
+}
+
 // [ẋ₁, ẋ₂]ᵀ = rotmat(t)*[x₁, x₂]ᵀ + u*[1, 1]ᵀ,
 // [y₁, y₂] = [x₁, x₂] + u*[1, 1].
 class SimpleTimeVaryingLinearSystem final

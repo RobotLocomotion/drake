@@ -27,7 +27,9 @@ template <typename T>
 template <typename U>
 LinearSystem<T>::LinearSystem(const LinearSystem<U>& other)
     : LinearSystem<T>(other.A(), other.B(), other.C(), other.D(),
-                      other.time_period()) {}
+                      other.time_period()) {
+  this->ConfigureDefaultAndRandomStateFrom(other);
+}
 
 template <typename T>
 LinearSystem<T>::LinearSystem(SystemScalarConverter converter,
