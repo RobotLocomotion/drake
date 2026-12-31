@@ -290,6 +290,9 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
               return &self->AddFrame(frame.ShallowClone());
             },
             py_rvp::reference_internal, py::arg("frame"), cls_doc.AddFrame.doc)
+        .def("SetDefaultFixedOffsetFramePose",
+            &Class::SetDefaultFixedOffsetFramePose, py::arg("frame"),
+            py::arg("X_PF"), cls_doc.SetDefaultFixedOffsetFramePose.doc)
         .def("AddModelInstance", &Class::AddModelInstance, py::arg("name"),
             cls_doc.AddModelInstance.doc)
         .def("RenameModelInstance", &Class::RenameModelInstance,

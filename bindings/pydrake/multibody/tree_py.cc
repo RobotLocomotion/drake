@@ -310,11 +310,16 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
                  const RigidTransform<double>&,
                  std::optional<ModelInstanceIndex>>(),
             py::arg("name"), py::arg("P"), py::arg("X_PF"),
-            py::arg("model_instance") = std::nullopt, cls_doc.ctor.doc_4args)
+            py::arg("model_instance") = std::nullopt,
+            // Keep `P` alive while `self` references it.
+            py::keep_alive<1, 3>(), cls_doc.ctor.doc_4args)
         .def(py::init<const std::string&, const RigidBody<T>&,
                  const math::RigidTransform<double>&>(),
             py::arg("name"), py::arg("bodyB"), py::arg("X_BF"),
-            cls_doc.ctor.doc_3args)
+            // Keep `bodyB` alive while `self` references its body frame.
+            py::keep_alive<1, 3>(), cls_doc.ctor.doc_3args)
+        .def("parent_frame", &Class::parent_frame, py_rvp::reference_internal,
+            cls_doc.parent_frame.doc)
         .def("SetPoseInParentFrame", &Class::SetPoseInParentFrame,
             py::arg("context"), py::arg("X_PF"),
             cls_doc.SetPoseInParentFrame.doc)

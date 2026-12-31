@@ -7,6 +7,7 @@
 #include "drake/common/default_scalars.h"
 #include "drake/common/eigen_types.h"
 #include "drake/multibody/tree/frame.h"
+#include "drake/multibody/tree/multibody_tree.h"
 
 namespace drake {
 namespace multibody {
@@ -19,7 +20,7 @@ class RigidBody;
 
 /// %FixedOffsetFrame represents a material frame F whose pose is fixed with
 /// respect to a _parent_ material frame P. The pose offset is given by a
-/// spatial transform `X_PF`, which is constant after construction. For
+/// spatial transform `X_PF`, which is a parameter in the Context. For
 /// instance, we could rigidly attach a frame F to move with a rigid body B at a
 /// fixed pose `X_BF`, where B is the RigidBodyFrame associated with body B.
 /// Thus, the World frame pose `X_WF` of a %FixedOffsetFrame F depends only on
@@ -127,6 +128,10 @@ class FixedOffsetFrame final : public Frame<T> {
       const systems::Parameters<T>& parameters) const override;
 
  private:
+  // Allow MultibodyTree to set the default X_PF_ before Finalize().
+  friend void internal::MultibodyTree<T>::SetDefaultFixedOffsetFramePose(
+      const Frame<T>&, const math::RigidTransform<double>&);
+
   // Implementation for Frame::DoDeclareFrameParameters().
   // FixedOffsetFrame declares a single parameter for its RigidTransform.
   void DoDeclareFrameParameters(
@@ -157,9 +162,8 @@ class FixedOffsetFrame final : public Frame<T> {
   // The frame to which this frame is attached.
   const Frame<T>& parent_frame_;
 
-  // Spatial transform giving the fixed pose of this frame F measured in the
-  // parent frame P.
-  const math::RigidTransform<double> X_PF_;
+  // Default pose of this frame F in its parent frame P.
+  math::RigidTransform<double> X_PF_;
 
   // System parameter indices for `this` frame's RigidTransform stored in a
   // context.

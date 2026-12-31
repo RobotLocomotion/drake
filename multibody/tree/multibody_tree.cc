@@ -18,6 +18,7 @@
 #include "drake/math/rigid_transform.h"
 #include "drake/math/rotation_matrix.h"
 #include "drake/multibody/tree/body_node_world.h"
+#include "drake/multibody/tree/fixed_offset_frame.h"
 #include "drake/multibody/tree/multibody_tree-inl.h"
 #include "drake/multibody/tree/prismatic_joint.h"
 #include "drake/multibody/tree/quaternion_floating_joint.h"
@@ -1378,6 +1379,20 @@ RigidTransform<T> MultibodyTree<T>::GetFreeBodyPoseOrThrow(
   DRAKE_MBT_THROW_IF_NOT_FINALIZED();
   const Mobilizer<T>& mobilizer = GetFreeBodyMobilizerOrThrow(body);
   return mobilizer.CalcAcrossMobilizerTransform(context);
+}
+
+template <typename T>
+void MultibodyTree<T>::SetDefaultFixedOffsetFramePose(
+    const Frame<T>& frame, const RigidTransform<double>& X_PF) {
+  DRAKE_MBT_THROW_IF_FINALIZED();
+  frame.HasThisParentTreeOrThrow(this);
+  auto* offset =
+      dynamic_cast<FixedOffsetFrame<T>*>(&get_mutable_frame(frame.index()));
+  if (offset == nullptr) {
+    throw std::logic_error(fmt::format("Frame '{}' is not a FixedOffsetFrame.",
+                                       frame.scoped_name().to_string()));
+  }
+  offset->X_PF_ = X_PF;
 }
 
 template <typename T>

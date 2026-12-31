@@ -1547,6 +1547,18 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
     return this->mutable_tree().AddFrame(std::move(frame));
   }
 
+  /// Sets the default pose `X_PF` of a FixedOffsetFrame F (`frame`) in its
+  /// immediate parent frame P, as returned by FixedOffsetFrame::parent_frame().
+  /// The new default is reflected in Frame::GetFixedPoseInBodyFrame() and in
+  /// newly created contexts.
+  ///
+  /// @throws std::exception if called after Finalize(), if `frame` does not
+  /// belong to this plant, or if `frame` is not a FixedOffsetFrame.
+  void SetDefaultFixedOffsetFramePose(
+      const Frame<T>& frame, const math::RigidTransform<double>& X_PF) {
+    this->mutable_tree().SetDefaultFixedOffsetFramePose(frame, X_PF);
+  }
+
   /// This method adds a Joint of type `JointType` between two bodies.
   /// For more information, see the below overload of `AddJoint<>`.
   template <template <typename Scalar> class JointType>

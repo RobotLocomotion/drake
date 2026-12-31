@@ -6987,6 +6987,19 @@ Raises:
     RuntimeError if ``id`` does not belong to any multibody constraint
     in ``context``.)""";
         } SetConstraintActiveStatus;
+        // Symbol: drake::multibody::MultibodyPlant::SetDefaultFixedOffsetFramePose
+        struct /* SetDefaultFixedOffsetFramePose */ {
+          // Source: drake/multibody/plant/multibody_plant.h
+          const char* doc =
+R"""(Sets the default pose ``X_PF`` of a FixedOffsetFrame F (``frame``) in
+its immediate parent frame P, as returned by
+FixedOffsetFrame∷parent_frame(). The new default is reflected in
+Frame∷GetFixedPoseInBodyFrame() and in newly created contexts.
+
+Raises:
+    RuntimeError if called after Finalize(), if ``frame`` does not
+    belong to this plant, or if ``frame`` is not a FixedOffsetFrame.)""";
+        } SetDefaultFixedOffsetFramePose;
         // Symbol: drake::multibody::MultibodyPlant::SetDefaultFloatingBaseBodyPose
         struct /* SetDefaultFloatingBaseBodyPose */ {
           // Source: drake/multibody/plant/multibody_plant.h

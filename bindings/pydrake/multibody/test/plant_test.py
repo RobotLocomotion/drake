@@ -2963,8 +2963,15 @@ class TestPlant(unittest.TestCase):
             frame.GetFixedPoseInBodyFrame().GetAsMatrix4(), np.eye(4)
         )
 
+        X_default = RigidTransform_[float](p=[0.1, 0.2, 0.3])
+        self.assertIs(frame.parent_frame(), plant.world_frame())
+        plant.SetDefaultFixedOffsetFramePose(frame=frame, X_PF=X_default)
         plant.Finalize()
         context = plant.CreateDefaultContext()
+        numpy_compare.assert_float_equal(
+            frame.GetPoseInParentFrame(context).GetAsMatrix34(),
+            X_default.GetAsMatrix34(),
+        )
 
         X_PF = RigidTransform_[T](p=[1.0, 2.0, 3.0])
         frame.SetPoseInParentFrame(context=context, X_PF=X_PF)
@@ -3085,6 +3092,19 @@ class TestPlant(unittest.TestCase):
         X = RigidTransform_[float].Identity()
         FixedOffsetFrame(name="name", P=P, X_PF=X, model_instance=None)
         FixedOffsetFrame(name="name", bodyB=B, X_BF=X)
+
+        # A standalone frame must keep its parent alive.
+        for use_body in (False, True):
+            plant = MultibodyPlant_[T](0.0)
+            ref = weakref.ref(plant)
+            frame = FixedOffsetFrame(
+                "F", plant.world_body() if use_body else plant.world_frame(), X
+            )
+            del plant
+            self.assertIsNotNone(ref())
+            self.assertIs(frame.parent_frame(), ref().world_frame())
+            del frame
+            self.assertIsNone(ref())
 
     def test_coupler_constraint_api(self):
         # Create a MultibodyPlant with only a WSG gripper.

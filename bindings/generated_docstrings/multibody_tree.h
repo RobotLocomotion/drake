@@ -1772,7 +1772,7 @@ should be non-negative.)""";
         const char* doc =
 R"""(%FixedOffsetFrame represents a material frame F whose pose is fixed
 with respect to a *parent* material frame P. The pose offset is given
-by a spatial transform ``X_PF``, which is constant after construction.
+by a spatial transform ``X_PF``, which is a parameter in the Context.
 For instance, we could rigidly attach a frame F to move with a rigid
 body B at a fixed pose ``X_BF``, where B is the RigidBodyFrame
 associated with body B. Thus, the World frame pose ``X_WF`` of a
