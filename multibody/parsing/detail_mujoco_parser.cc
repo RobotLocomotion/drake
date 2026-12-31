@@ -1240,21 +1240,25 @@ class MujocoParser {
 
     XMLElement* joint_node = node->FirstChildElement("joint");
     if (joint_node) {
-      // We apply joint sequentially with a dummy body inserted.  Each joint is
-      // in the coordinates of the parent body, until the last, which
-      // transforms to this body's coordinates.
+      // We apply joints sequentially with a dummy body inserted between each
+      // pair. MuJoCo specifies every joint in this body's coordinates (as
+      // moved by the joints before it), so at the default configuration each
+      // dummy body coincides with this body.
       const RigidBody<double>* last_body = &parent;
       int dummy_bodies = 0;
       for (; joint_node; joint_node = joint_node->NextSiblingElement("joint")) {
+        // Only the first joint is offset from the parent body.
+        const RigidTransformd X_PC =
+            (dummy_bodies == 0) ? X_PB : RigidTransformd();
         if (joint_node->NextSiblingElement("joint")) {
           const RigidBody<double>& dummy_body = plant_->AddRigidBody(
               fmt::format("{}{}", body_name, dummy_bodies++), model_instance_,
               SpatialInertia<double>::Zero());
-          ParseJoint(joint_node, *last_body, dummy_body, X_WP,
-                     RigidTransformd(), child_class);
+          ParseJoint(joint_node, *last_body, dummy_body, X_WB, X_PC,
+                     child_class);
           last_body = &dummy_body;
         } else {
-          ParseJoint(joint_node, *last_body, body, X_WB, X_PB, child_class);
+          ParseJoint(joint_node, *last_body, body, X_WB, X_PC, child_class);
         }
 
         std::string type;
