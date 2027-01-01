@@ -9,6 +9,7 @@ from pydrake.multibody.parsing import Parser
 from pydrake.multibody.plant import AddMultibodyPlantSceneGraph
 from pydrake.systems.analysis import Simulator
 from pydrake.systems.framework import DiagramBuilder
+from pydrake.systems.sensors import ImageRgba8U
 from pydrake.visualization import VideoWriter
 
 _PLATFORM_SUPPORTS_CV2 = "darwin" not in sys.platform
@@ -130,6 +131,20 @@ class TestVideoWriter(unittest.TestCase):
                 backend="cv2",
                 fourcc="wrong",
             )
+
+    @unittest.skipUnless(_PLATFORM_SUPPORTS_CV2, "Not tested on this platform")
+    def test_cv2_open_failure(self):
+        """Report an unwritable output path on the first publish."""
+        filename = os.path.join(
+            os.environ["TEST_UNDECLARED_OUTPUTS_DIR"], "missing", "out.mp4"
+        )
+        writer = VideoWriter(filename=filename, backend="cv2")
+        simulator = Simulator(writer)
+        writer.get_input_port().FixValue(
+            simulator.get_mutable_context(), ImageRgba8U(64, 48)
+        )
+        with self.assertRaisesRegex(RuntimeError, "out.mp4.*mp4v"):
+            simulator.AdvanceTo(0.01)
 
     def test_bad_backend_1(self):
         """Tests detection of a malformed backend setting."""

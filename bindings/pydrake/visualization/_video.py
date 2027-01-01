@@ -281,8 +281,14 @@ class VideoWriter(LeafSystem):
         if self._cv2_writer is None:
             fourcc = cv2.VideoWriter.fourcc(*self._fourcc)
             (height, width, _) = rgba.shape
-            self._cv2_writer = cv2.VideoWriter(
+            writer = cv2.VideoWriter(
                 self._filename, fourcc, self._fps, (width, height)
             )
+            if not writer.isOpened():
+                raise RuntimeError(
+                    f"Could not open video file {self._filename!r} "
+                    f"with fourcc={self._fourcc!r}"
+                )
+            self._cv2_writer = writer
         bgra = cv2.cvtColor(rgba, cv2.COLOR_RGB2BGR)
         self._cv2_writer.write(bgra)
