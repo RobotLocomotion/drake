@@ -92,7 +92,7 @@ bazel_dep(name = "glib", version = "2.84.4.bcr.3", repo_name = "module_glib")
 # Add non-replaceable C/C++ module dependencies that are used by Drake's
 # implementation.
 
-bazel_dep(name = "libjpeg_turbo", version = "3.2.1", repo_name = "module_libjpeg")
+bazel_dep(name = "libjpeg_turbo", version = "3.2.2.bcr.1", repo_name = "module_libjpeg")
 bazel_dep(name = "libpng", version = "1.6.59", repo_name = "module_libpng")
 bazel_dep(name = "libtiff", version = "4.7.2.bcr.3", repo_name = "module_libtiff")
 bazel_dep(name = "nanobind", version = "3.1.0", repo_name = "module_nanobind")
