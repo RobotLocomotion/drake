@@ -258,16 +258,18 @@ void GlobalInverseKinematics::ReconstructGeneralizedPositionSolutionForBody(
     const math::RotationMatrix<double> normalized_rotmat =
         math::RotationMatrix<double>::ProjectToRotationMatrix(R_WC);
 
-    q.segment<3>(body.floating_positions_start()) = p_WBi;
+    const int q_start = body.floating_positions_start();
     if (body.has_quaternion_dofs()) {
-      // The position order is x-y-z-qw-qx-qy-qz, namely translation
-      // first, and quaternion second.
-      q.segment<4>(body.floating_positions_start() + 3) =
-          normalized_rotmat.ToQuaternionAsVector4();
+      // Generalized positions are ordered quaternion (w, x, y, z) first,
+      // followed by translation.
+      q.segment<4>(q_start) = normalized_rotmat.ToQuaternionAsVector4();
+      q.segment<3>(q_start + 4) = p_WBi;
     } else {
-      // The position order is x-y-z-roll-pitch-yaw.
-      q.segment<3>(body.floating_positions_start() + 3) =
+      // Generalized positions are ordered roll-pitch-yaw first, followed by
+      // translation.
+      q.segment<3>(q_start) =
           math::RollPitchYaw<double>(normalized_rotmat).vector();
+      q.segment<3>(q_start + 3) = p_WBi;
     }
     reconstruct_R_WB->at(body_idx) = normalized_rotmat.matrix();
     return;
