@@ -1644,6 +1644,51 @@ class TestYamlTypedWrite(unittest.TestCase):
                 actual_doc = yaml_dump_typed(variant)
                 self.assertEqual(actual_doc, expected_doc)
 
+    def test_write_variant_subclass(self):
+        """When one type in a Union is a subclass of another (e.g., bool is a
+        subclass of int), the value's exact type must be the one written, no
+        matter the order of the Union.
+
+        This kind of problem cannot occur in the C++ type system, so this test
+        case doesn't have any twin inside yaml_write_archive_test.cc.
+        """
+
+        @dc.dataclass
+        class IntBoolStruct:
+            value: int | bool = 0
+
+        @dc.dataclass
+        class DerivedFloatStruct(FloatStruct):
+            extra: float = 0.0
+
+        @dc.dataclass
+        class BaseDerivedStruct:
+            value: FloatStruct | DerivedFloatStruct = dc.field(
+                default_factory=FloatStruct
+            )
+
+        cases = [
+            (IntBoolStruct(True), "value: !!bool 'true'\n"),
+            (IntBoolStruct(False), "value: !!bool 'false'\n"),
+            (IntBoolStruct(1), "value: 1\n"),
+            (IntBoolStruct(0), "value: 0\n"),
+            (
+                BaseDerivedStruct(DerivedFloatStruct(value=1.0, extra=2.0)),
+                dedent("""\
+                value: !DerivedFloatStruct
+                  value: 1.0
+                  extra: 2.0
+                """),
+            ),
+        ]
+        for data, expected_doc in cases:
+            with self.subTest(data=data):
+                actual_doc = yaml_dump_typed(data)
+                self.assertEqual(actual_doc, expected_doc)
+                readback = yaml_load_typed(schema=type(data), data=actual_doc)
+                self.assertEqual(readback, data)
+                self.assertEqual(type(readback.value), type(data.value))
+
     def test_write_numpy_vector(self):
         cases = [
             ([], "value: []\n"),
@@ -1907,6 +1952,28 @@ class TestYamlTypedWriteDefaults(unittest.TestCase):
         doc:
           value: !FloatStruct
             value: 1.0
+        """),
+        )
+
+    def test_dump_default_different_variant_bool_int(self):
+        # Variants differing by bool vs int are not erased, even though Python
+        # says that `True == 1`.
+        @dc.dataclass
+        class IntBoolStruct:
+            value: int | bool = 0
+
+        self.assertEqual(
+            self._save(IntBoolStruct(True), IntBoolStruct(1)),
+            dedent("""\
+        doc:
+          value: !!bool 'true'
+        """),
+        )
+        self.assertEqual(
+            self._save(IntBoolStruct(1), IntBoolStruct(True)),
+            dedent("""\
+        doc:
+          value: 1
         """),
         )
 

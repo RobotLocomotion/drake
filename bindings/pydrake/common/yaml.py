@@ -954,16 +954,20 @@ def _yaml_dump_typed_item(*, obj, schema):
             one_schema_origin = typing.get_origin(one_schema)
             if one_schema_origin is None:
                 one_schema_origin = one_schema
-            if isinstance(obj, one_schema_origin):
+            # Prefer an exact match over a match to a base class, no matter the
+            # order of the Union. (Notably, `bool` is a subclass of `int`.)
+            if type(obj) is one_schema_origin:
                 match = i
                 break
+            if match is None and isinstance(obj, one_schema_origin):
+                match = i
         if match is None:
             raise RuntimeError(
                 f"A value of type {type(obj)} did not match any {schema}"
             )
-        union_schema = generic_args[i]
+        union_schema = generic_args[match]
         result = _yaml_dump_typed_item(obj=obj, schema=union_schema)
-        if i != 0:
+        if match != 0:
             if union_schema in _PRIMITIVE_JSON_TYPES:
                 result = _SchemaDumper.ExplicitScalar(
                     value=result, schema=union_schema
