@@ -102,9 +102,8 @@ class GlobalInverseKinematics {
    * @warning Do not call this method if the problem is not solved successfully!
    * The returned value can be NaN or meaningless number if the problem is
    * not solved.
-   * @retval q The reconstructed posture of the robot of the generalized
-   * coordinates, corresponding to the RigidBodyTree on which the inverse
-   * kinematics problem is solved.
+   * @retval q The reconstructed generalized positions in the order expected
+   * by `MultibodyPlant::SetPositions()`.
    */
   Eigen::VectorXd ReconstructGeneralizedPositionSolution(
       const solvers::MathematicalProgramResult& result) const;

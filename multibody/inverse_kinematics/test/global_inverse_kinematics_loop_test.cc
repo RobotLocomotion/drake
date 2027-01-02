@@ -6,6 +6,7 @@
 #include "drake/multibody/inverse_kinematics/global_inverse_kinematics.h"
 #include "drake/multibody/tree/revolute_joint.h"
 #include "drake/multibody/tree/rigid_body.h"
+#include "drake/solvers/solution_result.h"
 
 namespace drake {
 namespace multibody {
@@ -16,21 +17,23 @@ using math::RigidTransformd;
 using math::RollPitchYawd;
 using math::RotationMatrixd;
 
-void CheckFloatingBaseReconstruction(BaseBodyJointType joint_type,
-                                     bool has_quaternion_dofs) {
+void CheckFloatingBaseReconstruction(BaseBodyJointType joint_type) {
   MultibodyPlant<double> plant(0.1);
   const RigidBody<double>& body =
       plant.AddRigidBody("body", SpatialInertia<double>::MakeUnitary());
   plant.SetBaseBodyJointType(joint_type);
   plant.Finalize();
   ASSERT_TRUE(body.is_floating_base_body());
-  EXPECT_EQ(body.has_quaternion_dofs(), has_quaternion_dofs);
+  const bool has_quaternion_dofs =
+      joint_type == BaseBodyJointType::kQuaternionFloatingJoint;
+  ASSERT_EQ(body.has_quaternion_dofs(), has_quaternion_dofs);
 
   const RotationMatrixd R_WB(RollPitchYawd(0.4, -0.3, 0.7));
   const Vector3d p_WB(1.25, -0.5, 0.75);
 
   GlobalInverseKinematics global_ik(plant);
   solvers::MathematicalProgramResult result;
+  result.set_solution_result(solvers::SolutionResult::kSolutionFound);
   result.set_decision_variable_index(
       global_ik.prog().decision_variable_index());
   const auto& R_WB_vars = global_ik.body_rotation_matrix(body.index());
@@ -89,12 +92,11 @@ GTEST_TEST(GlobalInverseKinematicsTest, RejectsKinematicLoops) {
 }
 
 GTEST_TEST(GlobalInverseKinematicsTest, FloatingBaseQuaternionReconstruction) {
-  CheckFloatingBaseReconstruction(BaseBodyJointType::kQuaternionFloatingJoint,
-                                  true);
+  CheckFloatingBaseReconstruction(BaseBodyJointType::kQuaternionFloatingJoint);
 }
 
 GTEST_TEST(GlobalInverseKinematicsTest, FloatingBaseRpyReconstruction) {
-  CheckFloatingBaseReconstruction(BaseBodyJointType::kRpyFloatingJoint, false);
+  CheckFloatingBaseReconstruction(BaseBodyJointType::kRpyFloatingJoint);
 }
 
 }  // namespace
