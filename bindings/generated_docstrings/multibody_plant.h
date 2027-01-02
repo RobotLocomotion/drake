@@ -2768,7 +2768,15 @@ Parameter ``frame``:
 
 Returns:
     A constant reference to the new Frame just added, which will
-    remain valid for the lifetime of ``this`` MultibodyPlant.)""";
+    remain valid for the lifetime of ``this`` MultibodyPlant.
+
+Raises:
+    RuntimeError if the frame has a parent frame that does not already
+    belong to this plant.
+
+Note:
+    In Python, use the frame returned by AddFrame() as the parent when
+    adding a child frame.)""";
         } AddFrame;
         // Symbol: drake::multibody::MultibodyPlant::AddJoint
         struct /* AddJoint */ {
@@ -6987,6 +6995,27 @@ Raises:
     RuntimeError if ``id`` does not belong to any multibody constraint
     in ``context``.)""";
         } SetConstraintActiveStatus;
+        // Symbol: drake::multibody::MultibodyPlant::SetDefaultFixedOffsetFramePose
+        struct /* SetDefaultFixedOffsetFramePose */ {
+          // Source: drake/multibody/plant/multibody_plant.h
+          const char* doc =
+R"""(Sets the default pose ``X_PF`` of FixedOffsetFrame F (``frame``) in
+its immediate parent P, as returned by
+FixedOffsetFrame∷parent_frame(). Call this before Finalize(). For a
+parsed model, check the parent stored in the plant, which can differ
+from the one named in the model file.
+
+FixedOffsetFrame∷GetDefaultPoseInParentFrame() returns ``X_PF``.
+Frame∷GetFixedPoseInBodyFrame() returns the composed default pose
+``X_BF = X_BP * X_PF`` in body frame B. After Finalize(), a Context
+initialized by CreateDefaultContext() or SetDefaultContext() uses
+``X_PF`` for F in P. To change just one Context, use
+FixedOffsetFrame∷SetPoseInParentFrame().
+
+Raises:
+    RuntimeError if called after Finalize(), if ``frame`` does not
+    belong to this plant, or if ``frame`` is not a FixedOffsetFrame.)""";
+        } SetDefaultFixedOffsetFramePose;
         // Symbol: drake::multibody::MultibodyPlant::SetDefaultFloatingBaseBodyPose
         struct /* SetDefaultFloatingBaseBodyPose */ {
           // Source: drake/multibody/plant/multibody_plant.h

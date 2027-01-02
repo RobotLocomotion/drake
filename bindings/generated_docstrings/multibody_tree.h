@@ -1770,14 +1770,15 @@ should be non-negative.)""";
       struct /* FixedOffsetFrame */ {
         // Source: drake/multibody/tree/fixed_offset_frame.h
         const char* doc =
-R"""(%FixedOffsetFrame represents a material frame F whose pose is fixed
-with respect to a *parent* material frame P. The pose offset is given
-by a spatial transform ``X_PF``, which is constant after construction.
-For instance, we could rigidly attach a frame F to move with a rigid
-body B at a fixed pose ``X_BF``, where B is the RigidBodyFrame
-associated with body B. Thus, the World frame pose ``X_WF`` of a
-FixedOffsetFrame F depends only on the World frame pose ``X_WP`` of
-its parent P, and the constant pose ``X_PF``, with ``X_WF=X_WP*X_PF``.
+R"""(%FixedOffsetFrame represents a material frame F attached to a parent
+material frame P. The pose ``X_PF`` of F in P is a parameter in the
+Context and is independent of time and state. The pose of F in World
+is ``X_WF = X_WP * X_PF``.
+
+The constructor supplies the default ``X_PF``. To replace that default
+before Finalize(), use
+MultibodyPlant∷SetDefaultFixedOffsetFramePose(). To change the pose in
+a particular Context, use SetPoseInParentFrame().
 
 For more information about spatial transforms, see
 multibody_spatial_pose.)""";
@@ -1846,6 +1847,14 @@ Parameter ``bodyB``:
 Parameter ``X_BF``:
     The transform giving the pose of F in B.)""";
         } ctor;
+        // Symbol: drake::multibody::FixedOffsetFrame::GetDefaultPoseInParentFrame
+        struct /* GetDefaultPoseInParentFrame */ {
+          // Source: drake/multibody/tree/fixed_offset_frame.h
+          const char* doc =
+R"""(Returns the default pose ``X_PF`` of this frame F in its parent frame
+P. This can be called before or after Finalize(). Changes made with
+SetPoseInParentFrame() affect only the supplied Context.)""";
+        } GetDefaultPoseInParentFrame;
         // Symbol: drake::multibody::FixedOffsetFrame::GetFixedPoseInBodyFrame
         struct /* GetFixedPoseInBodyFrame */ {
           // Source: drake/multibody/tree/fixed_offset_frame.h
@@ -1870,6 +1879,17 @@ pose in its parent frame P.
 Parameter ``context``:
     of the multibody plant associated with this frame.)""";
         } GetPoseInParentFrame;
+        // Symbol: drake::multibody::FixedOffsetFrame::SetDefaultPoseInParentFrame
+        struct /* SetDefaultPoseInParentFrame */ {
+          // Source: drake/multibody/tree/fixed_offset_frame.h
+          const char* doc =
+R"""(Sets the default pose ``X_PF`` of this frame F in its parent frame P.
+For a frame obtained from MultibodyPlant∷GetFrameByName(), use
+MultibodyPlant∷SetDefaultFixedOffsetFramePose().
+
+Raises:
+    RuntimeError if the owning plant has been finalized.)""";
+        } SetDefaultPoseInParentFrame;
         // Symbol: drake::multibody::FixedOffsetFrame::SetPoseInParentFrame
         struct /* SetPoseInParentFrame */ {
           // Source: drake/multibody/tree/fixed_offset_frame.h

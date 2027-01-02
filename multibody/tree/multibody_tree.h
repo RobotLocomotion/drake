@@ -1119,6 +1119,10 @@ class MultibodyTree {
   math::RigidTransform<T> GetFreeBodyPoseOrThrow(
       const systems::Context<T>& context, const RigidBody<T>& body) const;
 
+  // See MultibodyPlant::SetDefaultFixedOffsetFramePose.
+  void SetDefaultFixedOffsetFramePose(const Frame<T>& frame,
+                                      const math::RigidTransform<double>& X_PF);
+
   // See MultibodyPlant::SetDefaultFloatingBaseBodyPose.
   void SetDefaultFloatingBaseBodyPose(const RigidBody<T>& body,
                                       const math::RigidTransform<double>& X_WB);

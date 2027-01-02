@@ -5884,12 +5884,19 @@ GTEST_TEST(MultibodyPlantTests, FixedOffsetFrameFunctions) {
                        Vector3d(0.9, 0.7, 0.3));
   const FixedOffsetFrame<double>& frame_F =
       plant.AddFrame(std::make_unique<FixedOffsetFrame<double>>(
-          "fixed_offset_frame_F", frame_P, X_PF));
+          "fixed_offset_frame_F", frame_P, RigidTransformd(Vector3d(1, 2, 3))));
+  // The new default replaces the original offset.
+  plant.SetDefaultFixedOffsetFramePose(
+      plant.GetFrameByName("fixed_offset_frame_F"), X_PF);
+  const RigidTransformd X_PF_default = frame_F.GetDefaultPoseInParentFrame();
+  EXPECT_TRUE(X_PF_default.IsExactlyEqualTo(X_PF));
+  constexpr double kTolerance = 8 * std::numeric_limits<double>::epsilon();
+  EXPECT_TRUE(frame_F.GetFixedPoseInBodyFrame().IsNearlyEqualTo(X_BP * X_PF,
+                                                                kTolerance));
 
   // Finalize the plant and create a default context.
   plant.Finalize();
   auto context = plant.CreateDefaultContext();
-  constexpr double kTolerance = 8 * std::numeric_limits<double>::epsilon();
 
   // Verify frame P's pose in its parent B (reminder P is a fixed-offset frame).
   RigidTransformd X_BP_check1 = frame_P.GetPoseInParentFrame(*context);
@@ -5945,6 +5952,13 @@ GTEST_TEST(MultibodyPlantTests, FixedOffsetFrameFunctions) {
                          Vector3d(2, 2, 2));
   frame_F.SetPoseInParentFrame(context.get(), X_PF);
 
+  // A change in one context leaves the default pose unchanged.
+  EXPECT_TRUE(
+      frame_F.GetDefaultPoseInParentFrame().IsExactlyEqualTo(X_PF_default));
+  const auto fresh = plant.CreateDefaultContext();
+  EXPECT_TRUE(frame_F.GetPoseInParentFrame(*fresh).IsNearlyEqualTo(X_PF_default,
+                                                                   kTolerance));
+
   // Verify frame F's new pose in its parent P.
   X_PF_check = frame_F.GetPoseInParentFrame(*context);
   EXPECT_TRUE(X_PF_check.IsNearlyEqualTo(X_PF, kTolerance));
@@ -5963,6 +5977,39 @@ GTEST_TEST(MultibodyPlantTests, FixedOffsetFrameFunctions) {
   X_WB = X_WWp * X_WpP * X_BP.inverse();
   X_WB_check = plant.EvalBodyPoseInWorld(*context, body_B);
   EXPECT_TRUE(X_WB_check.IsNearlyEqualTo(X_WB, kTolerance));
+}
+
+GTEST_TEST(MultibodyPlantTests, SetDefaultFixedOffsetFramePoseErrors) {
+  MultibodyPlant<double> plant(0.0);
+  auto frame = std::make_unique<FixedOffsetFrame<double>>(
+      "F", plant.world_frame(), RigidTransformd::Identity());
+  FixedOffsetFrame<double>& F = *frame;
+  plant.AddFrame(std::move(frame));
+  const RigidTransformd X(Vector3d(1, 2, 3));
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      plant.SetDefaultFixedOffsetFramePose(plant.world_frame(), X),
+      ".*is not a FixedOffsetFrame.*");
+
+  // A frame in another plant can have the same index as a local frame.
+  MultibodyPlant<double> other(0.0);
+  const auto& other_F =
+      other.AddFrame(std::make_unique<FixedOffsetFrame<double>>(
+          "F", other.world_frame(), RigidTransformd::Identity()));
+  ASSERT_EQ(other_F.index(), F.index());
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      plant.SetDefaultFixedOffsetFramePose(other_F, X),
+      ".*does not belong to the supplied MultibodyTree.*");
+
+  plant.Finalize();
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      plant.SetDefaultFixedOffsetFramePose(F, X),
+      "Post-finalize calls to .*SetDefaultFixedOffsetFramePose.* are not "
+      "allowed.*");
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      F.SetDefaultPoseInParentFrame(X),
+      "Post-finalize calls to .*SetDefaultPoseInParentFrame.* are not "
+      "allowed.*");
+  EXPECT_TRUE(F.GetFixedPoseInBodyFrame().IsExactlyIdentity());
 }
 
 GTEST_TEST(MultibodyPlant, CombinePointContactParameters) {

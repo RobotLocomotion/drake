@@ -30,6 +30,15 @@ template <typename T>
 FixedOffsetFrame<T>::~FixedOffsetFrame() = default;
 
 template <typename T>
+void FixedOffsetFrame<T>::SetDefaultPoseInParentFrame(
+    const math::RigidTransform<double>& X_PF) {
+  if (this->has_parent_tree()) {
+    this->get_parent_tree().ThrowIfFinalized(__func__);
+  }
+  X_PF_ = X_PF;
+}
+
+template <typename T>
 void FixedOffsetFrame<T>::SetPoseInParentFrame(
     systems::Context<T>* context, const math::RigidTransform<T>& X_PF) const {
   systems::BasicVector<T>& X_PF_parameter =

@@ -2963,8 +2963,15 @@ class TestPlant(unittest.TestCase):
             frame.GetFixedPoseInBodyFrame().GetAsMatrix4(), np.eye(4)
         )
 
+        X_default = RigidTransform_[float](p=[0.1, 0.2, 0.3])
+        self.assertIs(frame.parent_frame(), plant.world_frame())
+        plant.SetDefaultFixedOffsetFramePose(frame=frame, X_PF=X_default)
         plant.Finalize()
         context = plant.CreateDefaultContext()
+        numpy_compare.assert_float_equal(
+            frame.GetPoseInParentFrame(context).GetAsMatrix34(),
+            X_default.GetAsMatrix34(),
+        )
 
         X_PF = RigidTransform_[T](p=[1.0, 2.0, 3.0])
         frame.SetPoseInParentFrame(context=context, X_PF=X_PF)
@@ -2972,6 +2979,20 @@ class TestPlant(unittest.TestCase):
             frame.GetPoseInParentFrame(context).GetAsMatrix34(),
             numpy_compare.to_float(X_PF.GetAsMatrix34()),
         )
+
+    @numpy_compare.check_all_types
+    def test_add_frame_parent_ownership(self, T):
+        plant = MultibodyPlant_[T](0.0)
+        other = MultibodyPlant_[T](0.0)
+        X = RigidTransform_[float].Identity()
+        original = FixedOffsetFrame_[T]("P", plant.world_frame(), X)
+        parent = plant.AddFrame(original)
+        # AddFrame() stores a shallow copy of the Python frame.
+        for invalid in (original, other.world_frame()):
+            with self.assertRaisesRegex(RuntimeError, "does not belong"):
+                plant.AddFrame(FixedOffsetFrame_[T]("F", invalid, X))
+        child = plant.AddFrame(FixedOffsetFrame_[T]("F", parent, X))
+        self.assertIs(child.parent_frame(), parent)
 
     @numpy_compare.check_all_types
     def test_frame_context_methods(self, T):
@@ -3083,8 +3104,25 @@ class TestPlant(unittest.TestCase):
         P = MultibodyPlant_[T](0.0).world_frame()
         B = RigidBody_[T]("body")
         X = RigidTransform_[float].Identity()
-        FixedOffsetFrame(name="name", P=P, X_PF=X, model_instance=None)
+        frame = FixedOffsetFrame(name="name", P=P, X_PF=X, model_instance=None)
+        frame.SetDefaultPoseInParentFrame(X_PF=X)
+        self.assertIsInstance(
+            frame.GetDefaultPoseInParentFrame(), RigidTransform_[float]
+        )
         FixedOffsetFrame(name="name", bodyB=B, X_BF=X)
+
+        # A standalone frame must keep its parent alive.
+        for use_body in (False, True):
+            plant = MultibodyPlant_[T](0.0)
+            ref = weakref.ref(plant)
+            frame = FixedOffsetFrame(
+                "F", plant.world_body() if use_body else plant.world_frame(), X
+            )
+            del plant
+            self.assertIsNotNone(ref())
+            self.assertIs(frame.parent_frame(), ref().world_frame())
+            del frame
+            self.assertIsNone(ref())
 
     def test_coupler_constraint_api(self):
         # Create a MultibodyPlant with only a WSG gripper.
