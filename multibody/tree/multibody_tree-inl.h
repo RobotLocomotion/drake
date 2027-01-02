@@ -58,6 +58,11 @@ const FrameType<T>& MultibodyTree<T>::AddFrame(
   DRAKE_DEMAND(frame->model_instance().is_valid());
   const FrameIndex frame_index(num_frames());
   frame->set_parent_tree(this, frame_index);
+  // A frame stores a non-owning reference to its parent.
+  const Frame<T>* parent = frame->GetParentFrameIfAny();
+  if (parent != nullptr) {
+    parent->HasThisParentTreeOrThrow(this);
+  }
   FrameType<T>* result = frame.get();
   frames_.Add(std::move(frame));
   return *result;

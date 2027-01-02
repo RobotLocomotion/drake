@@ -2981,6 +2981,20 @@ class TestPlant(unittest.TestCase):
         )
 
     @numpy_compare.check_all_types
+    def test_add_frame_parent_ownership(self, T):
+        plant = MultibodyPlant_[T](0.0)
+        other = MultibodyPlant_[T](0.0)
+        X = RigidTransform_[float].Identity()
+        original = FixedOffsetFrame_[T]("P", plant.world_frame(), X)
+        parent = plant.AddFrame(original)
+        # AddFrame() stores a shallow copy of the Python frame.
+        for invalid in (original, other.world_frame()):
+            with self.assertRaisesRegex(RuntimeError, "does not belong"):
+                plant.AddFrame(FixedOffsetFrame_[T]("F", invalid, X))
+        child = plant.AddFrame(FixedOffsetFrame_[T]("F", parent, X))
+        self.assertIs(child.parent_frame(), parent)
+
+    @numpy_compare.check_all_types
     def test_frame_context_methods(self, T):
         plant = MultibodyPlant_[T](0.0)
         dut = plant.AddFrame(
@@ -3090,7 +3104,11 @@ class TestPlant(unittest.TestCase):
         P = MultibodyPlant_[T](0.0).world_frame()
         B = RigidBody_[T]("body")
         X = RigidTransform_[float].Identity()
-        FixedOffsetFrame(name="name", P=P, X_PF=X, model_instance=None)
+        frame = FixedOffsetFrame(name="name", P=P, X_PF=X, model_instance=None)
+        frame.SetDefaultPoseInParentFrame(X_PF=X)
+        self.assertIsInstance(
+            frame.GetDefaultPoseInParentFrame(), RigidTransform_[float]
+        )
         FixedOffsetFrame(name="name", bodyB=B, X_BF=X)
 
         # A standalone frame must keep its parent alive.

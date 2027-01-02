@@ -1392,7 +1392,7 @@ void MultibodyTree<T>::SetDefaultFixedOffsetFramePose(
     throw std::logic_error(fmt::format("Frame '{}' is not a FixedOffsetFrame.",
                                        frame.scoped_name().to_string()));
   }
-  offset->X_PF_ = X_PF;
+  offset->SetDefaultPoseInParentFrame(X_PF);
 }
 
 template <typename T>

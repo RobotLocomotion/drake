@@ -7,7 +7,6 @@
 #include "drake/common/default_scalars.h"
 #include "drake/common/eigen_types.h"
 #include "drake/multibody/tree/frame.h"
-#include "drake/multibody/tree/multibody_tree.h"
 
 namespace drake {
 namespace multibody {
@@ -18,14 +17,14 @@ class RigidBodyFrame;
 template <class T>
 class RigidBody;
 
-/// %FixedOffsetFrame represents a material frame F whose pose is fixed with
-/// respect to a _parent_ material frame P. The pose offset is given by a
-/// spatial transform `X_PF`, which is a parameter in the Context. For
-/// instance, we could rigidly attach a frame F to move with a rigid body B at a
-/// fixed pose `X_BF`, where B is the RigidBodyFrame associated with body B.
-/// Thus, the World frame pose `X_WF` of a %FixedOffsetFrame F depends only on
-/// the World frame pose `X_WP` of its parent P, and the constant pose `X_PF`,
-/// with `X_WF=X_WP*X_PF`.
+/// %FixedOffsetFrame represents a material frame F attached to a parent
+/// material frame P. The pose `X_PF` of F in P is a parameter in the Context
+/// and is independent of time and state. The pose of F in World is
+/// `X_WF = X_WP * X_PF`.
+///
+/// The constructor supplies the default `X_PF`. To replace that default
+/// before Finalize(), use MultibodyPlant::SetDefaultFixedOffsetFramePose().
+/// To change the pose in a particular Context, use SetPoseInParentFrame().
 ///
 /// For more information about spatial transforms, see
 /// @ref multibody_spatial_pose. <!-- https://drake.mit.edu/doxygen_cxx/
@@ -75,6 +74,19 @@ class FixedOffsetFrame final : public Frame<T> {
   // already been added to one.
   using Frame<T>::set_is_implementation_detail;
 #endif
+
+  /// Sets the default pose `X_PF` of this frame F in its parent frame P.
+  /// For a frame obtained from MultibodyPlant::GetFrameByName(), use
+  /// MultibodyPlant::SetDefaultFixedOffsetFramePose().
+  /// @throws std::exception if the owning plant has been finalized.
+  void SetDefaultPoseInParentFrame(const math::RigidTransform<double>& X_PF);
+
+  /// Returns the default pose `X_PF` of this frame F in its parent frame P.
+  /// This can be called before or after Finalize(). Changes made with
+  /// SetPoseInParentFrame() affect only the supplied Context.
+  math::RigidTransform<double> GetDefaultPoseInParentFrame() const {
+    return X_PF_;
+  }
 
   /// Sets the pose of `this` frame F in its parent frame P.
   /// @param[in,out] context of the multibody plant associated with this frame.
@@ -128,10 +140,6 @@ class FixedOffsetFrame final : public Frame<T> {
       const systems::Parameters<T>& parameters) const override;
 
  private:
-  // Allow MultibodyTree to set the default X_PF_ before Finalize().
-  friend void internal::MultibodyTree<T>::SetDefaultFixedOffsetFramePose(
-      const Frame<T>&, const math::RigidTransform<double>&);
-
   // Implementation for Frame::DoDeclareFrameParameters().
   // FixedOffsetFrame declares a single parameter for its RigidTransform.
   void DoDeclareFrameParameters(

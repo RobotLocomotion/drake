@@ -320,6 +320,10 @@ void DoScalarDependentDefinitions(py::module_ m, T) {
             py::keep_alive<1, 3>(), cls_doc.ctor.doc_3args)
         .def("parent_frame", &Class::parent_frame, py_rvp::reference_internal,
             cls_doc.parent_frame.doc)
+        .def("SetDefaultPoseInParentFrame", &Class::SetDefaultPoseInParentFrame,
+            py::arg("X_PF"), cls_doc.SetDefaultPoseInParentFrame.doc)
+        .def("GetDefaultPoseInParentFrame", &Class::GetDefaultPoseInParentFrame,
+            cls_doc.GetDefaultPoseInParentFrame.doc)
         .def("SetPoseInParentFrame", &Class::SetPoseInParentFrame,
             py::arg("context"), py::arg("X_PF"),
             cls_doc.SetPoseInParentFrame.doc)

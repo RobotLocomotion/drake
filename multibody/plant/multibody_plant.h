@@ -1542,15 +1542,26 @@ class MultibodyPlant final : public internal::MultibodyTreeSystem<T> {
   /// @param frame Unique pointer frame instance.
   /// @returns A constant reference to the new Frame just added, which will
   ///          remain valid for the lifetime of `this` %MultibodyPlant.
+  /// @throws std::exception if the frame has a parent frame that does not
+  /// already belong to this plant.
+  /// @note In Python, use the frame returned by AddFrame() as the parent
+  /// when adding a child frame.
   template <template <typename> class FrameType>
   const FrameType<T>& AddFrame(std::unique_ptr<FrameType<T>> frame) {
     return this->mutable_tree().AddFrame(std::move(frame));
   }
 
-  /// Sets the default pose `X_PF` of a FixedOffsetFrame F (`frame`) in its
-  /// immediate parent frame P, as returned by FixedOffsetFrame::parent_frame().
-  /// The new default is reflected in Frame::GetFixedPoseInBodyFrame() and in
-  /// newly created contexts.
+  /// Sets the default pose `X_PF` of FixedOffsetFrame F (`frame`) in its
+  /// immediate parent P, as returned by FixedOffsetFrame::parent_frame().
+  /// Call this before Finalize(). For a parsed model, check the parent stored
+  /// in the plant, which can differ from the one named in the model file.
+  ///
+  /// FixedOffsetFrame::GetDefaultPoseInParentFrame() returns `X_PF`.
+  /// Frame::GetFixedPoseInBodyFrame() returns the composed default pose
+  /// `X_BF = X_BP * X_PF` in body frame B. After Finalize(), a Context
+  /// initialized by CreateDefaultContext() or SetDefaultContext() uses `X_PF`
+  /// for F in P. To change just one Context, use
+  /// FixedOffsetFrame::SetPoseInParentFrame().
   ///
   /// @throws std::exception if called after Finalize(), if `frame` does not
   /// belong to this plant, or if `frame` is not a FixedOffsetFrame.
