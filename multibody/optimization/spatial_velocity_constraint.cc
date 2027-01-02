@@ -1,5 +1,7 @@
 #include "drake/multibody/optimization/spatial_velocity_constraint.h"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <type_traits>
@@ -27,8 +29,9 @@ VectorXd MakeLowerBounds(
     VectorXd lower(5);
     lower.head<3>() = v_AC_lower;
     DRAKE_THROW_UNLESS(w_AC_bounds->magnitude_lower >= 0);
+    DRAKE_THROW_UNLESS(w_AC_bounds->theta_bound >= 0);
     lower[3] = std::pow(w_AC_bounds->magnitude_lower, 2);
-    lower[4] = std::cos(w_AC_bounds->theta_bound);
+    lower[4] = std::cos(std::min(w_AC_bounds->theta_bound, M_PI));
     return lower;
   }
   return v_AC_lower;

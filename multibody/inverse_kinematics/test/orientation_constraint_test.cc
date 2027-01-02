@@ -98,6 +98,31 @@ TEST_F(IiwaKinematicConstraintTest, OrientationConstraint) {
                               gradient_tol);
 }
 
+TEST_F(TwoFreeBodiesConstraintTest, ThetaBoundGreaterThanPi) {
+  const RotationMatrixd I = RotationMatrixd::Identity();
+  Eigen::VectorXd q(14);
+  // body1 has identity orientation; body2 is rotated by pi about z.
+  q << 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0;
+
+  for (const double theta_bound : {M_PI, 4.0, 2.0 * M_PI}) {
+    SCOPED_TRACE(testing::Message() << "theta_bound = " << theta_bound);
+    const OrientationConstraint constraint(
+        plant_, plant_->get_frame(body1_index_), I,
+        plant_->get_frame(body2_index_), I, theta_bound, plant_context_);
+    EXPECT_NEAR(constraint.lower_bound()[0], -1.0, 1e-15);
+    Eigen::VectorXd y;
+    constraint.Eval(q, &y);
+    EXPECT_NEAR(y[0], -1.0, 1e-14);
+    EXPECT_GE(y[0], constraint.lower_bound()[0] - 1e-12);
+
+    const OrientationConstraint constraint_ad(
+        plant_autodiff_.get(), plant_autodiff_->get_frame(body1_index_), I,
+        plant_autodiff_->get_frame(body2_index_), I, theta_bound,
+        plant_context_autodiff_.get());
+    EXPECT_NEAR(constraint_ad.lower_bound()[0], -1.0, 1e-15);
+  }
+}
+
 TEST_F(TwoFreeBodiesConstraintTest, OrientationConstraint) {
   // Check if the orientation constraints are satisfied for two bodies with
   // given orientations

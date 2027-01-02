@@ -1,5 +1,8 @@
 #include "drake/multibody/inverse_kinematics/orientation_constraint.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "drake/math/autodiff_gradient.h"
 #include "drake/multibody/inverse_kinematics/kinematic_evaluator_utilities.h"
 
@@ -9,6 +12,14 @@ using drake::multibody::internal::UpdateContextConfiguration;
 namespace drake {
 namespace multibody {
 
+namespace {
+
+double TraceLowerBound(double theta_bound) {
+  return 2 * std::cos(std::min(theta_bound, M_PI)) + 1;
+}
+
+}  // namespace
+
 OrientationConstraint::~OrientationConstraint() = default;
 
 OrientationConstraint::OrientationConstraint(
@@ -17,7 +28,7 @@ OrientationConstraint::OrientationConstraint(
     const math::RotationMatrix<double>& R_BbarB, double theta_bound,
     systems::Context<double>* plant_context)
     : solvers::Constraint(1, RefFromPtrOrThrow(plant).num_positions(),
-                          Vector1d(2 * std::cos(theta_bound) + 1), Vector1d(3)),
+                          Vector1d(TraceLowerBound(theta_bound)), Vector1d(3)),
       plant_double_{plant},
       frameAbar_index_{frameAbar.index()},
       frameBbar_index_{frameBbar.index()},
@@ -44,7 +55,7 @@ OrientationConstraint::OrientationConstraint(
     const math::RotationMatrix<double>& R_BbarB, double theta_bound,
     systems::Context<AutoDiffXd>* plant_context)
     : solvers::Constraint(1, RefFromPtrOrThrow(plant).num_positions(),
-                          Vector1d(2 * std::cos(theta_bound) + 1), Vector1d(3)),
+                          Vector1d(TraceLowerBound(theta_bound)), Vector1d(3)),
       plant_double_{nullptr},
       frameAbar_index_{frameAbar.index()},
       frameBbar_index_{frameBbar.index()},
