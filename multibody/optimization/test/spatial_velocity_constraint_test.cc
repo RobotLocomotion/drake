@@ -13,6 +13,9 @@
 #include "drake/multibody/inverse_kinematics/test/inverse_kinematics_test_utilities.h"
 #include "drake/multibody/parsing/parser.h"
 #include "drake/multibody/tree/fixed_offset_frame.h"
+#include "drake/multibody/tree/revolute_joint.h"
+#include "drake/multibody/tree/rigid_body.h"
+#include "drake/multibody/tree/spatial_inertia.h"
 
 namespace drake {
 namespace multibody {
@@ -185,6 +188,62 @@ GTEST_TEST(SpatialVelocityConstraintTest, FramePoseInContext) {
       .SetPoseInParentFrame(context_ad.get(), X_BF.cast<AutoDiffXd>());
   CompareDoubleAndAutoDiffPlants(plant, context.get(), *plant_ad,
                                  context_ad.get(), "world", "F", x);
+}
+
+GTEST_TEST(SpatialVelocityConstraintTest, ThetaBoundGreaterThanPi) {
+  MultibodyPlant<double> plant(0.0);
+  const RigidBody<double>& body = plant.AddRigidBody(
+      "body", SpatialInertia<double>::SolidCubeWithMass(1.0, 0.1));
+  plant.AddJoint<RevoluteJoint>("joint", plant.world_body(), std::nullopt, body,
+                                std::nullopt, Vector3d::UnitZ());
+  plant.Finalize();
+  auto context = plant.CreateDefaultContext();
+  const auto plant_ad = systems::System<double>::ToAutoDiffXd(plant);
+  auto context_ad = plant_ad->CreateDefaultContext();
+  const Vector3d v_AC_lower(-10, -10, -10);
+  const Vector3d v_AC_upper(10, 10, 10);
+  VectorXd x(2);
+  x << 0.0, 1.0;
+
+  for (const double theta_bound : {M_PI, 4.0, 2.0 * M_PI}) {
+    SCOPED_TRACE(fmt::format("theta_bound = {}", theta_bound));
+    const SpatialVelocityConstraint::AngularVelocityBounds bounds{
+        .magnitude_lower = 0.0,
+        .magnitude_upper = 10.0,
+        .reference_direction = {0.0, 0.0, -1.0},
+        .theta_bound = theta_bound};
+    const SpatialVelocityConstraint constraint(
+        &plant, plant.world_frame(), v_AC_lower, v_AC_upper, body.body_frame(),
+        Vector3d::Zero(), context.get(), bounds);
+    EXPECT_NEAR(constraint.lower_bound()[4], -1.0, 1e-15);
+    VectorXd y;
+    constraint.Eval(x, &y);
+    EXPECT_NEAR(y[4], -1.0, 1e-14);
+    EXPECT_GE(y[4], constraint.lower_bound()[4] - 1e-12);
+
+    const SpatialVelocityConstraint constraint_ad(
+        plant_ad.get(), plant_ad->world_frame(), v_AC_lower, v_AC_upper,
+        plant_ad->GetBodyByName("body").body_frame(), Vector3d::Zero(),
+        context_ad.get(), bounds);
+    EXPECT_NEAR(constraint_ad.lower_bound()[4], -1.0, 1e-15);
+  }
+
+  const SpatialVelocityConstraint::AngularVelocityBounds invalid_bounds{
+      .magnitude_lower = 0.0,
+      .magnitude_upper = 10.0,
+      .reference_direction = {0.0, 0.0, -1.0},
+      .theta_bound = -0.5};
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      SpatialVelocityConstraint(&plant, plant.world_frame(), v_AC_lower,
+                                v_AC_upper, body.body_frame(), Vector3d::Zero(),
+                                context.get(), invalid_bounds),
+      ".*w_AC_bounds->theta_bound >= 0.*");
+  DRAKE_EXPECT_THROWS_MESSAGE(
+      SpatialVelocityConstraint(
+          plant_ad.get(), plant_ad->world_frame(), v_AC_lower, v_AC_upper,
+          plant_ad->GetBodyByName("body").body_frame(), Vector3d::Zero(),
+          context_ad.get(), invalid_bounds),
+      ".*w_AC_bounds->theta_bound >= 0.*");
 }
 
 TEST_F(IiwaKinematicConstraintTest, SpatialVelocityConstraint) {
